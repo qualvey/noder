@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+	"golang.org/x/crypto/bcrypt"
 	"noder/internal/config"
 	"noder/internal/db"
 	"noder/internal/jsonutil"
@@ -169,6 +170,7 @@ type UserCreateReq struct {
 	Token              *string         `json:"token"`
 	UUID               *string         `json:"uuid"`
 	Password           *string         `json:"password"`
+	LoginPassword      *string         `json:"login_password"`
 	Remark             *string         `json:"remark"`
 	ConfigOverride     *string         `json:"config_override"`
 	NodeIDs            []int64         `json:"node_ids"`
@@ -186,6 +188,7 @@ type UserReadResp struct {
 	Token              string             `json:"token"`
 	UUID               *string            `json:"uuid"`
 	Password           *string            `json:"password"`
+	HasLoginPassword   bool               `json:"has_login_password"`
 	Remark             *string            `json:"remark"`
 	ConfigOverride     *string            `json:"config_override"`
 	NodeOrder          *string            `json:"node_order"`
@@ -269,6 +272,7 @@ func toUserRead(u *model.User) UserReadResp {
 		Token:              u.Token,
 		UUID:               u.UUID,
 		Password:           u.Password,
+		HasLoginPassword:   u.PasswordHash != nil && strings.TrimSpace(*u.PasswordHash) != "",
 		Remark:             u.Remark,
 		ConfigOverride:     u.ConfigOverride,
 		NodeOrder:          u.NodeOrder,
@@ -304,6 +308,14 @@ func randomHex(bytesLen int) string {
 	b := make([]byte, bytesLen)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func hashLoginPassword(password string) (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(hash), nil
 }
 
 func CreateUser(w http.ResponseWriter, r *http.Request) {
@@ -399,6 +411,14 @@ func CreateUser(w http.ResponseWriter, r *http.Request) {
 		NodeOrder:          nodeOrder,
 		TemplateBranchID:   req.TemplateBranchID,
 		IndependentNodeIDs: independentNodeIDs,
+	}
+	if req.LoginPassword != nil && strings.TrimSpace(*req.LoginPassword) != "" {
+		if hash, err := hashLoginPassword(strings.TrimSpace(*req.LoginPassword)); err == nil {
+			user.PasswordHash = &hash
+		} else {
+			RespondError(w, http.StatusBadRequest, "login_password 哈希失败")
+			return
+		}
 	}
 
 	if _, err := db.DB.NewInsert().Model(user).Exec(r.Context()); err != nil {
@@ -652,6 +672,17 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if p, ok := body["password"].(string); ok {
 		user.Password = &p
+	}
+	if lp, ok := body["login_password"].(string); ok {
+		trimmed := strings.TrimSpace(lp)
+		if trimmed == "" {
+			user.PasswordHash = nil
+		} else if hash, err := hashLoginPassword(trimmed); err == nil {
+			user.PasswordHash = &hash
+		} else {
+			RespondError(w, http.StatusBadRequest, "login_password 哈希失败")
+			return
+		}
 	}
 	if r, ok := body["remark"].(string); ok {
 		user.Remark = &r

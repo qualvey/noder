@@ -1,5 +1,5 @@
 // API 客户端：统一鉴权、错误处理、相对路径（兼容子路径反代）
-import type { DistFile, Endpoint, Node, Template, TemplateBranch, User, UserDownload } from './types'
+import type { AwaitingDispatchPage, AwaitingDispatchStats, DistFile, Endpoint, Node, PendingSubscriptionPage, Template, TemplateBranch, User, UserDownload } from './types'
 
 const base = import.meta.env.BASE_URL
 // dev 下 BASE_URL 为 '/'，build 后为 './'
@@ -87,9 +87,10 @@ async function request<T>(path: string, options: Omit<RequestInit, 'body'> & { b
 
 export const api = {
   agents: {
-    list: (params?: { status?: string; q?: string; page?: number; limit?: number }) => {
+    list: (params?: { status?: string; state?: string; q?: string; page?: number; limit?: number }) => {
       const qs = new URLSearchParams()
       if (params?.status) qs.set('status', params.status)
+      if (params?.state) qs.set('state', params.state)
       if (params?.q) qs.set('q', params.q)
       if (params?.page) qs.set('page', String(params.page))
       if (params?.limit) qs.set('limit', String(params.limit))
@@ -211,6 +212,9 @@ export const api = {
   settings: {
     sharedToken: () => request<{ token: string }>('/api/settings/shared-token'),
     resetSharedToken: () => request<{ token: string }>('/api/settings/shared-token/reset', { method: 'POST' }),
+    list: () => request<Record<string, string>>('/api/settings/'),
+    effective: () => request<Record<string, { value: string; source: 'db' | 'env' | '' }>>('/api/settings/effective'),
+    update: (body: Record<string, string>) => request<{ message: string }>('/api/settings/', { method: 'PUT', body }),
   },
   // 用户侧下载（无需 Admin Token）：ZIP 个性化渲染走用户 token
   downloadZip: async (id: number, token: string): Promise<Blob> => {
@@ -229,6 +233,51 @@ export const api = {
     const res = await fetch(`${apiBase()}/mihomo?token=${encodeURIComponent(token)}`)
     if (!res.ok) throw new ApiError(res.status, `订阅拉取失败 (${res.status})`)
     return res.text()
+  },
+  subscriptions: {
+    deliverToOrder: (body: {
+      externalOrderNo: string
+      externalUserId: string
+      endpointId: string
+      durationDays?: number
+      trafficLimitBytes?: number
+      planType?: string
+      speedLimitMbps?: number
+      clientLimit?: number
+    }) => request<{ code: number; message: string; data: { subscriptionId: string; externalOrderNo: string; status: string } }>(`/api/admin/subscriptions/deliver-to-order`, { method: 'POST', body }),
+    // 按订阅放行（Noder 控制台）：{id} 支持 subscriptionId 或 externalOrderNo。
+    deliver: (id: string) => request<{ code: number; message: string; data: { subscriptionId: string; status: string; startsAt?: string } }>(
+      `/api/admin/subscriptions/${encodeURIComponent(id)}/deliver`,
+      { method: 'POST' },
+    ),
+    pending: (params?: { q?: string; country?: string; page?: number; limit?: number }) => {
+      const qs = new URLSearchParams()
+      if (params)
+        for (const [k, v] of Object.entries(params)) {
+          if (v === undefined || v === null || v === '') continue
+          qs.set(k, String(v))
+        }
+      const suffix = qs.toString() ? `?${qs}` : ''
+      return request<PendingSubscriptionPage>(`/api/admin/subscriptions/pending${suffix}`).then(r => (r as unknown as { data: PendingSubscriptionPage }).data ?? r as unknown as PendingSubscriptionPage)
+    },
+    // 等待 Agent 派发（Noder 控制台）：provision deferred 分支、等 applied 回执的单子。
+    awaitingDispatch: (params?: { q?: string; country?: string; page?: number; limit?: number }) => {
+      const qs = new URLSearchParams()
+      if (params)
+        for (const [k, v] of Object.entries(params)) {
+          if (v === undefined || v === null || v === '') continue
+          qs.set(k, String(v))
+        }
+      const suffix = qs.toString() ? `?${qs}` : ''
+      return request<AwaitingDispatchPage>(`/api/admin/subscriptions/awaiting-dispatch${suffix}`).then(r => (r as unknown as { data: AwaitingDispatchPage }).data ?? r as unknown as AwaitingDispatchPage)
+    },
+    // 等待派发汇总（侧边栏徽标轮询用）。
+    awaitingDispatchStats: () => request<AwaitingDispatchStats>(`/api/admin/subscriptions/awaiting-dispatch/stats`).then(r => (r as unknown as { data: AwaitingDispatchStats }).data ?? r as unknown as AwaitingDispatchStats),
+    // 内转交付（Noder 控制台）：“完成”按钮只传 subscriptionId + endpointId。
+    assign: (id: string, endpointId: string) => request<{ code: number; message: string; data: { subscriptionId: string; externalOrderNo: string; status: string; endpointId: string; agentBound?: boolean; warning?: string } }>(
+      `/api/admin/subscriptions/${encodeURIComponent(id)}/assign`,
+      { method: 'POST', body: { endpointId } },
+    ),
   },
   releaseLogs: {
     list: (params?: {
@@ -267,6 +316,61 @@ export const api = {
       const suffix = qs.toString() ? `?${qs}` : ''
       return request<import('./types').ServiceReleaseLogStats>(`/api/admin/service-release-logs/stats${suffix}`).then(r => (r as unknown as { data: import('./types').ServiceReleaseLogStats }).data ?? r as unknown as import('./types').ServiceReleaseLogStats)
     },
+  },
+  // Mall 侧全量请求审计（service_request_logs）：/api/service/* 的 HTTP 层记录。
+  requestLogs: {
+    list: (params?: {
+      page?: number
+      limit?: number
+      route?: string
+      resource?: string
+      http_status?: number
+      caller_ip?: string
+      request_id?: string
+      since?: string
+      until?: string
+    }) => {
+      const qs = new URLSearchParams()
+      if (params)
+        for (const [k, v] of Object.entries(params)) {
+          if (v === undefined || v === null || v === '') continue
+          qs.set(k, String(v))
+        }
+      const suffix = qs.toString() ? `?${qs}` : ''
+      return request<import('./types').ServiceRequestLogPage>(`/api/admin/service-request-logs${suffix}`).then(r => (r as unknown as { data: import('./types').ServiceRequestLogPage }).data ?? r as unknown as import('./types').ServiceRequestLogPage)
+    },
+    stats: (params?: { since?: string; until?: string }) => {
+      const qs = new URLSearchParams()
+      if (params?.since) qs.set('since', params.since)
+      if (params?.until) qs.set('until', params.until)
+      const suffix = qs.toString() ? `?${qs}` : ''
+      return request<import('./types').ServiceRequestLogStats>(`/api/admin/service-request-logs/stats${suffix}`).then(r => (r as unknown as { data: import('./types').ServiceRequestLogStats }).data ?? r as unknown as import('./types').ServiceRequestLogStats)
+    },
+  },
+  // Noder→Mall 回调外发箱（放行日志看不到的另一半）：pending/retry/sent/failed + 一键重发。
+  webhookEvents: {
+    list: (params?: {
+      page?: number
+      limit?: number
+      status?: string
+      event_type?: string
+      subscription_id?: string
+      external_order_no?: string
+      q?: string
+    }) => {
+      const qs = new URLSearchParams()
+      if (params)
+        for (const [k, v] of Object.entries(params)) {
+          if (v === undefined || v === null || v === '') continue
+          qs.set(k, String(v))
+        }
+      const suffix = qs.toString() ? `?${qs}` : ''
+      return request<import('./types').WebhookEventPage>(`/api/admin/webhook-events${suffix}`).then(r => (r as unknown as { data: import('./types').WebhookEventPage }).data ?? r as unknown as import('./types').WebhookEventPage)
+    },
+    stats: () => request<import('./types').WebhookEventStats>(`/api/admin/webhook-events/stats`).then(r => (r as unknown as { data: import('./types').WebhookEventStats }).data ?? r as unknown as import('./types').WebhookEventStats),
+    get: (id: string | number) => request<import('./types').WebhookEvent>(`/api/admin/webhook-events/${encodeURIComponent(String(id))}`).then(r => (r as unknown as { data: import('./types').WebhookEvent }).data ?? r as unknown as import('./types').WebhookEvent),
+    retry: (id: string | number) => request<import('./types').WebhookEvent>(`/api/admin/webhook-events/${encodeURIComponent(String(id))}/retry`, { method: 'POST' }).then(r => (r as unknown as { data: import('./types').WebhookEvent }).data ?? r as unknown as import('./types').WebhookEvent),
+    bulkRetry: (body?: { ids?: (string | number)[]; status?: string }) => request<{ retried: number }>(`/api/admin/webhook-events/retry`, { method: 'POST', body: body ?? {} }).then(r => (r as unknown as { data: { retried: number } }).data ?? r as unknown as { retried: number }),
   },
   // 用户侧节点 JSON（无需 Admin Token）
   userNodes: async (token: string): Promise<Record<string, unknown>[]> => {

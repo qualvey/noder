@@ -137,58 +137,57 @@ endpoints:
      sqlite3 /home/ryu/code/noder/data.db \
        "SELECT id, status, last_heartbeat_at FROM agent_nodes WHERE id='ag_hk_01';"
      ```
-  4. 触发一次订阅查询：
+  4. 触发一次订阅对账查询（现行契约 `docs/api.md` §5.1g，不泄露 token）：
      ```bash
      curl -s -X GET http://127.0.0.1:8080/api/service/subscriptions/<sub_id> \
-       -H "X-Service-Token: passwd" | jq .data.readiness
+       -H "X-Service-Token: passwd" | jq .data
      ```
 - **预期结果**：
   1. Agent 输出 `[DEBUG] heartbeat succeeded sync_interval_sec=15`；
   2. Noder 输出 `[DEBUG] received agent heartbeat agent_id=ag_hk_01`；
   3. 数据库 `agent_nodes.status` 变为 `online`，`last_heartbeat_at` 为当前时间戳；
-  4. 订阅查询返回 `"agent_online": true`。
+  4. 订阅查询返回 `effectiveStatus`（`pending`/`active`/`exhausted`/`expired`）与流量/到期字段，且不含 `token`/`subUrl`。
 
 ---
 
-### TC-03: 订阅开通、释放至 Xray 注入（核心主流程）
-- **测试目的**：验证完整的三段式生命周期：`activate(pending)` -> `release(active)` -> Agent 增量拉取 -> Xray 注入 -> `applied=active` 闭环。
+### TC-03: 订阅开通、放行至 Xray 注入（核心主流程）
+- **测试目的**：验证完整的三段式生命周期：`provision(pending/pending_procurement)` -> 控制台 `deliver`/`assign(active)` -> Agent 增量拉取 -> Xray 注入 -> `applied=active` 闭环（现行契约 `docs/api.md` §5，旧 `activate`/`release` 已移除）。
 - **执行步骤**：
-  1. **开通订阅（activate）**：
+  1. **开通订阅（provision，统一 `202`）**：
      ```bash
-     ACT_RESP=$(curl -s -X POST http://127.0.0.1:8080/api/service/subscriptions/activate \
+     ACT_RESP=$(curl -s -X POST http://127.0.0.1:8080/api/service/subscriptions/provision \
        -H "X-Service-Token: passwd" \
        -H "Content-Type: application/json" \
        -d '{
-         "external_id": "test_user_e2e_01",
-         "order_item_id": "order_item_e2e_021",
-         "endpoint_id": 2,
-         "format": "landing",
-         "duration_seconds": 86400,
-         "traffic_quota_bytes": 10737418240
+         "externalUserId": "test_user_e2e_01",
+         "externalOrderNo": "order_item_e2e_021",
+         "endpointId": "ep-hk-01",
+         "planType": "exclusive",
+         "durationDays": 30,
+         "trafficLimitBytes": 10737418240
        }')
-     SUB_ID=$(echo $ACT_RESP | jq -r .data.subscription_id)
-     CRED_ID=$(echo $ACT_RESP | jq -r .data.credential_id)
-     echo "Activated Subscription: $SUB_ID, Credential: $CRED_ID"
+     SUB_ID=$(echo $ACT_RESP | jq -r .data.subscriptionId)
+     echo "Provisioned Subscription: $SUB_ID"
      ```
-  2. **确认释放生效（release）**：
+  2. **控制台确认放行生效（deliver；待采购池场景用 `assign`）**：
      ```bash
-     curl -s -X POST "http://127.0.0.1:8080/api/service/subscriptions/${SUB_ID}/release" \
-       -H "X-Service-Token: passwd" \
+     curl -s -X POST "http://127.0.0.1:8080/api/admin/subscriptions/${SUB_ID}/deliver" \
+       -H "X-Admin-Token: <admin-token>" \
        -H "Content-Type: application/json" | jq
      ```
   3. 等待一个 Agent 同步周期（< 5 秒）；
   4. **核验 Noder 控制面状态**：
      ```bash
      sqlite3 /home/ryu/code/noder/data.db \
-       "SELECT credential_id, endpoint_id, desired_state, applied_state, revision FROM credential_deployments WHERE credential_id='${CRED_ID}';"
+       "SELECT credential_id, endpoint_id, desired_state, applied_state, revision FROM credential_deployments WHERE endpoint_id=(SELECT endpoint_id FROM access_grants WHERE id='${SUB_ID}');"
      ```
   5. **核验 Agent 本地状态文件**：
      ```bash
      jq .users ./state.json
      ```
 - **预期结果**：
-  1. `release` 响应中 `status` 为 `active`，`readiness.agent_online` 为 `true`；
-  2. Noder 日志记录 `createDesiredDeployments: written desired_state=active`；
+  1. `deliver`/`assign` 响应中 `status` 为 `active`（`assign` 无绑定时附 `warning: NO_AGENT_BINDING`）；
+  2. Noder 日志记录 `desired deployments created`（`desired_state=active`）与 `subscription delivered`；
   3. Agent 抓取到新增 item，日志输出 `[INFO] Upsert user to inbound in-443`；
   4. 数据库中 `credential_deployments.applied_state` 从 `unknown` 收敛为 `active`；
   5. 本地 `./state.json` 包含该用户，且标记为 `applied_state: active`。

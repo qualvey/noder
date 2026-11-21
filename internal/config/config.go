@@ -1,11 +1,53 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+
+	qenv "github.com/qualvey/pkg/env"
 )
 
+// Base 通用运行环境配置，可被其他服务复用（匿名嵌套演示 env 递归解析）。
+type Base struct {
+	AppEnv    string `env:"APP_ENV,ENV" default:"development"`
+	LogLevel  string `env:"LOG_LEVEL" default:"INFO"`
+	LogFormat string `env:"LOG_FORMAT" default:""`
+	LogSource bool   `env:"LOG_SOURCE" default:"false"`
+}
+
+// Config 声明式服务配置：struct + Tag 自动完成 .env/系统环境变量/类型转换/生产校验。
+// 优先级：系统环境变量 > .env > default > 零值（WithOverrideSystem(true) 可反转前两项）。
+type Config struct {
+	Base
+
+	Port int    `env:"PORT,NODER_PORT" default:"8000"`
+	Host string `env:"HOST" default:"0.0.0.0"`
+
+	DataDir string `env:"DATA_DIR,BASE_DIR" default:""`
+	DBPath  string `env:"DB_PATH" default:""`
+	// 兼容历史 POSTGRES_* 命名：DATABASE_URL 为主，POSTGRES_URL 兜底。
+	DatabaseURL string `env:"DATABASE_URL,POSTGRES_URL" default:""`
+	FilesDir    string `env:"FILES_DIR" default:""`
+
+	// 生产必填：开发环境缺失时回落到历史硬编码默认值，生产环境直接返回 ValidationErrors。
+	AdminSecretToken string `env:"ADMIN_SECRET_TOKEN" required:"prod"`
+	// 兼容历史 SERVICE_SECRET_TOKEN 命名。
+	MallServiceSecret string `env:"MALL_SERVICE_SECRET,SERVICE_SECRET_TOKEN" required:"prod"`
+	// 为空时回落到 AdminSecretToken（单二进制部署免配置）。
+	ClientJWTSecret string `env:"CLIENT_JWT_SECRET" default:""`
+	// Mall 回调投递：环境变量做默认值，DB app_settings 同名 key 可覆盖。
+	MallWebhookURL      string `env:"MALL_WEBHOOK_URL" default:""`
+	NoderWebhookSecret string `env:"NODER_WEBHOOK_SECRET" default:""`
+	AdminAlertWebhookURL string `env:"ADMIN_ALERT_WEBHOOK_URL" default:""`
+	// 单 endpoint 是否允许多 agent 绑定（共享入口 HA）。默认 false：一机一入口。
+	EndpointAllowMultiAgent bool `env:"ENDPOINT_ALLOW_MULTI_AGENT" default:"false"`
+}
+
 var (
+	// Cfg 本次启动经 env.Load 解析后的完整配置。
+	Cfg Config
+
 	BaseDir             string
 	DBPath              string
 	DatabaseURL         string
@@ -16,6 +58,16 @@ var (
 	FilesDir            string
 	AdminSecretToken    string
 	MallServiceSecret   string
+	MallWebhookURL      string
+	NoderWebhookSecret  string
+	AdminAlertWebhookURL string
+	EndpointAllowMultiAgent bool
+	// ClientAPI* are build-time overridable (ldflags) for the private
+	// Windows GUI (docs/client-api-v1.md §8). The server itself only needs
+	// ClientJWTSecret to sign access tokens.
+	ClientAPIBaseURL string = "https://api.example.com"
+	ClientVersion    string = "dev"
+	ClientJWTSecret  string
 	AllowedProtocols          = map[string]bool{"tuic": true, "vless": true, "anytls": true, "socks5": true}
 	AllowedOverrideKeys       = map[string]bool{"route": true, "dns": true}
 	AllowedFileTypes          = map[string]bool{"apk": true, "zip": true, "text": true}
@@ -23,40 +75,86 @@ var (
 	RemoteCacheTTL      int64 = 86400             // 1 天 (秒)
 )
 
-func Init(baseDir string) {
-	if baseDir == "" {
-		cwd, err := os.Getwd()
-		if err == nil {
-			BaseDir = cwd
-		} else {
-			BaseDir = "."
-		}
-	} else {
-		BaseDir = baseDir
-	}
+// IsProd 是否生产环境（判据与 env 包一致：APP_ENV/ENV/PRODUCTION/MALL_PRODUCTION/MALL_PROD）。
+func IsProd() bool { return qenv.IsProd() }
 
-	DBPath = filepath.Join(BaseDir, "data.db")
-	if dbPath := os.Getenv("DB_PATH"); dbPath != "" {
-		DBPath = dbPath
+// Load 读取 .env + 系统环境变量并同步全部包级变量，返回 ValidationErrors 供启动期 fail-fast。
+// baseDir 显式传入时优先级最高（测试常用 t.TempDir())，为空时按 DATA_DIR/BASE_DIR/cwd 推导。
+func Load(baseDir string, opts ...qenv.Option) error {
+	if len(opts) == 0 {
+		opts = []qenv.Option{qenv.WithEnvFiles(".env", ".env.local")}
 	}
-	DatabaseURL = os.Getenv("DATABASE_URL")
+	var cfg Config
+	if err := qenv.Load(&cfg, opts...); err != nil {
+		return err
+	}
+	Cfg = cfg
+	syncGlobals(baseDir)
+	return nil
+}
+
+// Init 历史兼容入口：保持无返回值签名（大量测试直接调用），加载失败时仅回落默认值。
+// 服务启动 main 路径请改用 Load 并对返回的 ValidationErrors 做 panic fail-fast。
+func Init(baseDir string) {
+	if err := Load(baseDir); err != nil {
+		// 开发/测试环境仅提示；生产环境 main.go 会走 Load 分支直接 panic，
+		// 走到这里说明是测试或非 main 调用，保持历史行为不中断进程。
+		fmt.Fprintln(os.Stderr, "config: "+err.Error())
+		syncDevFallbacks()
+	}
+}
+
+func syncGlobals(baseDir string) {
+	if baseDir == "" {
+		baseDir = Cfg.DataDir
+	}
+	if baseDir == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			baseDir = cwd
+		} else {
+			baseDir = "."
+		}
+	}
+	BaseDir = baseDir
+
+	DBPath = Cfg.DBPath
+	if DBPath == "" {
+		DBPath = filepath.Join(BaseDir, "data.db")
+	}
+	DatabaseURL = Cfg.DatabaseURL
+
 	SingBoxTemplatePath = filepath.Join(BaseDir, "templates", "sing-box.json")
 	XrayTemplatePath = filepath.Join(BaseDir, "templates", "xray.json")
 	MihomoTemplatePath = filepath.Join(BaseDir, "templates", "mihomo.yml")
 	StaticDir = filepath.Join(BaseDir, "static")
-	FilesDir = filepath.Join(BaseDir, "data", "files")
-	if filesDir := os.Getenv("FILES_DIR"); filesDir != "" {
-		FilesDir = filesDir
+	FilesDir = Cfg.FilesDir
+	if FilesDir == "" {
+		FilesDir = filepath.Join(BaseDir, "data", "files")
 	}
 
-	AdminSecretToken = os.Getenv("ADMIN_SECRET_TOKEN")
+	AdminSecretToken = Cfg.AdminSecretToken
+	MallServiceSecret = Cfg.MallServiceSecret
+	ClientJWTSecret = Cfg.ClientJWTSecret
+	MallWebhookURL = Cfg.MallWebhookURL
+	NoderWebhookSecret = Cfg.NoderWebhookSecret
+	AdminAlertWebhookURL = Cfg.AdminAlertWebhookURL
+	EndpointAllowMultiAgent = Cfg.EndpointAllowMultiAgent
+
+	syncDevFallbacks()
+
+	// ClientJWTSecret 为空时回落到 AdminToken，保证单二进制部署可用。
+	if ClientJWTSecret == "" {
+		ClientJWTSecret = AdminSecretToken
+	}
+}
+
+// syncDevFallbacks 非生产环境保持历史硬编码默认值，避免老部署/单测因缺变量启动失败。
+func syncDevFallbacks() {
+	if IsProd() {
+		return
+	}
 	if AdminSecretToken == "" {
 		AdminSecretToken = "admin-secret"
-	}
-
-	MallServiceSecret = os.Getenv("MALL_SERVICE_SECRET")
-	if MallServiceSecret == "" {
-		MallServiceSecret = os.Getenv("SERVICE_SECRET_TOKEN")
 	}
 	if MallServiceSecret == "" {
 		MallServiceSecret = "service-secret"

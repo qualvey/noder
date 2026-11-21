@@ -1,5 +1,7 @@
 package handler
 
+// v3.0 Mall↔Noder 通信契约测试：provision / deliver / extend / quota / revoke + Webhook 外发箱。
+
 import (
 	"bytes"
 	"context"
@@ -11,456 +13,530 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"noder/internal/db"
 	"noder/internal/model"
 )
 
-func TestServiceSubscriptionLifecycle(t *testing.T) {
-	r, cleanup := setupServiceTest(t)
-	defer cleanup()
-
-	ctx := context.Background()
-
-	// 1. Create a landing (vless) mother node
-	landingNode := &model.Node{
-		Tag:           "US-LA-Vless-01",
-		NodeName:      "US-LA-Vless-01",
-		Protocol:      "vless",
-		ServerAddress: "198.51.100.1",
-		ServerPort:    443,
-		IsActive:      true,
-		Status:        "active",
+func doService(t *testing.T, r *chi.Mux, method, path string, body interface{}) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		_ = json.NewEncoder(&buf).Encode(body)
 	}
-	if _, err := db.DB.NewInsert().Model(landingNode).Exec(ctx); err != nil {
-		t.Fatalf("failed to insert landing node: %v", err)
-	}
-
-	// Also create an agent node and binding for landingNode
-	now := time.Now().UTC()
-	agentNode := &model.AgentNode{
-		ID:              "agent-uuid-001",
-		Name:            "agent-la-01",
-		Status:          "online",
-		LastHeartbeatAt: &now,
-	}
-	if _, err := db.DB.NewInsert().Model(agentNode).Exec(ctx); err != nil {
-		t.Fatalf("failed to insert agent node: %v", err)
-	}
-	binding := &model.EndpointAgentBinding{
-		EndpointID:  landingNode.ID,
-		AgentNodeID: agentNode.ID,
-		Status:      "active",
-	}
-	if _, err := db.DB.NewInsert().Model(binding).Exec(ctx); err != nil {
-		t.Fatalf("failed to insert endpoint agent binding: %v", err)
-	}
-
-	// 2. Activate subscription #1 (no tag_override passed)
-	actReq1 := map[string]interface{}{
-		"external_id":         "mall_u101",
-		"endpoint_id":         landingNode.ID,
-		"format":              "landing",
-		"exit_route_tag":      "exit-us-la-01",
-		"duration_seconds":   86400 * 30,
-		"traffic_quota_bytes": 107374182400,
-		"order_item_id":       "oi_sub_001",
-	}
-	body1, _ := json.Marshal(actReq1)
-	req := httptest.NewRequest("POST", "/api/service/subscriptions/activate", bytes.NewReader(body1))
+	req := httptest.NewRequest(method, path, &buf)
 	req.Header.Set("X-Service-Token", "test-service-token")
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
+	return w
+}
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("activate #1 failed: %d %s", w.Code, w.Body.String())
+// doAdmin 调用 Noder 控制台运维接口（X-Admin-Token）。交付动作已从
+// /api/service 契约移除，只应通过这里触发。
+func doAdmin(t *testing.T, r *chi.Mux, method, path string, body interface{}) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		_ = json.NewEncoder(&buf).Encode(body)
 	}
-	var resp1 struct {
-		Code int                    `json:"code"`
-		Data map[string]interface{} `json:"data"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &resp1)
-	if resp1.Code != 0 {
-		t.Fatalf("expected code 0, got %d", resp1.Code)
-	}
-	if resp1.Data["delivered"] != false {
-		t.Fatalf("expected delivered=false on activate, got %v", resp1.Data["delivered"])
-	}
-	if resp1.Data["status"] != model.AccessGrantStatusPendingActivation {
-		t.Fatalf("expected pending_activation, got %v", resp1.Data["status"])
-	}
-	subID1 := resp1.Data["subscription_id"].(string)
+	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("X-Admin-Token", "admin-secret")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
 
-	// Check grant #1 in DB: DisplayName should NOT be email, TagOverride should be nil (1st subscription: no suffix)
-	var g1 model.AccessGrant
-	if err := db.DB.NewSelect().Model(&g1).Where("id = ?", subID1).Scan(ctx); err != nil {
-		t.Fatalf("grant #1 not found: %v", err)
+func decodeData(t *testing.T, w *httptest.ResponseRecorder) map[string]interface{} {
+	t.Helper()
+	var resp map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("invalid JSON response %d: %s", w.Code, w.Body.String())
 	}
-	if g1.DisplayName != nil && *g1.DisplayName != "" {
-		t.Fatalf("expected g1.DisplayName to be nil/empty, got %q", *g1.DisplayName)
-	}
-	if g1.TagOverride != nil {
-		t.Fatalf("expected g1.TagOverride to be nil for first subscription, got %q", *g1.TagOverride)
-	}
+	data, _ := resp["data"].(map[string]interface{})
+	return map[string]interface{}{"code": resp["code"], "message": resp["message"], "data": data, "error": resp["error"]}
+}
 
-	// 3. Activate subscription #2 for same user, same endpoint and same exit_route_tag (Scheme A test)
-	actReq2 := map[string]interface{}{
-		"external_id":         "mall_u101",
-		"endpoint_id":         landingNode.ID,
-		"format":              "landing",
-		"exit_route_tag":      "exit-us-la-01",
-		"duration_seconds":   86400 * 30,
-		"traffic_quota_bytes": 107374182400,
-		"order_item_id":       "oi_sub_002",
+func seedV3Node(t *testing.T, tag, code, protocol string) *model.Node {
+	t.Helper()
+	n := &model.Node{
+		Tag: tag, NodeName: tag, Protocol: protocol,
+		ServerAddress: "198.51.100.1", ServerPort: 443,
+		EndpointCode: &code, IsActive: true, Status: "active",
 	}
-	body2, _ := json.Marshal(actReq2)
-	req2 := httptest.NewRequest("POST", "/api/service/subscriptions/activate", bytes.NewReader(body2))
-	req2.Header.Set("X-Service-Token", "test-service-token")
-	req2.Header.Set("Content-Type", "application/json")
-	w2 := httptest.NewRecorder()
-	r.ServeHTTP(w2, req2)
+	if _, err := db.DB.NewInsert().Model(n).Exec(context.Background()); err != nil {
+		t.Fatalf("insert node: %v", err)
+	}
+	return n
+}
 
-	if w2.Code != http.StatusOK {
-		t.Fatalf("activate #2 failed: %d %s", w2.Code, w2.Body.String())
-	}
-	var resp2 struct {
-		Code int                    `json:"code"`
-		Data map[string]interface{} `json:"data"`
-	}
-	_ = json.Unmarshal(w2.Body.Bytes(), &resp2)
-	subID2 := resp2.Data["subscription_id"].(string)
+func seedV3Binding(t *testing.T, nodeID int64) {
+	t.Helper()
+	now := time.Now().UTC()
+	agent := &model.AgentNode{ID: "ag_v3_" + fmt.Sprint(nodeID), Name: "ag", Status: "online", LastHeartbeatAt: &now, XrayStatus: "online", XrayUpdatedAt: &now}
+	_, _ = db.DB.NewInsert().Model(agent).Exec(context.Background())
+	_, _ = db.DB.NewInsert().Model(&model.EndpointAgentBinding{EndpointID: nodeID, AgentNodeID: agent.ID, Status: "active"}).Exec(context.Background())
+}
 
-	// Check grant #2 in DB: TagOverride should be "US-LA-Vless-01 #2"
-	var g2 model.AccessGrant
-	if err := db.DB.NewSelect().Model(&g2).Where("id = ?", subID2).Scan(ctx); err != nil {
-		t.Fatalf("grant #2 not found: %v", err)
-	}
-	if g2.TagOverride == nil || *g2.TagOverride != "US-LA-Vless-01 #2" {
-		t.Fatalf("expected TagOverride 'US-LA-Vless-01 #2', got %v", g2.TagOverride)
-	}
-
-	// 4. Test ReleaseSubscription
-	relReq := httptest.NewRequest("POST", fmt.Sprintf("/api/service/subscriptions/%s/release", subID1), nil)
-	relReq.Header.Set("X-Service-Token", "test-service-token")
-	relW := httptest.NewRecorder()
-	r.ServeHTTP(relW, relReq)
-
-	if relW.Code != http.StatusOK {
-		t.Fatalf("release failed: %d %s", relW.Code, relW.Body.String())
-	}
-	var relResp struct {
-		Code int                    `json:"code"`
-		Data map[string]interface{} `json:"data"`
-	}
-	_ = json.Unmarshal(relW.Body.Bytes(), &relResp)
-	if relResp.Data["delivered"] != true || relResp.Data["status"] != "active" {
-		t.Fatalf("expected delivered=true, status=active after release, got %v", relResp.Data)
-	}
-
-	// Idempotency check: release again should succeed with 200
-	relReqAgain := httptest.NewRequest("POST", fmt.Sprintf("/api/service/subscriptions/%s/release", subID1), nil)
-	relReqAgain.Header.Set("X-Service-Token", "test-service-token")
-	relWAgain := httptest.NewRecorder()
-	r.ServeHTTP(relWAgain, relReqAgain)
-	if relWAgain.Code != http.StatusOK {
-		t.Fatalf("expected 200 on repeat release, got %d", relWAgain.Code)
-	}
-
-	// Check credential deployment created
-	var dep model.CredentialDeployment
-	if err := db.DB.NewSelect().Model(&dep).Where("credential_id = ?", g1.CredentialID).Scan(ctx); err != nil {
-		t.Fatalf("expected credential deployment created on release: %v", err)
-	}
-	if dep.DesiredState != model.CredentialStatusActive {
-		t.Fatalf("expected desired_state active, got %s", dep.DesiredState)
-	}
-
-	// 5. Test GetSubscription
-	getReq := httptest.NewRequest("GET", fmt.Sprintf("/api/service/subscriptions/%s", subID1), nil)
-	getReq.Header.Set("X-Service-Token", "test-service-token")
-	getW := httptest.NewRecorder()
-	r.ServeHTTP(getW, getReq)
-
-	if getW.Code != http.StatusOK {
-		t.Fatalf("get subscription failed: %d %s", getW.Code, getW.Body.String())
-	}
-	var getResp struct {
-		Code int `json:"code"`
-		Data struct {
-			Status    string                 `json:"status"`
-			ExpiresAt string                 `json:"expires_at"`
-			Traffic   map[string]interface{} `json:"traffic"`
-			SubURLs   map[string]string      `json:"sub_urls"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(getW.Body.Bytes(), &getResp)
-	if getResp.Data.Status != "active" {
-		t.Fatalf("expected active status, got %s", getResp.Data.Status)
-	}
-	if getResp.Data.Traffic["quota_bytes"].(float64) != 107374182400 {
-		t.Fatalf("unexpected quota_bytes: %v", getResp.Data.Traffic)
-	}
-
-	// 6. Test ExtendSubscription
-	extReqData := map[string]interface{}{
-		"duration_seconds":   86400 * 10,
-		"traffic_quota_bytes": 53687091200,
-		"order_item_id":       "oi_renew_001",
-	}
-	extBody, _ := json.Marshal(extReqData)
-	extReq := httptest.NewRequest("POST", fmt.Sprintf("/api/service/subscriptions/%s/extend", subID1), bytes.NewReader(extBody))
-	extReq.Header.Set("X-Service-Token", "test-service-token")
-	extReq.Header.Set("Content-Type", "application/json")
-	extW := httptest.NewRecorder()
-	r.ServeHTTP(extW, extReq)
-
-	if extW.Code != http.StatusOK {
-		t.Fatalf("extend failed: %d %s", extW.Code, extW.Body.String())
-	}
-	var extResp struct {
-		Code int `json:"code"`
-		Data struct {
-			Status  string                 `json:"status"`
-			Traffic map[string]interface{} `json:"traffic"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(extW.Body.Bytes(), &extResp)
-	// 方案 B：提前续费，顺延到期日，但当前周期的配额与已用量保持不变（不累加，不提前刷新）
-	if extResp.Data.Traffic["quota_bytes"].(float64) != 107374182400 {
-		t.Fatalf("expected current cycle quota 107374182400 (not accumulated), got %v", extResp.Data.Traffic["quota_bytes"])
-	}
-	if extResp.Data.Traffic["used_bytes"].(float64) != 0 {
-		t.Fatalf("expected used_bytes 0, got %v", extResp.Data.Traffic["used_bytes"])
-	}
-
-	// 模拟当前周期到达重置时刻：模拟当期使用了流量，时间到达 traffic_reset_at
-	pastTime := time.Now().UTC().Add(-1 * time.Hour)
-	if _, err := db.DB.NewUpdate().Model((*model.AccessGrant)(nil)).
-		Set("traffic_reset_at = ?", pastTime).
-		Set("traffic_used_bytes = ?", 2048000).
-		Where("id = ?", subID1).Exec(context.Background()); err != nil {
-		t.Fatalf("failed to update grant for reset test: %v", err)
-	}
-
-	// 查询订阅快照，触发懒重置 CheckAndResetTrafficCycle
-	reqResetCheck := httptest.NewRequest("GET", fmt.Sprintf("/api/service/subscriptions/%s", subID1), nil)
-	reqResetCheck.Header.Set("X-Service-Token", "test-service-token")
-	wResetCheck := httptest.NewRecorder()
-	r.ServeHTTP(wResetCheck, reqResetCheck)
-	if wResetCheck.Code != http.StatusOK {
-		t.Fatalf("get subscription after reset time failed: %d %s", wResetCheck.Code, wResetCheck.Body.String())
-	}
-	var resetResp struct {
-		Code int `json:"code"`
-		Data struct {
-			Status  string                 `json:"status"`
-			Traffic map[string]interface{} `json:"traffic"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(wResetCheck.Body.Bytes(), &resetResp)
-	// 到期清零：用量清零为 0，配额重置为新周期的 53687091200
-	if resetResp.Data.Traffic["quota_bytes"].(float64) != 53687091200 {
-		t.Fatalf("expected new cycle quota 53687091200, got %v", resetResp.Data.Traffic["quota_bytes"])
-	}
-	if resetResp.Data.Traffic["used_bytes"].(float64) != 0 {
-		t.Fatalf("expected cleared used_bytes 0, got %v", resetResp.Data.Traffic["used_bytes"])
-	}
-
-	// Extend idempotency on order_item_id
-	extReqReplay := httptest.NewRequest("POST", fmt.Sprintf("/api/service/subscriptions/%s/extend", subID1), bytes.NewReader(extBody))
-	extReqReplay.Header.Set("X-Service-Token", "test-service-token")
-	extReqReplay.Header.Set("Content-Type", "application/json")
-	extWReplay := httptest.NewRecorder()
-	r.ServeHTTP(extWReplay, extReqReplay)
-	if extWReplay.Code != http.StatusOK {
-		t.Fatalf("expected 200 on extend replay, got %d", extWReplay.Code)
-	}
-
-	// 7. Test QuotaSubscription
-	quotaReqData := map[string]interface{}{
-		"delta_bytes":   10737418240,
-		"order_item_id": "oi_quota_001",
-	}
-	quotaBody, _ := json.Marshal(quotaReqData)
-	quotaReq := httptest.NewRequest("POST", fmt.Sprintf("/api/service/subscriptions/%s/quota", subID1), bytes.NewReader(quotaBody))
-	quotaReq.Header.Set("X-Service-Token", "test-service-token")
-	quotaReq.Header.Set("Content-Type", "application/json")
-	quotaW := httptest.NewRecorder()
-	r.ServeHTTP(quotaW, quotaReq)
-
-	if quotaW.Code != http.StatusOK {
-		t.Fatalf("quota failed: %d %s", quotaW.Code, quotaW.Body.String())
-	}
-	var quotaResp struct {
-		Code int `json:"code"`
-		Data struct {
-			SubscriptionID    string `json:"subscription_id"`
-			Status            string `json:"status"`
-			TrafficQuotaBytes int64  `json:"traffic_quota_bytes"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(quotaW.Body.Bytes(), &quotaResp)
-	expectedTopupQuota := int64(53687091200 + 10737418240)
-	if quotaResp.Data.TrafficQuotaBytes != expectedTopupQuota {
-		t.Fatalf("expected quota %d, got %d", expectedTopupQuota, quotaResp.Data.TrafficQuotaBytes)
-	}
-
-	// 8. Test RevokeSubscription
-	revReqData := map[string]interface{}{"reason": "refund"}
-	revBody, _ := json.Marshal(revReqData)
-	revReq := httptest.NewRequest("POST", fmt.Sprintf("/api/service/subscriptions/%s/revoke", subID1), bytes.NewReader(revBody))
-	revReq.Header.Set("X-Service-Token", "test-service-token")
-	revReq.Header.Set("Content-Type", "application/json")
-	revW := httptest.NewRecorder()
-	r.ServeHTTP(revW, revReq)
-
-	if revW.Code != http.StatusOK {
-		t.Fatalf("revoke failed: %d %s", revW.Code, revW.Body.String())
-	}
-	// Revoke repeat is idempotent 200
-	revW2 := httptest.NewRecorder()
-	revReq2 := httptest.NewRequest("POST", fmt.Sprintf("/api/service/subscriptions/%s/revoke", subID1), bytes.NewReader(revBody))
-	revReq2.Header.Set("X-Service-Token", "test-service-token")
-	r.ServeHTTP(revW2, revReq2)
-	if revW2.Code != http.StatusOK {
-		t.Fatalf("expected 200 on repeat revoke, got %d", revW2.Code)
-	}
-
-	// Verify grant and credential status are revoked in DB
-	var gRevoked model.AccessGrant
-	_ = db.DB.NewSelect().Model(&gRevoked).Where("id = ?", subID1).Scan(ctx)
-	if gRevoked.Status != model.AccessGrantStatusRevoked {
-		t.Fatalf("expected grant revoked, got %s", gRevoked.Status)
-	}
-
-	// 9. Scheme A: Now buy a 3rd subscription for same user, endpoint and exit
-	// Even though #1 is revoked, count of historical grants is 2 (#1, #2), so next must be #3 ("永不重用")
-	actReq3 := map[string]interface{}{
-		"external_id":         "mall_u101",
-		"endpoint_id":         landingNode.ID,
-		"format":              "landing",
-		"exit_route_tag":      "exit-us-la-01",
-		"duration_seconds":   86400 * 30,
-		"traffic_quota_bytes": 107374182400,
-		"order_item_id":       "oi_sub_003",
-	}
-	body3, _ := json.Marshal(actReq3)
-	req3 := httptest.NewRequest("POST", "/api/service/subscriptions/activate", bytes.NewReader(body3))
-	req3.Header.Set("X-Service-Token", "test-service-token")
-	req3.Header.Set("Content-Type", "application/json")
-	w3 := httptest.NewRecorder()
-	r.ServeHTTP(w3, req3)
-
-	if w3.Code != http.StatusOK {
-		t.Fatalf("activate #3 failed: %d %s", w3.Code, w3.Body.String())
-	}
-	var resp3 struct {
-		Code int                    `json:"code"`
-		Data map[string]interface{} `json:"data"`
-	}
-	_ = json.Unmarshal(w3.Body.Bytes(), &resp3)
-	subID3 := resp3.Data["subscription_id"].(string)
-
-	var g3 model.AccessGrant
-	if err := db.DB.NewSelect().Model(&g3).Where("id = ?", subID3).Scan(ctx); err != nil {
-		t.Fatalf("grant #3 not found: %v", err)
-	}
-	if g3.TagOverride == nil || *g3.TagOverride != "US-LA-Vless-01 #3" {
-		t.Fatalf("expected TagOverride 'US-LA-Vless-01 #3' (永不重用), got %v", g3.TagOverride)
+func provisionBody(orderNo, code string) map[string]interface{} {
+	return map[string]interface{}{
+		"externalUserId":    "mall_u_v3",
+		"externalOrderNo":   orderNo,
+		"endpointId":        code,
+		"planType":          "exclusive",
+		"durationDays":      30,
+		"trafficLimitBytes": 107374182400,
+		"speedLimitMbps":    100,
+		"clientLimit":       2,
 	}
 }
 
-func TestSocks5SubscriptionRetrieval(t *testing.T) {
+func webhookEvents(t *testing.T, subID, eventType string) []model.WebhookEvent {
+	t.Helper()
+	var evs []model.WebhookEvent
+	if err := db.DB.NewSelect().Model(&evs).
+		Where("subscription_id = ? AND event_type = ?", subID, eventType).
+		Scan(context.Background()); err != nil {
+		t.Fatalf("query webhook events: %v", err)
+	}
+	return evs
+}
+
+func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	node := seedV3Node(t, "US-LA-Vless-01", "ep-us-la-01", "vless")
+	seedV3Binding(t, node.ID)
+
+	// 1. provision → 202
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-v3-001", "ep-us-la-01"))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("provision status=%d body=%s", w.Code, w.Body.String())
+	}
+	got := decodeData(t, w)
+	if got["code"] != float64(202) || got["message"] != "provisioning_accepted" {
+		t.Fatalf("bad provision envelope: %s", w.Body.String())
+	}
+	data := got["data"].(map[string]interface{})
+	subID := data["subscriptionId"].(string)
+	if data["status"] != "pending" || data["externalOrderNo"] != "ORD-v3-001" {
+		t.Fatalf("bad provision data: %v", data)
+	}
+	var g model.AccessGrant
+	if err := db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx); err != nil {
+		t.Fatalf("grant not found: %v", err)
+	}
+	if g.PlanType == nil || *g.PlanType != "exclusive" || g.SpeedLimitMbps != 100 || g.ClientLimit != 2 {
+		t.Fatalf("plan fields not stored: %+v", g)
+	}
+	if g.TagOverride != nil {
+		t.Fatalf("first sub should have no tag override, got %q", *g.TagOverride)
+	}
+	// agent-bound：应已下发期望部署，尚无 delivered 事件
+	var dep model.CredentialDeployment
+	if err := db.DB.NewSelect().Model(&dep).Where("credential_id = ?", g.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("expected desired deployment: %v", err)
+	}
+	if len(webhookEvents(t, subID, WebhookDelivered)) != 0 {
+		t.Fatalf("should not deliver before agent applied")
+	}
+
+	// 2. 幂等重放 → 200 already_provisioned，同 ID，不新建
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-v3-001", "ep-us-la-01"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("replay status=%d body=%s", w.Code, w.Body.String())
+	}
+	got = decodeData(t, w)
+	if got["message"] != "already_provisioned" || got["data"].(map[string]interface{})["subscriptionId"] != subID {
+		t.Fatalf("bad replay: %s", w.Body.String())
+	}
+	n, _ := db.DB.NewSelect().Model((*model.AccessGrant)(nil)).Where("external_ref = ?", "ORD-v3-001").Count(ctx)
+	if n != 1 {
+		t.Fatalf("idempotency broken, grants=%d", n)
+	}
+
+	// 3. 同用户同端点第二份 → 自动 #2
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-v3-002", "ep-us-la-01"))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("provision #2 status=%d %s", w.Code, w.Body.String())
+	}
+	subID2 := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	var g2 model.AccessGrant
+	_ = db.DB.NewSelect().Model(&g2).Where("id = ?", subID2).Scan(ctx)
+	if g2.TagOverride == nil || *g2.TagOverride != "US-LA-Vless-01 #2" {
+		t.Fatalf("expected auto tag #2, got %+v", g2.TagOverride)
+	}
+
+	// 4. deliver → 200，grant/credential active，startsAt 落库，delivered 事件入队
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]interface{}{})
+	if w.Code != http.StatusOK {
+		t.Fatalf("deliver status=%d %s", w.Code, w.Body.String())
+	}
+	got = decodeData(t, w)
+	if got["message"] != "delivered" {
+		t.Fatalf("bad deliver: %s", w.Body.String())
+	}
+	_ = db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx)
+	if g.Status != "active" || g.StartsAt == nil {
+		t.Fatalf("grant not delivered: %+v", g)
+	}
+	evs := webhookEvents(t, subID, WebhookDelivered)
+	if len(evs) != 1 {
+		t.Fatalf("expected 1 delivered event, got %d", len(evs))
+	}
+	var payload map[string]interface{}
+	_ = json.Unmarshal([]byte(evs[0].Payload), &payload)
+	if payload["externalOrderNo"] != "ORD-v3-001" || payload["nodeTitle"] != "US-LA-Vless-01" {
+		t.Fatalf("bad delivered payload: %s", evs[0].Payload)
+	}
+	if subURL, _ := payload["subUrl"].(string); !strings.Contains(subURL, "/sub/") {
+		t.Fatalf("delivered payload missing contract subUrl path form: %s", evs[0].Payload)
+	}
+	if tok, _ := payload["token"].(string); !strings.HasPrefix(tok, "sub_tok_") {
+		t.Fatalf("delivered token should be sub_tok_* per contract: %s", evs[0].Payload)
+	}
+	if _, ok := payload["subUrlLegacy"]; !ok {
+		t.Fatalf("delivered payload missing subUrlLegacy compat: %s", evs[0].Payload)
+	}
+	// 重复 deliver 幂等
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]interface{}{})
+	if w.Code != http.StatusOK {
+		t.Fatalf("repeat deliver status=%d", w.Code)
+	}
+
+	// 5. extend → newExpiresAt = old + 10d；重放同单号返回同一快照
+	oldExp := *g.ExpiresAt
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
+		map[string]interface{}{"durationDays": 10, "externalOrderNo": "ORD-v3-renew-01"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("extend status=%d %s", w.Code, w.Body.String())
+	}
+	got = decodeData(t, w)
+	if got["message"] != "extended" {
+		t.Fatalf("bad extend: %s", w.Body.String())
+	}
+	newExpStr := got["data"].(map[string]interface{})["newExpiresAt"].(string)
+	newExp, _ := time.Parse(time.RFC3339, newExpStr)
+	if newExp.Sub(oldExp) < 10*24*time.Hour-time.Minute || newExp.Sub(oldExp) > 10*24*time.Hour+time.Minute {
+		t.Fatalf("expected +10d, old=%v new=%v", oldExp, newExp)
+	}
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
+		map[string]interface{}{"durationDays": 10, "externalOrderNo": "ORD-v3-renew-01"})
+	if v := decodeData(t, w)["data"].(map[string]interface{})["newExpiresAt"]; v != newExpStr {
+		t.Fatalf("extend replay changed expires: %v vs %v", v, newExpStr)
+	}
+
+	// 6. 过期救回：expires 置过去 → extend → active 且用量清零
+	past := time.Now().UTC().Add(-time.Hour)
+	_, _ = db.DB.NewUpdate().Model((*model.AccessGrant)(nil)).
+		Set("expires_at = ?", past).Set("traffic_used_bytes = ?", 5000).Where("id = ?", subID).Exec(ctx)
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
+		map[string]interface{}{"durationDays": 30, "externalOrderNo": "ORD-v3-renew-02"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("extend expired status=%d %s", w.Code, w.Body.String())
+	}
+	_ = db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx)
+	if g.Status != "active" || g.TrafficUsedBytes != 0 || !g.ExpiresAt.After(time.Now().UTC()) {
+		t.Fatalf("expired rescue failed: %+v", g)
+	}
+
+	// 7. extend 超量态 → 40902（需走 quota）
+	_, _ = db.DB.NewUpdate().Model((*model.AccessGrant)(nil)).
+		Set("traffic_used_bytes = traffic_quota_bytes").Where("id = ?", subID).Exec(ctx)
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
+		map[string]interface{}{"durationDays": 30, "externalOrderNo": "ORD-v3-renew-03"})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("extend exhausted should 409, got %d %s", w.Code, w.Body.String())
+	}
+	// quota 解封
+	before := g.TrafficQuotaBytes
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/quota",
+		map[string]interface{}{"addTrafficBytes": 10737418240, "resetExhaustedStatus": true, "externalOrderNo": "ORD-v3-topup-01"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("quota status=%d %s", w.Code, w.Body.String())
+	}
+	got = decodeData(t, w)
+	if got["message"] != "quota_added" {
+		t.Fatalf("bad quota: %s", w.Body.String())
+	}
+	if total := got["data"].(map[string]interface{})["totalQuotaBytes"].(float64); int64(total) != before+10737418240 {
+		t.Fatalf("quota not accumulated: %v", got["data"])
+	}
+	// quota 重放不二次累加
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/quota",
+		map[string]interface{}{"addTrafficBytes": 10737418240, "resetExhaustedStatus": true, "externalOrderNo": "ORD-v3-topup-01"})
+	if v := decodeData(t, w)["data"].(map[string]interface{})["totalQuotaBytes"].(float64); int64(v) != before+10737418240 {
+		t.Fatalf("quota replay double-added: %v", v)
+	}
+
+	// 8. revoke → 200 releasedAt；重放 200；revoke 后 extend/quota 均 40901
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/revoke",
+		map[string]interface{}{"reason": "user_self_refund", "operator": "system_auto"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("revoke status=%d %s", w.Code, w.Body.String())
+	}
+	got = decodeData(t, w)
+	if got["message"] != "revoked" || got["data"].(map[string]interface{})["releasedAt"] == "" {
+		t.Fatalf("bad revoke: %s", w.Body.String())
+	}
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/revoke", map[string]interface{}{})
+	if w.Code != http.StatusOK {
+		t.Fatalf("repeat revoke status=%d", w.Code)
+	}
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
+		map[string]interface{}{"durationDays": 1, "externalOrderNo": "ORD-v3-renew-99"})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("extend revoked should 409, got %d", w.Code)
+	}
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/quota",
+		map[string]interface{}{"addTrafficBytes": 1, "resetExhaustedStatus": false})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("quota revoked should 409, got %d", w.Code)
+	}
+
+	// 9. 错误码
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{"externalUserId": "x"})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("provision missing fields should 400, got %d", w.Code)
+	}
+	bad := provisionBody("ORD-v3-err", "ep-no-such")
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", bad)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("provision unknown endpoint should 404, got %d %s", w.Code, w.Body.String())
+	}
+	badPlan := provisionBody("ORD-v3-err2", "ep-us-la-01")
+	badPlan["planType"] = "nope"
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", badPlan)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("provision bad planType should 400, got %d", w.Code)
+	}
+	w = doService(t, r, "POST", "/api/service/subscriptions/no-such-id/revoke", map[string]interface{}{})
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("revoke unknown should 404, got %d", w.Code)
+	}
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID2+"/quota",
+		map[string]interface{}{"addTrafficBytes": 0, "resetExhaustedStatus": false})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("quota delta 0 should 400, got %d", w.Code)
+	}
+	// 按 externalOrderNo 回查式调用（双键兼容）
+	w = doService(t, r, "POST", "/api/service/subscriptions/ORD-v3-002/revoke", map[string]interface{}{"reason": "t"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("revoke by orderNo should 200, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestV3ProvisionOnDemandPendingProcurement(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	// 1. 吃空单：endpointId:"" + onDemand:true → 202 pending_procurement，不部署、无事件。
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+		"externalUserId": "mall_u_od", "externalOrderNo": "ORD-od-001",
+		"endpointId": "", "onDemand": true,
+		"planType": "exclusive", "durationDays": 30, "trafficLimitBytes": 107374182400,
+		"country": "us",
+	})
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("ondemand provision status=%d body=%s", w.Code, w.Body.String())
+	}
+	got := decodeData(t, w)
+	data := got["data"].(map[string]interface{})
+	if data["status"] != model.AccessGrantStatusPendingProcurement {
+		t.Fatalf("want pending_procurement, got %v", data)
+	}
+	if data["externalOrderNo"] != "ORD-od-001" || data["externalUserId"] != "mall_u_od" {
+		t.Fatalf("bad ondemand data: %v", data)
+	}
+	subID := data["subscriptionId"].(string)
+	var g model.AccessGrant
+	if err := db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx); err != nil {
+		t.Fatalf("grant not found: %v", err)
+	}
+	if g.Status != model.AccessGrantStatusPendingProcurement || g.EndpointID != 0 {
+		t.Fatalf("grant should be endpoint-less pending_procurement: %+v", g)
+	}
+	if g.Country == nil || *g.Country != "US" {
+		t.Fatalf("country not stored/normalized: %+v", g.Country)
+	}
+	n, _ := db.DB.NewSelect().Model((*model.CredentialDeployment)(nil)).
+		Where("credential_id = ?", g.CredentialID).Count(ctx)
+	if n != 0 {
+		t.Fatalf("ondemand must not deploy, found %d deployments", n)
+	}
+	if len(webhookEvents(t, subID, WebhookDelivered)) != 0 ||
+		len(webhookEvents(t, subID, WebhookProvisionFailed)) != 0 {
+		t.Fatalf("ondemand must not enqueue webhook events")
+	}
+
+	// 2. 幂等重放 → 200 already_provisioned，同 ID。
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+		"externalUserId": "mall_u_od", "externalOrderNo": "ORD-od-001",
+		"endpointId": "", "onDemand": true,
+		"planType": "exclusive", "durationDays": 30, "trafficLimitBytes": 107374182400,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("ondemand replay status=%d %s", w.Code, w.Body.String())
+	}
+	if v := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"]; v != subID {
+		t.Fatalf("replay changed sub: %v vs %v", v, subID)
+	}
+
+	// 3. 空 endpoint 不带 onDemand → 仍 400（去人肉桥只认 onDemand）。
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+		"externalUserId": "mall_u_od", "externalOrderNo": "ORD-od-002",
+		"planType": "exclusive", "durationDays": 30, "trafficLimitBytes": 0,
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("empty endpoint without onDemand should 400, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 4. 空单直接放行 → 409（必须先内转交付绑定端点）。
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]interface{}{})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("deliver pending_procurement should 409, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 5. 内转交付：deliver-to-order 绑定端点后 active + delivered 事件。
+	node := seedV3Node(t, "OD-UK-01", "ep-od-uk-01", "vless")
+	seedV3Binding(t, node.ID)
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+		"externalOrderNo": "ORD-od-001", "externalUserId": "mall_u_od",
+		"endpointId": "ep-od-uk-01",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("deliver-to-order bind status=%d %s", w.Code, w.Body.String())
+	}
+	_ = db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx)
+	if g.Status != model.AccessGrantStatusActive || g.EndpointID != node.ID {
+		t.Fatalf("grant should be bound+active: %+v", g)
+	}
+	evs := webhookEvents(t, subID, WebhookDelivered)
+	if len(evs) != 1 {
+		t.Fatalf("expected 1 delivered event after bind, got %d", len(evs))
+	}
+	var payload map[string]interface{}
+	_ = json.Unmarshal([]byte(evs[0].Payload), &payload)
+	if payload["subscriptionId"] != subID || payload["externalOrderNo"] != "ORD-od-001" {
+		t.Fatalf("bad delivered payload: %s", evs[0].Payload)
+	}
+	if tok, _ := payload["token"].(string); !strings.HasPrefix(tok, "sub_tok_") {
+		t.Fatalf("delivered token should be sub_tok_*: %s", evs[0].Payload)
+	}
+	if subURL, _ := payload["subUrl"].(string); !strings.Contains(subURL, "/sub/") {
+		t.Fatalf("delivered subUrl should be path form: %s", evs[0].Payload)
+	}
+	if _, ok := payload["expiresAt"]; !ok {
+		t.Fatalf("delivered payload missing expiresAt: %s", evs[0].Payload)
+	}
+}
+
+func TestV3ProvisionSocksInstantDeliver(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	country := "US"
+	s5 := &model.Node{
+		Tag: "US-Socks-01", NodeName: "US-Socks-01", Protocol: "socks5",
+		ServerAddress: "198.51.100.99", ServerPort: 1080, Country: &country,
+		EndpointCode: strPtr("ep-socks-us-01"), IsActive: true, Status: "active",
+	}
+	if _, err := db.DB.NewInsert().Model(s5).Exec(ctx); err != nil {
+		t.Fatalf("insert socks node: %v", err)
+	}
+
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+		"externalUserId": "mall_u_socks", "externalOrderNo": "ORD-socks-001",
+		"endpointId": "ep-socks-us-01", "planType": "light_share",
+		"durationDays": 30, "trafficLimitBytes": 0,
+	})
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("provision socks status=%d %s", w.Code, w.Body.String())
+	}
+	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	var g model.AccessGrant
+	_ = db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx)
+	if g.Status != "active" || g.StartsAt == nil {
+		t.Fatalf("socks should deliver instantly: %+v", g)
+	}
+	if len(webhookEvents(t, subID, WebhookDelivered)) != 1 {
+		t.Fatalf("expected delivered event for socks")
+	}
+
+	// GOST 名单与用户列表可用
+	var u model.User
+	_ = db.DB.NewSelect().Model(&u).Where("id = ?", g.UserID).Scan(ctx)
+	req := httptest.NewRequest("GET", fmt.Sprintf("/api/service/socks5/nodes/%d/auth-list", s5.ID), nil)
+	req.Header.Set("X-Service-Token", "test-service-token")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), fmt.Sprintf("u%d_", u.ID)) {
+		t.Fatalf("gost list bad: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestV3ProvisionNoBindingFailedEvent(t *testing.T) {
 	r, cleanup := setupServiceTest(t)
 	defer cleanup()
 
+	seedV3Node(t, "Lonely-01", "ep-lonely-01", "vless")
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-lonely-001", "ep-lonely-01"))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("provision status=%d %s", w.Code, w.Body.String())
+	}
+	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	evs := webhookEvents(t, subID, WebhookProvisionFailed)
+	if len(evs) != 1 {
+		t.Fatalf("expected provision_failed event, got %d", len(evs))
+	}
+	if !strings.Contains(evs[0].Payload, "NO_AGENT_BINDING") {
+		t.Fatalf("bad failed payload: %s", evs[0].Payload)
+	}
+}
+
+func TestV3AgentAppliedTriggersDelivered(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterAgentRoutes(r)
 	ctx := context.Background()
 
-	// Create socks5 mother node
-	countryUS := "US"
-	s5Node := &model.Node{
-		Tag:           "US-Socks-Canonical-01",
-		NodeName:      "US-Socks-Canonical-01",
-		Protocol:      "socks5",
-		ServerAddress: "198.51.100.99",
-		ServerPort:    1080,
-		Country:       &countryUS,
-		IsActive:      true,
-		Status:        "active",
-	}
-	if _, err := db.DB.NewInsert().Model(s5Node).Exec(ctx); err != nil {
-		t.Fatalf("failed to insert socks5 node: %v", err)
+	node := seedV3Node(t, "HK-Ap-01", "ep-hk-ap-01", "vless")
+	token := "agent-report-token"
+	_, _ = db.DB.NewInsert().Model(&model.AgentNode{ID: "ag_ap_01", Name: "ap", Status: "online", ControlTokenCiphertext: &token}).Exec(ctx)
+	_, _ = db.DB.NewInsert().Model(&model.EndpointAgentBinding{EndpointID: node.ID, AgentNodeID: "ag_ap_01", Status: "active"}).Exec(ctx)
+
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-ap-001", "ep-hk-ap-01"))
+	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	var g model.AccessGrant
+	_ = db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx)
+	var dep model.CredentialDeployment
+	if err := db.DB.NewSelect().Model(&dep).Where("credential_id = ?", g.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("expected deployment: %v", err)
 	}
 
-	// Activate socks5 subscription
-	actReq := map[string]interface{}{
-		"external_id":         "mall_u202",
-		"endpoint_id":         s5Node.ID,
-		"format":              "socks",
-		"duration_seconds":   86400 * 30,
-		"traffic_quota_bytes": 0, // unlimited
-		"order_item_id":       "oi_socks_001",
-	}
-	actBody, _ := json.Marshal(actReq)
-	req := httptest.NewRequest("POST", "/api/service/subscriptions/activate", bytes.NewReader(actBody))
-	req.Header.Set("X-Service-Token", "test-service-token")
+	// Agent 上报 applied=active（同 revision）
+	reportBody := map[string]interface{}{"items": []map[string]interface{}{
+		{"credential_id": g.CredentialID, "endpoint_id": node.ID, "applied_state": "active", "revision": dep.Revision},
+	}}
+	body, _ := json.Marshal(reportBody)
+	req := httptest.NewRequest("POST", "/api/agent/v1/deployments/report", bytes.NewReader(body))
+	req.Header.Set("X-Agent-Token", token)
 	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("activate socks5 failed: %d %s", w.Code, w.Body.String())
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("report status=%d %s", rec.Code, rec.Body.String())
 	}
-	var actResp struct {
-		Code int `json:"code"`
-		Data struct {
-			SubscriptionID string `json:"subscription_id"`
-			UserID         int64  `json:"user_id"`
-		} `json:"data"`
+	_ = db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx)
+	if g.Status != "active" {
+		t.Fatalf("grant should be active after applied, got %s", g.Status)
 	}
-	_ = json.Unmarshal(w.Body.Bytes(), &actResp)
-	subID := actResp.Data.SubscriptionID
-
-	// Release it
-	relReq := httptest.NewRequest("POST", fmt.Sprintf("/api/service/subscriptions/%s/release", subID), nil)
-	relReq.Header.Set("X-Service-Token", "test-service-token")
-	relW := httptest.NewRecorder()
-	r.ServeHTTP(relW, relReq)
-	if relW.Code != http.StatusOK {
-		t.Fatalf("release socks5 failed: %d %s", relW.Code, relW.Body.String())
-	}
-
-	// Fetch user token
-	var u model.User
-	if err := db.DB.NewSelect().Model(&u).Where("id = ?", actResp.Data.UserID).Scan(ctx); err != nil {
-		t.Fatalf("user not found: %v", err)
-	}
-
-	// 1. Test GetGostNodeAuthList includes the canonical credential
-	gostReq := httptest.NewRequest("GET", fmt.Sprintf("/api/service/socks5/nodes/%d/auth-list", s5Node.ID), nil)
-	gostReq.Header.Set("X-Service-Token", "test-service-token")
-	gostW := httptest.NewRecorder()
-	r.ServeHTTP(gostW, gostReq)
-	if gostW.Code != http.StatusOK {
-		t.Fatalf("gost auth list failed: %d %s", gostW.Code, gostW.Body.String())
-	}
-	gostOut := gostW.Body.String()
-	expectedUnamePrefix := fmt.Sprintf("u%d_", u.ID)
-	if !strings.Contains(gostOut, expectedUnamePrefix) {
-		t.Fatalf("expected gost auth list to contain canonical username prefix %s, got: %s", expectedUnamePrefix, gostOut)
-	}
-
-	// 2. Test GetUserSocks5List returns the canonical socks5 proxy
-	userS5Req := httptest.NewRequest("GET", fmt.Sprintf("/api/service/users/%s/socks5/list?format=text", u.Token), nil)
-	userS5Req.Header.Set("X-Service-Token", "test-service-token")
-	userS5W := httptest.NewRecorder()
-	r.ServeHTTP(userS5W, userS5Req)
-	if userS5W.Code != http.StatusOK {
-		t.Fatalf("user socks5 list failed: %d %s", userS5W.Code, userS5W.Body.String())
-	}
-	userS5Out := userS5W.Body.String()
-	expectedLinePrefix := fmt.Sprintf("198.51.100.99:1080:%s", expectedUnamePrefix)
-	if !strings.Contains(userS5Out, expectedLinePrefix) {
-		t.Fatalf("expected socks5 text list to contain %s, got: %s", expectedLinePrefix, userS5Out)
+	if len(webhookEvents(t, subID, WebhookDelivered)) != 1 {
+		t.Fatalf("expected delivered event after applied")
 	}
 }

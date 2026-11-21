@@ -1,6 +1,20 @@
 # mall对接 Noder：代理订阅交付设计定稿
 
-> 状态：定稿 v3.5
+> ⚠️ **本文已被 Mall ↔ Noder 通信契约 v3.0（对称解耦架构，2026-11-20）替代**：
+> 以 `docs/api.md` §5 为准。核心变更：`activate`/`release` 两阶段取消，改为
+> `provision` 统一 `202` 异步受理 + Noder Webhook 回调结案；端点寻址改为 `endpoint_code`
+> 字符串；字段 camelCase；`extend` 只延时间、`quota` 只加额度；幂等键改为 `externalOrderNo`。
+> 新旧对照见 `docs/api.md` §5.7。本文保留为历史设计参考。
+>
+> 状态收口（2026-11-21，见 `docs/api.md` §5.1e–§5.1g）：Noder 侧 `access_grants`
+> `pending_activation→pending`、`traffic_exhausted→exhausted`（`subscription.exhausted`
+> 事件同步更名），`disabled`/`activation_failed` 下线为 `revoked`（存量由
+> `migrations/002_status_consolidation.sql` + 启动期 `UPDATE` 迁移）；
+> 新增待采购池 `GET /api/admin/subscriptions/pending`、内转交付
+> `POST /api/admin/subscriptions/{id}/assign`、保活对账
+> `GET /api/service/subscriptions/{id}`。本文正文的历史状态字面不再更新。
+>
+> 状态：定稿 v3.5（已被 v3.0 替代）
 > 日期：2026-11-09
 > 涉及仓库：`Mall`（`/home/ryu/code/Mall`）、`Noder`（`/home/ryu/code/noder`）
 > 相关文档：[代理网络模型解耦](../decisions/proxy_architecture_split.md)、[代理节点自动交付与路由](../architecture/proxy_delivery_automation.md)、[Agent 控制面设计](./attach-agent.md)、[流量计费与配额](./traffic-billing.md)、[Xray 流量统计实验记录](./xray-stats-experiment.md)、[线上迁移手册 D10](./prod-d10-sqlite-runbook.md)、[Mall 履约实施规范](./mall-proxy-fulfillment-spec.md)

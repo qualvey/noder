@@ -45,7 +45,7 @@ func TestListServiceReleaseLogs_PaginationAndFilters(t *testing.T) {
 	binding := &model.EndpointAgentBinding{EndpointID: node.ID, AgentNodeID: agent.ID, Status: "active"}
 	if _, err := db.DB.NewInsert().Model(binding).Exec(t.Context()); err != nil { t.Fatalf("insert binding %v", err) }
 
-	// Activate subscription via service API (will create pending_activation grant)
+	// Activate subscription via service API (will create pending grant)
 	// We need to directly create a grant for faster test, then call release
 	// Use the handler's Release flow: create user, credential, grant manually
 	// Simpler: insert release log entries manually and test query

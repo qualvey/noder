@@ -2,12 +2,22 @@
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
-import type { ServiceReleaseLog, ServiceReleaseLogStats } from '../types'
+import type { ServiceReleaseLog, ServiceReleaseLogStats, ServiceRequestLog, ServiceRequestLogStats, WebhookEvent } from '../types'
 import { copyText } from '../utils'
 import { ToastKey } from '../injectionKeys'
 
 const { t } = useI18n()
 const toast = inject(ToastKey)
+
+type LogTab = 'release' | 'requests'
+const logTab = ref<LogTab>('release')
+
+function switchLogTab(next: LogTab) {
+  if (logTab.value === next) return
+  logTab.value = next
+  if (next === 'requests') { void fetchRequestPage(1); void fetchRequestStats() }
+  else { fetchPage(1); fetchStats() }
+}
 
 const loading = ref(false)
 const items = ref<ServiceReleaseLog[]>([])
@@ -33,6 +43,46 @@ const filters = ref({
 
 const detail = ref<ServiceReleaseLog | null>(null)
 const showDetail = ref(false)
+const detailWebhooks = ref<WebhookEvent[]>([])
+const detailWebhookLoading = ref(false)
+const retryingWebhookId = ref<number | null>(null)
+
+// 按订单交付（v3.1 场景 B）：运维录机后以订单号结单
+const deliverForm = ref({ externalOrderNo: '', externalUserId: '', endpointId: '', durationDays: '30', trafficGB: '100' })
+const delivering = ref(false)
+async function onDeliverToOrder() {
+  const orderNo = deliverForm.value.externalOrderNo.trim()
+  const userId = deliverForm.value.externalUserId.trim()
+  const endpointId = deliverForm.value.endpointId.trim()
+  if (!orderNo || !userId || !endpointId) { toast?.('订单号/用户/端点必填', 'error'); return }
+  const durationDays = Number(deliverForm.value.durationDays) || 30
+  const trafficLimitBytes = Math.round((Number(deliverForm.value.trafficGB) || 0) * 1024 * 1024 * 1024)
+  delivering.value = true
+  try {
+    const res = await api.subscriptions.deliverToOrder({ externalOrderNo: orderNo, externalUserId: userId, endpointId, durationDays, trafficLimitBytes })
+    const d = (res as unknown as { data?: { subscriptionId?: string } }).data ?? (res as unknown as { subscriptionId?: string })
+    toast?.(`按订单交付成功：${(d as { subscriptionId?: string }).subscriptionId ?? ''}`, 'info')
+    deliverForm.value.externalOrderNo = ''
+    fetchPage(1)
+  } catch (e) { toast?.((e as Error).message, 'error') } finally { delivering.value = false }
+}
+
+// 按订阅放行：provision 后 pending 的订阅，运维确认机器就绪后放行。
+// {id} 支持 subscriptionId 或 externalOrderNo；交付动作只走控制台，不对 Mall 开放。
+const deliverByIdForm = ref({ subscriptionId: '' })
+const deliveringById = ref(false)
+async function onDeliverById() {
+  const id = deliverByIdForm.value.subscriptionId.trim()
+  if (!id) { toast?.('订阅ID / 订单号必填', 'error'); return }
+  deliveringById.value = true
+  try {
+    const res = await api.subscriptions.deliver(id)
+    const d = (res as unknown as { data?: { subscriptionId?: string } }).data ?? (res as unknown as { subscriptionId?: string })
+    toast?.(`按订阅放行成功：${(d as { subscriptionId?: string }).subscriptionId ?? id}`, 'info')
+    deliverByIdForm.value.subscriptionId = ''
+    fetchPage(1)
+  } catch (e) { toast?.((e as Error).message, 'error') } finally { deliveringById.value = false }
+}
 
 function formatTime(v?: string | null) {
   if (!v) return '-'
@@ -96,10 +146,89 @@ async function openDetail(row: ServiceReleaseLog) {
     detail.value = row
     showDetail.value = true
   }
+  // 放行日志的 delivered 只代表 Noder 置 active，Mall 签收看 webhook_events。
+  const subId = (detail.value?.subscription_id || row.subscription_id || '').trim()
+  if (!subId) {
+    detailWebhooks.value = []
+    return
+  }
+  detailWebhookLoading.value = true
+  try {
+    const data = await api.webhookEvents.list({ subscription_id: subId, limit: 20 })
+    detailWebhooks.value = data.items ?? []
+  } catch {
+    detailWebhooks.value = []
+  } finally {
+    detailWebhookLoading.value = false
+  }
+}
+
+async function retryDetailWebhook(ev: WebhookEvent) {
+  retryingWebhookId.value = ev.id
+  try {
+    await api.webhookEvents.retry(ev.id)
+    toast?.(t('webhooks.retryQueued', { id: ev.event_id }), 'info')
+    if (detail.value?.subscription_id) {
+      const data = await api.webhookEvents.list({ subscription_id: detail.value.subscription_id, limit: 20 })
+      detailWebhooks.value = data.items ?? []
+    }
+  } catch (e) {
+    toast?.((e as Error).message, 'error')
+  } finally {
+    retryingWebhookId.value = null
+  }
 }
 async function copyId(v: string) {
   const ok = await copyText(v)
   toast?.(ok ? t('releaseLogs.copySuccess') : t('releaseLogs.copyFailed'), ok ? 'info' : 'error')
+}
+
+// Mall 请求审计 tab：/api/service/* 全量 HTTP 记录
+const ritems = ref<ServiceRequestLog[]>([])
+const rtotal = ref(0)
+const rpage = ref(1)
+const rlimit = ref(20)
+const rtotalPages = ref(0)
+const rstats = ref<ServiceRequestLogStats | null>(null)
+const rfilters = ref({ route: '', resource: '', http_status: '', request_id: '', since: '', until: '' })
+
+async function fetchRequestPage(p = rpage.value) {
+  loading.value = true
+  rpage.value = p
+  try {
+    const data = await api.requestLogs.list({
+      page: p,
+      limit: rlimit.value,
+      route: rfilters.value.route.trim() || undefined,
+      resource: rfilters.value.resource.trim() || undefined,
+      http_status: rfilters.value.http_status.trim() ? Number(rfilters.value.http_status.trim()) : undefined,
+      request_id: rfilters.value.request_id.trim() || undefined,
+      since: rfilters.value.since || undefined,
+      until: rfilters.value.until || undefined,
+    })
+    ritems.value = data.items ?? []
+    rtotal.value = data.total ?? 0
+    rtotalPages.value = data.total_pages ?? Math.ceil(rtotal.value / rlimit.value)
+  } catch (e) { toast?.((e as Error).message, 'error') } finally { loading.value = false }
+}
+
+async function fetchRequestStats() {
+  try {
+    rstats.value = await api.requestLogs.stats({ since: rfilters.value.since || undefined, until: rfilters.value.until || undefined })
+  } catch { /* ignore */ }
+}
+
+function onRequestSearch() { fetchRequestPage(1); fetchRequestStats() }
+function onRequestReset() {
+  rfilters.value = { route: '', resource: '', http_status: '', request_id: '', since: '', until: '' }
+  fetchRequestPage(1); fetchRequestStats()
+}
+
+function reqStatusCls(s: number) {
+  if (s >= 200 && s < 300) return 'text-emerald-500'
+  if (s >= 500) return 'text-red-500 font-semibold'
+  if (s >= 400) return 'text-amber-500 font-semibold'
+  return ''
 }
 
 // debounce q input — mature UX
@@ -109,21 +238,34 @@ watch(() => filters.value.q, () => {
   qTimer = window.setTimeout(() => fetchPage(1), 380)
 })
 
-onMounted(() => { fetchPage(1); fetchStats() })
+onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestStats() })
 </script>
 
 <template>
   <section class="tab-content logs-tab">
     <div class="section-header">
-      <div class="section-title">{{ t('releaseLogs.title') }} <span class="api-path">{{ t('releaseLogs.apiPath') }}</span></div>
+      <div class="section-title">{{ t('releaseLogs.title') }} <span class="api-path">{{ logTab === 'requests' ? 'Noder · /api/admin/service-request-logs' : t('releaseLogs.apiPath') }}</span></div>
       <div class="section-actions">
-        <span class="total-text">{{ t('releaseLogs.total', { total, totalPages }) }}</span>
-        <button class="btn btn-secondary btn-sm" @click="onSearch">{{ t('releaseLogs.refresh') }}</button>
+        <span class="total-text">{{ t('releaseLogs.total', { total: logTab === 'requests' ? rtotal : total, totalPages: logTab === 'requests' ? rtotalPages : totalPages }) }}</span>
+        <button class="btn btn-secondary btn-sm" @click="logTab === 'requests' ? onRequestSearch() : onSearch()">{{ t('releaseLogs.refresh') }}</button>
       </div>
     </div>
 
+    <div class="flex gap-2 mb-3" role="tablist" :aria-label="t('releaseLogs.title')">
+      <button
+        role="tab" :aria-selected="logTab === 'release'"
+        class="px-3 py-1.5 rounded-md text-sm border transition-colors"
+        :class="logTab === 'release' ? 'bg-primary text-white border-primary' : 'bg-transparent border-glass text-muted hover:text-primary'"
+        @click="switchLogTab('release')">{{ t('releaseLogs.tabRelease') }}</button>
+      <button
+        role="tab" :aria-selected="logTab === 'requests'"
+        class="px-3 py-1.5 rounded-md text-sm border transition-colors"
+        :class="logTab === 'requests' ? 'bg-primary text-white border-primary' : 'bg-transparent border-glass text-muted hover:text-primary'"
+        @click="switchLogTab('requests')">{{ t('releaseLogs.tabRequests') }}<span v-if="rtotal > 0" class="ml-1 rounded-full px-1.5 text-xs" :class="logTab === 'requests' ? 'bg-white/20' : 'bg-soft'">{{ rtotal }}</span></button>
+    </div>
+
     <!-- Stats header — dashboard best practice -->
-    <div v-if="stats" class="metrics-grid metrics-grid-flush">
+    <div v-if="logTab === 'release' && stats" class="metrics-grid metrics-grid-flush">
       <div class="metric-card"><div class="metric-info"><h4>{{ t('releaseLogs.statsTotal') }}</h4><div class="value">{{ stats.total }}</div></div><div class="metric-icon icon-status">📊</div></div>
       <div class="metric-card"><div class="metric-info"><h4>{{ t('releaseLogs.statsSuccess') }}</h4><div class="value value-success">{{ stats.success }}</div></div><div class="metric-icon icon-node">✓</div></div>
       <div class="metric-card"><div class="metric-info"><h4>{{ t('releaseLogs.statsDelivered') }}</h4><div class="value">{{ stats.delivered }}</div></div><div class="metric-icon icon-user">🚀</div></div>
@@ -131,7 +273,7 @@ onMounted(() => { fetchPage(1); fetchStats() })
     </div>
 
     <!-- Filters — fieldset + accessible labels, responsive grid -->
-    <fieldset class="filter-panel">
+    <fieldset v-if="logTab === 'release'" class="filter-panel">
       <legend class="sr-only">{{ t('releaseLogs.filterLegend') }}</legend>
       <div class="filter-grid">
         <label class="filter-field">
@@ -198,8 +340,34 @@ onMounted(() => { fetchPage(1); fetchStats() })
       </div>
     </fieldset>
 
+    <!-- 按订单交付（v3.1 场景 B）：采购录机后运维结单 -->
+    <fieldset v-if="logTab === 'release'" class="filter-panel">
+      <legend>按订单交付（采购后结单）</legend>
+      <div class="filter-grid">
+        <label class="filter-field"><span>订单号 externalOrderNo</span><input v-model="deliverForm.externalOrderNo" class="form-control" placeholder="ORD-..." /></label>
+        <label class="filter-field"><span>用户 externalUserId</span><input v-model="deliverForm.externalUserId" class="form-control" placeholder="usr_..." /></label>
+        <label class="filter-field"><span>端点 endpointId（编码/数字ID）</span><input v-model="deliverForm.endpointId" class="form-control" placeholder="ep-uk-01" /></label>
+        <label class="filter-field"><span>时长（天）</span><input v-model="deliverForm.durationDays" class="form-control" type="number" min="1" /></label>
+        <label class="filter-field"><span>流量（GB，0=不限）</span><input v-model="deliverForm.trafficGB" class="form-control" type="number" min="0" /></label>
+      </div>
+      <div class="filter-actions">
+        <button class="btn btn-primary btn-sm" @click="onDeliverToOrder" :disabled="delivering">{{ delivering ? '交付中…' : '按订单交付' }}</button>
+      </div>
+    </fieldset>
+
+    <!-- 按订阅放行：provision 后待交付的订阅，确认机器就绪后手动放行 -->
+    <fieldset v-if="logTab === 'release'" class="filter-panel">
+      <legend>按订阅放行（已有订阅）</legend>
+      <div class="filter-grid">
+        <label class="filter-field"><span>订阅ID / 订单号</span><input v-model="deliverByIdForm.subscriptionId" class="form-control" placeholder="sub_noder_... 或 ORD-..." @keyup.enter="onDeliverById" /></label>
+      </div>
+      <div class="filter-actions">
+        <button class="btn btn-primary btn-sm" @click="onDeliverById" :disabled="deliveringById">{{ deliveringById ? '放行中…' : '按订阅放行' }}</button>
+      </div>
+    </fieldset>
+
     <!-- Table — semantic, scrollable, stable layout -->
-    <div class="table-container">
+    <div v-if="logTab === 'release'" class="table-container">
       <table class="data-table" role="table" :aria-label="t('releaseLogs.title')">
         <thead>
           <tr>
@@ -245,7 +413,7 @@ onMounted(() => { fetchPage(1); fetchStats() })
     </div>
 
     <!-- Pagination — mature: page numbers, limit selector, prev/next -->
-    <div class="pagination-bar">
+    <div v-if="logTab === 'release'" class="pagination-bar">
       <div class="pagination-info">{{ t('releaseLogs.pageInfo', { page, totalPages }) }}
         <select :value="limit" @change="onLimitChange" class="form-control limit-select">
           <option :value="20">20</option>
@@ -259,6 +427,96 @@ onMounted(() => { fetchPage(1); fetchStats() })
         <button class="btn btn-secondary btn-sm" :disabled="page>=totalPages || loading" @click="fetchPage(page+1)">{{ t('releaseLogs.btnNext') }}</button>
       </div>
     </div>
+    <!-- Mall 请求审计 tab：/api/service/* 全量 HTTP 记录 -->
+    <template v-if="logTab === 'requests'">
+      <div v-if="rstats" class="flex flex-wrap gap-2 mb-3 text-sm">
+        <span class="px-2 py-1 rounded-md border border-glass">{{ t('releaseLogs.reqStatsTotal', { n: rstats.total }) }}</span>
+        <span class="px-2 py-1 rounded-md border border-glass text-emerald-500">2xx {{ rstats.success_2xx }}</span>
+        <span class="px-2 py-1 rounded-md border border-glass text-amber-500">4xx {{ rstats.client_4xx }}</span>
+        <span class="px-2 py-1 rounded-md border border-glass text-red-500">5xx {{ rstats.server_5xx }}</span>
+      </div>
+
+      <fieldset class="filter-panel">
+        <legend class="sr-only">{{ t('releaseLogs.reqFilterLegend') }}</legend>
+        <div class="filter-grid">
+          <label class="filter-field">
+            <span>{{ t('releaseLogs.reqRoute') }}</span>
+            <input v-model="rfilters.route" class="form-control" :placeholder="t('releaseLogs.reqRoutePlaceholder')" @keydown.enter="onRequestSearch" />
+          </label>
+          <label class="filter-field">
+            <span>{{ t('releaseLogs.reqResource') }}</span>
+            <input v-model="rfilters.resource" class="form-control" :placeholder="t('releaseLogs.reqResourcePlaceholder')" @keydown.enter="onRequestSearch" />
+          </label>
+          <label class="filter-field">
+            <span>{{ t('releaseLogs.reqStatus') }}</span>
+            <input v-model="rfilters.http_status" class="form-control" :placeholder="t('releaseLogs.reqStatusPlaceholder')" @keydown.enter="onRequestSearch" />
+          </label>
+          <label class="filter-field">
+            <span>{{ t('releaseLogs.reqRequestId') }}</span>
+            <input v-model="rfilters.request_id" class="form-control mono" placeholder="req_…" @keydown.enter="onRequestSearch" />
+          </label>
+          <label class="filter-field">
+            <span>{{ t('releaseLogs.filterSince') }}</span>
+            <input v-model="rfilters.since" class="form-control" type="date" />
+          </label>
+          <label class="filter-field">
+            <span>{{ t('releaseLogs.filterUntil') }}</span>
+            <input v-model="rfilters.until" class="form-control" type="date" />
+          </label>
+        </div>
+        <div class="filter-actions">
+          <button class="btn btn-primary btn-sm" @click="onRequestSearch" :disabled="loading">{{ t('releaseLogs.btnSearch') }}</button>
+          <button class="btn btn-secondary btn-sm" @click="onRequestReset" :disabled="loading">{{ t('releaseLogs.btnReset') }}</button>
+        </div>
+      </fieldset>
+
+      <div class="table-container">
+        <table class="data-table" role="table" :aria-label="t('releaseLogs.tabRequests')">
+          <thead>
+            <tr>
+              <th scope="col" class="col-id">{{ t('releaseLogs.reqColId') }}</th>
+              <th scope="col">{{ t('releaseLogs.reqColMethod') }}</th>
+              <th scope="col">{{ t('releaseLogs.reqColRoute') }}</th>
+              <th scope="col">{{ t('releaseLogs.reqColResource') }}</th>
+              <th scope="col" class="col-status">{{ t('releaseLogs.reqColStatus') }}</th>
+              <th scope="col">{{ t('releaseLogs.reqColCaller') }}</th>
+              <th scope="col" class="col-latency">{{ t('releaseLogs.colLatency') }}</th>
+              <th scope="col" class="col-time">{{ t('releaseLogs.colTime') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="loading">
+              <td colspan="8" class="state-cell">
+                <span class="spinner spinner-inline"></span>
+                {{ t('common.loading') }}
+              </td>
+            </tr>
+            <tr v-else-if="!ritems.length">
+              <td colspan="8" class="state-cell-lg">{{ t('releaseLogs.reqEmpty') }}</td>
+            </tr>
+            <tr v-for="row in ritems" :key="row.id">
+              <td><code class="mono-id">{{ row.id }}</code></td>
+              <td><code class="mono-id">{{ row.method }}</code></td>
+              <td class="mono" :title="row.route">{{ row.route }}</td>
+              <td class="mono" :title="row.resource || ''">{{ row.resource || '-' }}</td>
+              <td><span :class="reqStatusCls(row.http_status)">{{ row.http_status }}</span></td>
+              <td class="mono" :title="row.request_id || ''">{{ row.caller_ip }}</td>
+              <td class="muted-sm">{{ row.latency_ms }}ms</td>
+              <td class="muted-xs"><time :datetime="row.created_at">{{ formatTime(row.created_at) }}</time></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination-bar">
+        <div class="pagination-info">{{ t('releaseLogs.pageInfo', { page: rpage, totalPages: rtotalPages }) }}</div>
+        <div class="pagination-actions">
+          <button class="btn btn-secondary btn-sm" :disabled="rpage<=1 || loading" @click="fetchRequestPage(rpage-1)">{{ t('releaseLogs.btnPrev') }}</button>
+          <span class="page-text">{{ rpage }} / {{ rtotalPages || 1 }}</span>
+          <button class="btn btn-secondary btn-sm" :disabled="rpage>=rtotalPages || loading" @click="fetchRequestPage(rpage+1)">{{ t('releaseLogs.btnNext') }}</button>
+        </div>
+      </div>
+    </template>
   </section>
 
   <!-- Detail — native dialog pattern via overlay -->
@@ -276,6 +534,17 @@ onMounted(() => { fetchPage(1); fetchStats() })
         <div class="detail-row"><span class="detail-label">{{ t('releaseLogs.detailResult') }}</span><span>HTTP {{ detail.http_status }} / 业务 {{ detail.business_code }} · {{ detail.error_code || t('releaseLogs.ok') }} · {{ detail.delivered ? t('releaseLogs.delivered') : t('releaseLogs.notDelivered') }} · Agent {{ detail.agent_online ? t('releaseLogs.online') : t('releaseLogs.offline') }} · {{ detail.deployment_count }} {{ t('releaseLogs.detailDeployments') }}</span></div>
         <div class="detail-row"><span class="detail-label">{{ t('releaseLogs.detailMessage') }}</span><span class="detail-message">{{ detail.message || '-' }}</span></div>
         <div class="detail-row"><span class="detail-label">{{ t('releaseLogs.detailTime') }}</span><span><time :datetime="detail.created_at">{{ formatTime(detail.created_at) }}</time> · {{ detail.latency_ms }}ms</span></div>
+        <div class="detail-row"><span class="detail-label">{{ t('webhooks.title') }}</span>
+          <span v-if="detailWebhookLoading" class="detail-message">loading…</span>
+          <span v-else-if="!detailWebhooks.length" class="detail-message">- {{ t('webhooks.empty') }}</span>
+          <span v-else class="webhook-list">
+            <span v-for="ev in detailWebhooks" :key="ev.id" class="webhook-row">
+              <code>{{ ev.event_type }} · {{ ev.status }}#{{ ev.attempts }}</code>
+              <span class="webhook-err" :title="ev.last_error || ''">{{ ev.last_error || '' }}</span>
+              <button v-if="ev.status === 'retry' || ev.status === 'failed'" class="btn btn-secondary btn-sm" :disabled="retryingWebhookId === ev.id" @click="retryDetailWebhook(ev)">{{ t('webhooks.retry') }}</button>
+            </span>
+          </span>
+        </div>
         <div class="detail-actions"><button class="btn btn-secondary btn-sm" @click="detail && copyId(detail.subscription_id)">{{ t('releaseLogs.copySubId') }}</button> <button class="btn btn-primary btn-sm" @click="showDetail=false">{{ t('releaseLogs.btnClose') }}</button></div>
       </div>
     </div>
@@ -422,4 +691,8 @@ onMounted(() => { fetchPage(1); fetchStats() })
   text-align: right;
   margin-top: 8px;
 }
+.webhook-list { display: flex; flex-direction: column; gap: 6px; }
+.webhook-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 0.78rem; }
+.webhook-row code { font-size: 0.72rem; }
+.webhook-err { color: var(--accent-amber); font-size: 0.72rem; word-break: break-all; }
 </style>

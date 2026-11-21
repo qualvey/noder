@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"noder/internal/config"
 	"noder/internal/db"
 	"noder/internal/model"
 )
@@ -26,11 +28,46 @@ func agentRandomHex(n int) string {
 }
 
 func isAgentOnline(agent *model.AgentNode) bool {
+	// 就绪语义（决定3：阻塞）：连接在线 && xray 在线。
+	// unknown 按离线处理，即 xray_status 非 online 或 xray_updated_at 超期都视为未就绪。
+	return isAgentConnOnline(agent) && isXrayOnline(agent)
+}
+
+func isAgentConnOnline(agent *model.AgentNode) bool {
 	if agent == nil || agent.Status == "disabled" || agent.LastHeartbeatAt == nil {
 		return false
 	}
 	cutoff := time.Now().UTC().Add(-90 * time.Second)
 	return agent.LastHeartbeatAt.After(cutoff)
+}
+
+func isXrayOnline(agent *model.AgentNode) bool {
+	if agent == nil || agent.Status == "disabled" {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(agent.XrayStatus), "online") {
+		return false
+	}
+	if agent.XrayUpdatedAt == nil {
+		return false
+	}
+	cutoff := time.Now().UTC().Add(-90 * time.Second)
+	return agent.XrayUpdatedAt.After(cutoff)
+}
+
+// agentDisplayState 三态（+ disabled 管理态）：
+// disabled > offline（连接不存活） > xray_offline（连接活、xray 不活/unknown） > online
+func agentDisplayState(agent *model.AgentNode) string {
+	if agent != nil && agent.Status == "disabled" {
+		return "disabled"
+	}
+	if !isAgentConnOnline(agent) {
+		return "offline"
+	}
+	if !isXrayOnline(agent) {
+		return "xray_offline"
+	}
+	return "online"
 }
 
 func RegisterAgentAdminRoutes(r chi.Router) {
@@ -58,12 +95,16 @@ type agentListItem struct {
 	ID               string     `json:"id"`
 	Name             string     `json:"name"`
 	Status           string     `json:"status"`
+	State            string     `json:"state"`
 	OverallStatus    string     `json:"overall_status"`
 	HealthDimensions string     `json:"health_dimensions"`
 	ConfigRevision   string     `json:"config_revision"`
 	TopologyConfig   string     `json:"topology_config,omitempty"`
 	LastHeartbeatAt  *time.Time `json:"last_heartbeat_at,omitempty"`
 	IsOnline         bool       `json:"is_online"`
+	XrayStatus       string     `json:"xray_status"`
+	XrayOnline       bool       `json:"xray_online"`
+	XrayUpdatedAt    *time.Time `json:"xray_updated_at,omitempty"`
 	Metadata         string     `json:"metadata"`
 	BindingCount     int        `json:"binding_count"`
 	CreatedAt        time.Time  `json:"created_at"`
@@ -73,6 +114,7 @@ type agentListItem struct {
 func ListAgents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	statusFilter := strings.TrimSpace(q.Get("status"))
+	stateFilter := strings.ToLower(strings.TrimSpace(q.Get("state")))
 	keyword := strings.TrimSpace(q.Get("q"))
 	page, _ := strconv.Atoi(q.Get("page"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -86,6 +128,97 @@ func ListAgents(w http.ResponseWriter, r *http.Request) {
 		limit = 100
 	}
 	offset := (page - 1) * limit
+
+	buildItems := func(agents []*model.AgentNode, bindingCounts map[string]int) []agentListItem {
+		items := make([]agentListItem, 0, len(agents))
+		for _, a := range agents {
+			items = append(items, agentListItem{
+				ID:               a.ID,
+				Name:             a.Name,
+				Status:           a.Status,
+				State:            agentDisplayState(a),
+				OverallStatus:    a.OverallStatus,
+				HealthDimensions: a.HealthDimensions,
+				ConfigRevision:   a.ConfigRevision,
+				TopologyConfig:   a.TopologyConfig,
+				LastHeartbeatAt:  a.LastHeartbeatAt,
+				IsOnline:         isAgentOnline(a),
+				XrayStatus:       a.XrayStatus,
+				XrayOnline:       isXrayOnline(a),
+				XrayUpdatedAt:    a.XrayUpdatedAt,
+				Metadata:         a.Metadata,
+				BindingCount:     bindingCounts[a.ID],
+				CreatedAt:        a.CreatedAt,
+				UpdatedAt:        a.UpdatedAt,
+			})
+		}
+		if items == nil {
+			items = []agentListItem{}
+		}
+		return items
+	}
+	loadBindingCounts := func() map[string]int {
+		bindingCounts := make(map[string]int)
+		type row struct {
+			AgentID string `bun:"agent_node_id"`
+			Cnt     int    `bun:"cnt"`
+		}
+		var rows []row
+		_ = db.DB.NewSelect().TableExpr("endpoint_agent_bindings").
+			ColumnExpr("agent_node_id").
+			ColumnExpr("COUNT(*) AS cnt").
+			Where("status = ?", "active").
+			Group("agent_node_id").
+			Scan(r.Context(), &rows)
+		for _, row := range rows {
+			bindingCounts[row.AgentID] = row.Cnt
+		}
+		return bindingCounts
+	}
+
+	// ?state=online|xray_offline|offline|disabled 按派生三态过滤。
+	// 派生值无法下推 SQL，fleet 很小（admin 列表 limit<=100），全量拉回内存过滤再分页。
+	if stateFilter != "" {
+		var agents []*model.AgentNode
+		sel := db.DB.NewSelect().Model(&agents)
+		if statusFilter != "" {
+			sel = sel.Where("status = ?", statusFilter)
+		}
+		if keyword != "" {
+			sel = sel.Where("(id LIKE ? OR name LIKE ?)", "%"+keyword+"%", "%"+keyword+"%")
+		}
+		sel = sel.OrderExpr("CASE status WHEN 'online' THEN 0 WHEN 'offline' THEN 1 WHEN 'disabled' THEN 2 ELSE 3 END ASC, updated_at DESC, id ASC")
+		if err := sel.Scan(r.Context()); err != nil {
+			RespondError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		filtered := agents[:0]
+		for _, a := range agents {
+			if agentDisplayState(a) == stateFilter {
+				filtered = append(filtered, a)
+			}
+		}
+		total := len(filtered)
+		end := offset + limit
+		if offset > total {
+			offset = total
+		}
+		if end > total {
+			end = total
+		}
+		items := buildItems(filtered[offset:end], loadBindingCounts())
+		RespondJSON(w, http.StatusOK, map[string]interface{}{
+			"code":    0,
+			"message": "success",
+			"data": map[string]interface{}{
+				"total": total,
+				"items": items,
+				"page":  page,
+				"limit": limit,
+			},
+		})
+		return
+	}
 
 	var agents []*model.AgentNode
 	sel := db.DB.NewSelect().Model(&agents)
@@ -104,44 +237,8 @@ func ListAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	total, _ := db.DB.NewSelect().Model((*model.AgentNode)(nil)).Count(r.Context())
 	// binding counts per agent
-	bindingCounts := make(map[string]int)
-	if len(agents) > 0 {
-		type row struct {
-			AgentID string `bun:"agent_node_id"`
-			Cnt     int    `bun:"cnt"`
-		}
-		var rows []row
-		_ = db.DB.NewSelect().TableExpr("endpoint_agent_bindings").
-			ColumnExpr("agent_node_id").
-			ColumnExpr("COUNT(*) AS cnt").
-			Where("status = ?", "active").
-			Group("agent_node_id").
-			Scan(r.Context(), &rows)
-		for _, row := range rows {
-			bindingCounts[row.AgentID] = row.Cnt
-		}
-	}
-	items := make([]agentListItem, 0, len(agents))
-	for _, a := range agents {
-		items = append(items, agentListItem{
-			ID:               a.ID,
-			Name:             a.Name,
-			Status:           a.Status,
-			OverallStatus:    a.OverallStatus,
-			HealthDimensions: a.HealthDimensions,
-			ConfigRevision:   a.ConfigRevision,
-			TopologyConfig:   a.TopologyConfig,
-			LastHeartbeatAt:  a.LastHeartbeatAt,
-			IsOnline:         isAgentOnline(a),
-			Metadata:         a.Metadata,
-			BindingCount:     bindingCounts[a.ID],
-			CreatedAt:        a.CreatedAt,
-			UpdatedAt:        a.UpdatedAt,
-		})
-	}
-	if items == nil {
-		items = []agentListItem{}
-	}
+	bindingCounts := loadBindingCounts()
+	items := buildItems(agents, bindingCounts)
 	RespondJSON(w, http.StatusOK, map[string]interface{}{
 		"code":    0,
 		"message": "success",
@@ -228,6 +325,7 @@ func CreateAgent(w http.ResponseWriter, r *http.Request) {
 		ConfigRevision:         configRev,
 		OverallStatus:          "unknown",
 		HealthDimensions:       "{}",
+		XrayStatus:             "unknown",
 		Metadata:               "{}",
 		CreatedAt:              now,
 		UpdatedAt:              now,
@@ -273,12 +371,16 @@ func GetAgent(w http.ResponseWriter, r *http.Request) {
 			"id":                agent.ID,
 			"name":              agent.Name,
 			"status":            agent.Status,
+			"state":             agentDisplayState(&agent),
 			"overall_status":    agent.OverallStatus,
 			"health_dimensions": agent.HealthDimensions,
 			"config_revision":   agent.ConfigRevision,
 			"topology_config":   agent.TopologyConfig,
 			"last_heartbeat_at": agent.LastHeartbeatAt,
 			"is_online":         isAgentOnline(&agent),
+			"xray_status":       agent.XrayStatus,
+			"xray_online":       isXrayOnline(&agent),
+			"xray_updated_at":   agent.XrayUpdatedAt,
 			"metadata":          agent.Metadata,
 			"binding_count":     bindingCount,
 			"created_at":        agent.CreatedAt,
@@ -369,12 +471,16 @@ func UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			"id":                agent.ID,
 			"name":              agent.Name,
 			"status":            agent.Status,
+			"state":             agentDisplayState(&agent),
 			"overall_status":    agent.OverallStatus,
 			"health_dimensions": agent.HealthDimensions,
 			"config_revision":   agent.ConfigRevision,
 			"topology_config":   agent.TopologyConfig,
 			"last_heartbeat_at": agent.LastHeartbeatAt,
 			"is_online":         isAgentOnline(&agent),
+			"xray_status":       agent.XrayStatus,
+			"xray_online":       isXrayOnline(&agent),
+			"xray_updated_at":   agent.XrayUpdatedAt,
 			"metadata":          agent.Metadata,
 			"created_at":        agent.CreatedAt,
 			"updated_at":        agent.UpdatedAt,
@@ -431,6 +537,25 @@ func RotateAgentToken(w http.ResponseWriter, r *http.Request) {
 			"updated_at":    now,
 		},
 	})
+}
+
+// endpointAllowMultiAgent 全局开关（默认 false）：是否允许一个 endpoint 绑定多个 agent。
+// 优先级：app_settings.endpoint_allow_multi_agent（true/1/yes/on）> 环境变量 ENDPOINT_ALLOW_MULTI_AGENT。
+func endpointAllowMultiAgent(ctx context.Context) bool {
+	var s model.AppSetting
+	if err := db.DB.NewSelect().Model(&s).Where("key = ?", "endpoint_allow_multi_agent").Scan(ctx); err == nil {
+		switch strings.TrimSpace(strings.ToLower(s.Value)) {
+		case "true", "1", "yes", "on":
+			return true
+		default:
+			return false
+		}
+	}
+	return config.EndpointAllowMultiAgent
+}
+
+func eidConflictMessage(eid int64) string {
+	return fmt.Sprintf("endpoint %d already bound to another agent (multi-agent disabled, set endpoint_allow_multi_agent=true to allow)", eid)
 }
 
 // bindings: agent -> endpoints
@@ -515,6 +640,17 @@ func AddAgentBindings(w http.ResponseWriter, r *http.Request) {
 		seen[id] = true
 		uniq = append(uniq, id)
 	}
+	if !endpointAllowMultiAgent(r.Context()) {
+		for _, eid := range uniq {
+			conflict, _ := db.DB.NewSelect().Model((*model.EndpointAgentBinding)(nil)).
+				Where("endpoint_id = ? AND status = ? AND agent_node_id != ?", eid, "active", agentID).
+				Exists(r.Context())
+			if conflict {
+				RespondJSON(w, http.StatusConflict, map[string]interface{}{"code": 40904, "error": "MULTI_AGENT_NOT_ALLOWED", "message": eidConflictMessage(eid)})
+				return
+			}
+		}
+	}
 	for _, eid := range uniq {
 		exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("id = ?", eid).Exists(r.Context())
 		if !exists {
@@ -566,6 +702,8 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 		AgentName       string     `bun:"agent_name"`
 		AgentStatus     string     `bun:"agent_status"`
 		LastHeartbeatAt *time.Time `bun:"last_heartbeat_at"`
+		XrayStatus      string     `bun:"xray_status"`
+		XrayUpdatedAt   *time.Time `bun:"xray_updated_at"`
 		Status          string     `bun:"status"`
 		LastSyncAt      *time.Time `bun:"last_sync_at"`
 		LastError       *string    `bun:"last_error"`
@@ -574,7 +712,7 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 	err = db.DB.NewSelect().
 		TableExpr("endpoint_agent_bindings AS b").
 		Join("JOIN agent_nodes AS a ON a.id = b.agent_node_id").
-		ColumnExpr("a.id AS agent_id, a.name AS agent_name, a.status AS agent_status, a.last_heartbeat_at").
+		ColumnExpr("a.id AS agent_id, a.name AS agent_name, a.status AS agent_status, a.last_heartbeat_at, a.xray_status, a.xray_updated_at").
 		ColumnExpr("b.status, b.last_sync_at, b.last_error").
 		Where("b.endpoint_id = ? AND b.status = ?", eid, "active").
 		OrderExpr("a.id ASC").
@@ -585,15 +723,21 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
-		isOnline := false
-		if row.AgentStatus != "disabled" && row.LastHeartbeatAt != nil {
-			isOnline = row.LastHeartbeatAt.After(time.Now().UTC().Add(-90 * time.Second))
+		tmp := &model.AgentNode{
+			Status:          row.AgentStatus,
+			XrayStatus:      row.XrayStatus,
+			XrayUpdatedAt:   row.XrayUpdatedAt,
+			LastHeartbeatAt: row.LastHeartbeatAt,
 		}
 		items = append(items, map[string]interface{}{
 			"agent_id":          row.AgentID,
 			"agent_name":        row.AgentName,
 			"agent_status":      row.AgentStatus,
-			"is_online":         isOnline,
+			"state":             agentDisplayState(tmp),
+			"is_online":         isAgentOnline(tmp),
+			"xray_status":       row.XrayStatus,
+			"xray_online":       isXrayOnline(tmp),
+			"xray_updated_at":   row.XrayUpdatedAt,
 			"last_heartbeat_at": row.LastHeartbeatAt,
 			"status":            row.Status,
 			"last_sync_at":      row.LastSyncAt,
@@ -645,6 +789,27 @@ func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[id] = true
 		uniq = append(uniq, id)
+	}
+	if !endpointAllowMultiAgent(r.Context()) {
+		type idRow struct {
+			AgentNodeID string `bun:"agent_node_id"`
+		}
+		var rows []idRow
+		_ = db.DB.NewSelect().Model((*model.EndpointAgentBinding)(nil)).
+			Column("agent_node_id").
+			Where("endpoint_id = ? AND status = ?", eid, "active").
+			Scan(r.Context(), &rows)
+		union := make(map[string]bool, len(rows)+len(uniq))
+		for _, row := range rows {
+			union[row.AgentNodeID] = true
+		}
+		for _, id := range uniq {
+			union[id] = true
+		}
+		if len(union) > 1 {
+			RespondJSON(w, http.StatusConflict, map[string]interface{}{"code": 40904, "error": "MULTI_AGENT_NOT_ALLOWED", "message": eidConflictMessage(eid)})
+			return
+		}
 	}
 	for _, aid := range uniq {
 		exists, _ := db.DB.NewSelect().Model((*model.AgentNode)(nil)).Where("id = ?", aid).Exists(r.Context())

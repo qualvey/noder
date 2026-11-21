@@ -470,27 +470,34 @@ func GetGostNodeAuthList(w http.ResponseWriter, r *http.Request) {
 // RegisterServiceRoutes 注册全部微服务接口路由
 func RegisterServiceRoutes(r chi.Router) {
 	r.Route("/api/service", func(r chi.Router) {
+		// Mall 侧全量请求审计（GOST 母机热同步除外，见 serviceRequestLogSkip）。
+		r.Use(ServiceRequestLogMiddleware)
 		// 1. GOST 母鸡端热同步账密名单
 		r.Get("/socks5/nodes/{nodeId}/auth-list", GetGostNodeAuthList)
 
 		// 2. 获取用户 Socks5 列表 (支持直连导入文本或商城查询)
 		r.Get("/users/{token}/socks5/list", GetUserSocks5List)
+		// 兼容别名：Mall 历史路径 /users/{token}/socks5-list（连字符形态），同处理。
+		r.Get("/users/{token}/socks5-list", GetUserSocks5List)
 
 		// 3. 商城专用操作 API (严格鉴权 X-Service-Token)
 		r.Group(func(r chi.Router) {
 			r.Use(ServiceAuth)
 
 			r.Get("/endpoints", ListServiceEndpoints)
+			// Mall 订单事实通知（不是发货命令）：落入 Noder 待履约订单收件箱。
+			r.Post("/orders/notify", NotifyMallOrder)
 			r.Post("/users/register", RegisterServiceUser)
 			r.Post("/users", RegisterServiceUser) // Mall noder_client compatibility
 			r.Post("/users/{token}/credentials", AddUserServiceCredential)
 			r.Post("/render-config", RenderConfigStateless)
 			r.Post("/users/{token}/socks5/allocate", AllocateUserSocks5)
 
-			// D10 Mall subscription delivery
-			r.Post("/subscriptions/activate", ActivateSubscription)
-			r.Get("/subscriptions/{id}", GetSubscription)
-			r.Post("/subscriptions/{id}/release", ReleaseSubscription)
+			// D10 Mall subscription delivery (v3.1 对称解耦；旧 activate/release/GET 已移除)。
+			// 交付动作（deliver / deliver-to-order）是 Noder 侧运维事实，只在
+			// /api/admin/subscriptions 下暴露（X-Admin-Token），不对 Mall 开放。
+			r.Post("/subscriptions/provision", ProvisionSubscription)
+			r.Get("/subscriptions/{id}", GetServiceSubscription)
 			r.Post("/subscriptions/{id}/extend", ExtendSubscription)
 			r.Post("/subscriptions/{id}/quota", QuotaSubscription)
 			r.Post("/subscriptions/{id}/revoke", RevokeSubscription)

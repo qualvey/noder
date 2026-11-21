@@ -47,6 +47,17 @@ SELECT COUNT(*) AS grants FROM access_grants;
 SQL
 # 期望：存在 access_grant_external_ref_idx(UNIQUE)、access_grant_credential_idx；不存在 access_grant_user_endpoint_idx。
 
+# 3b) 状态收口迁移（2026-11-21：pending_activation→pending、traffic_exhausted→exhausted，
+#     disabled/activation_failed→revoked）。新二进制启动时会自动执行等价 UPDATE
+#    （internal/db/db.go），此处为手动兜底/校验（Postgres 用 migrations/002_status_consolidation.sql）：
+sudo sqlite3 /var/lib/noder/data.db <<'SQL'
+UPDATE access_grants SET status = 'pending' WHERE status = 'pending_activation';
+UPDATE access_grants SET status = 'exhausted' WHERE status = 'traffic_exhausted';
+UPDATE access_grants SET status = 'revoked' WHERE status IN ('disabled','activation_failed');
+SELECT status, COUNT(*) FROM access_grants GROUP BY status;
+SQL
+# 期望：无 pending_activation/traffic_exhausted/disabled/activation_failed 行。
+
 # 4) 替换二进制（保留旧版）
 sudo cp -a /usr/bin/noder "/usr/bin/noder.bak-${TS}"
 sudo install -m 0755 /path/to/new/noder /usr/bin/noder
@@ -63,24 +74,42 @@ sudo sqlite3 /var/lib/noder/data.db "SELECT name FROM sqlite_master WHERE type='
 
 ## 4. 功能冒烟（生产，需 `X-Service-Token`；**会写库**，建议用测试订单项并在验证后 revoke）
 
+> 现行契约见 `docs/api.md` §5（v3.0 对称解耦 + 2026-11-21 状态收口）。旧 `activate`/`release`
+> 已移除；冒烟走 `provision` + 控制台 `assign`/`deliver` + 对账 `GET`。
+
 ```bash
 BASE="https://<prod-host>"
 TOK="<X-Service-Token>"
-# activate（注意：当前语义见 §5，可能为 pending_activation 需 release）
+# provision（统一 202 异步受理；endpointId 三形态；无端点吃空单用 onDemand:true → pending_procurement）
 curl -sS -H "X-Service-Token: $TOK" -H 'Content-Type: application/json' \
-  -d '{"external_id":"smoke_u","endpoint_id":<EP_ID>,"format":"landing","exit_route_tag":"<TAG>","duration_seconds":3600,"traffic_quota_bytes":0,"order_item_id":"oi_smoke_1"}' \
-  "$BASE/api/service/subscriptions/activate"
-# GET / extend / quota / revoke 按返回的 subscription_id 验证；smoke 数据 revoke 清理。
+  -d '{"externalUserId":"smoke_u","externalOrderNo":"oi_smoke_1","endpointId":"ep-uk-01","planType":"exclusive","durationDays":30,"trafficLimitBytes":0}' \
+  "$BASE/api/service/subscriptions/provision"
+# 保活对账（X-Service-Token；{id} 支持 subscriptionId/externalOrderNo；不泄露 token）
+curl -sS -H "X-Service-Token: $TOK" "$BASE/api/service/subscriptions/oi_smoke_1"
+# 待采购池 + 内转交付在控制台完成：
+#   GET /api/admin/subscriptions/pending（X-Admin-Token）
+#   POST /api/admin/subscriptions/{id}/assign {"endpointId":"ep-uk-01"}
+# extend / quota / revoke 按返回的 subscriptionId 验证；smoke 数据 revoke 清理。
 ```
 
 ## 5. 交付语义（Agent 未就绪期）与探测标准（§10.4）
 
-- **activate 不先放行**：订单创建后为 `pending_activation`（客户端不可用，`/sub`/数据面不生效），需管理员/受权接口**手动放行（release/下发）**后客户端才可使用。`activate` 的 `expires_at/delivered_at` 由 Noder 时钟在 activate 时计算（计费起点按 activate 确定）；放行负责使其生效。
-- **release（下发）**：`POST /api/service/subscriptions/{id}/release`（`ServiceAuth`，`X-Service-Token`），将 `pending_activation -> active` 并落 desired_state；幂等（已 active 返回 200）。Mall 可直接调用。
+- **provision 不先放行（需 Agent 部署的端点）**：`provision` 建 `pending` grant（客户端不可用，
+  `/sub`/数据面不生效），待 Agent 上报 `applied=active` 后自动 `delivered`；
+  吃空单（`onDemand:true` 无端点）建 `pending_procurement` 占位，待控制台
+  `POST /api/admin/subscriptions/{id}/assign` 内转交付（绑定端点后 `active` + `delivered` 事件，
+  无绑定则 `active` + `provision_failed(NO_AGENT_BINDING)`）。`expires_at` 由 Noder 时钟在
+  `provision` 时计算；放行负责使其生效。旧 `activate`/`release` 已移除（见 `docs/api.md` §5.7）。
+- **控制台放行**：`POST /api/admin/subscriptions/{id}/deliver`（按订阅）/
+  `POST /api/admin/subscriptions/deliver-to-order`（按订单）/
+  `POST /api/admin/subscriptions/{id}/assign`（待采购池内转，`X-Admin-Token`），将
+  `pending`/`pending_procurement -> active` 并落 desired_state；幂等（已 active 返回 200）。不对 Mall 开放。
 - **pending 的 revoke/extend/quota**：
-  - `revoke`：允许，`pending_activation -> revoked`，返回 200（退款/取消前置，重试安全）。
-  - `extend`：允许，在同一 pending grant 上顺延 `expires_at`（`max(now,expires_at)+duration`，quota 可累加），保持 pending。
-  - `quota`：允许，累加 `traffic_quota_bytes`，保持 pending。
+  - `revoke`：允许，`pending -> revoked`，返回 200（退款/取消前置，重试安全）。
+  - `extend`：允许，在同一 pending grant 上顺延 `expires_at`（`max(now,expires_at)+duration`），保持 pending。
+  - `quota`：允许，累加 `traffic_quota_bytes`，保持 pending（`resetExhaustedStatus` 可解 `exhausted`）。
+- **状态收口后**：存储态仅 `pending_procurement/pending/active/revoked`（`expired`/`exhausted` 为推导态）；
+  `disabled`/`activation_failed` 已下线，存量迁为 `revoked`。
 - **探测标准（暂定）**：出口可用性以 `http://www.gstatic.com/generate_204` 返回 204 作为基准信号；**保留对 IP 判定（`exit IP == 落地机 IP`）的未来扩展**。Agent 就绪后再接入端到端探测与阻塞/自动放行策略（需负责人确认完整判定与 URL）。
 
 ## 6. 回滚

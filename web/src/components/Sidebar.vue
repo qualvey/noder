@@ -10,7 +10,7 @@ import TokenPopover from './TokenPopover.vue'
 const { setBoolean, getBoolean } = useStorage('local')
 
 const props = defineProps<{
-  metrics: { nodes: number; users: number }
+  metrics: { nodes: number; users: number; dispatchOffline?: number }
   adminToken: string
   theme: 'light' | 'dark'
   collapsed?: boolean
@@ -66,10 +66,14 @@ function handleMouseLeave() {
 }
 
 const navItems = computed(() =>
-  mainNavItems.map((item) => ({
-    ...item,
-    badge: item.key === 'nodes' ? props.metrics.nodes : item.key === 'users' ? props.metrics.users : undefined,
-  })),
+  mainNavItems.map((item) => {
+    const dispatchOffline = props.metrics.dispatchOffline ?? 0
+    return {
+      ...item,
+      badge: item.key === 'nodes' ? props.metrics.nodes : item.key === 'users' ? props.metrics.users : item.key === 'pending' && dispatchOffline > 0 ? dispatchOffline : undefined,
+      badgeDanger: item.key === 'pending' && dispatchOffline > 0,
+    }
+  }),
 )
 
 function openTokenModal() {

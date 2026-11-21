@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,28 @@ import (
 	"noder/internal/db"
 	"noder/internal/model"
 )
+
+// seedWebhookConfig 预置 Mall 回调投递配置（appsetting 表），
+// 让 provision/deliver/deliver-to-order 的前置门禁放行。
+func seedWebhookConfig(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	for _, kv := range [][2]string{
+		{"mall_webhook_url", "http://mall.test/webhook"},
+		{"noder_webhook_secret", "test-secret"},
+	} {
+		_, _ = db.DB.NewInsert().Model(&model.AppSetting{Key: kv[0], Value: kv[1]}).
+			On("CONFLICT (key) DO UPDATE").Set("value = EXCLUDED.value").Exec(ctx)
+	}
+}
+
+// clearWebhookConfig 移除回调配置，模拟“接到了 Mall 单但回调没配”的现网故障态。
+func clearWebhookConfig(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	_, _ = db.DB.NewDelete().Model((*model.AppSetting)(nil)).
+		Where("key IN ('mall_webhook_url','noder_webhook_secret')").Exec(ctx)
+}
 
 func setupServiceTest(t *testing.T) (*chi.Mux, func()) {
 	tmpDir, err := os.MkdirTemp("", "noder-service-test-*")
@@ -31,8 +54,14 @@ func setupServiceTest(t *testing.T) (*chi.Mux, func()) {
 		t.Fatalf("InitDB failed: %v", err)
 	}
 
+	// P0 门禁单测默认放行：Mall 回调三口子要求 webhook 投递可达，
+	// 这里预置回调配置；缺配置的 503 行为由 TestProvision_WebhookNotConfigured_Rejects 覆盖。
+	seedWebhookConfig(t)
+
 	r := chi.NewRouter()
 	RegisterServiceRoutes(r)
+	RegisterServiceAdminRoutes(r)
+	RegisterSubscriptionRoutes(r)
 
 	cleanup := func() {
 		_ = database.Close()

@@ -36,11 +36,44 @@ type agentHeartbeatReq struct {
 	XrayVersion  string   `json:"xray_version"`
 	Hostname     string   `json:"hostname"`
 	Capabilities []string `json:"capabilities"`
-	Endpoints    []struct {
+	// Xray 存活（Agent 三态的核心输入）：
+	//  - xray_running: 主信号，true=online / false=offline；缺失表示老 Agent 未上报。
+	//  - xray_status: 兼容字符串形态 healthy|online|running|up => online，
+	//    degraded|down|offline|stopped|unhealthy|error => offline，unknown/空 => 不覆盖。
+	// 两者同时出现时以 xray_running 为准。
+	XrayRunning *bool   `json:"xray_running"`
+	XrayStatus  *string `json:"xray_status"`
+	Endpoints   []struct {
 		EndpointID int64  `json:"endpoint_id"`
 		InboundTag string `json:"inbound_tag"`
 		Ready      bool   `json:"ready"`
 	} `json:"endpoints"`
+}
+
+// normalizeHeartbeatXray 将心跳携带的 xray 存活映射为 online|offline，
+// 返回 "" 表示“无有效输入，本次不覆盖”。unknown 按离线处理发生在读侧，
+// 写侧不把 unknown 持久化覆盖已有值。
+func normalizeHeartbeatXray(req *agentHeartbeatReq) string {
+	if req == nil {
+		return ""
+	}
+	if req.XrayRunning != nil {
+		if *req.XrayRunning {
+			return "online"
+		}
+		return "offline"
+	}
+	if req.XrayStatus != nil {
+		switch strings.ToLower(strings.TrimSpace(*req.XrayStatus)) {
+		case "healthy", "online", "running", "up", "ok":
+			return "online"
+		case "degraded", "down", "offline", "stopped", "unhealthy", "error", "failed":
+			return "offline"
+		default:
+			return ""
+		}
+	}
+	return ""
 }
 
 // AgentHeartbeat handles POST /api/agent/v1/heartbeat.
@@ -64,12 +97,15 @@ func AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		"endpoints":     req.Endpoints,
 	}
 	metaJSON, _ := json.Marshal(meta)
-	if _, err := db.DB.NewUpdate().Model((*model.AgentNode)(nil)).
+	upd := db.DB.NewUpdate().Model((*model.AgentNode)(nil)).
 		Set("status = ?", "online").
 		Set("last_heartbeat_at = ?", now).
 		Set("metadata = ?", string(metaJSON)).
-		Set("updated_at = ?", now).
-		Where("id = ?", agent.ID).Exec(r.Context()); err != nil {
+		Set("updated_at = ?", now)
+	if xray := normalizeHeartbeatXray(&req); xray != "" {
+		upd = upd.Set("xray_status = ?", xray).Set("xray_updated_at = ?", now)
+	}
+	if _, err := upd.Where("id = ?", agent.ID).Exec(r.Context()); err != nil {
 		respondAgentErr(w, http.StatusInternalServerError, "ERR_INTERNAL", "failed to update heartbeat")
 		return
 	}
@@ -500,6 +536,18 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 	if err := db.DB.NewSelect().Model(&ep).Where("id = ?", d.EndpointID).Scan(r.Context()); err != nil {
 		return nil, err
 	}
+	// 存量自愈：旧 provision 逻辑建的 TUIC 凭据无 password，在此补齐并落库，
+	// 否则 Agent 下发的 TUIC 用户缺口令。幂等，新单不受影响。
+	if strings.EqualFold(strings.TrimSpace(ep.Protocol), "tuic") &&
+		(cred.PasswordCiphertext == nil || strings.TrimSpace(*cred.PasswordCiphertext) == "") {
+		pwd := "pwd_" + randomHex(12)
+		if _, err := db.DB.NewUpdate().Model((*model.Credential)(nil)).
+			Set("password_ciphertext = ?", pwd).
+			Set("updated_at = ?", time.Now().UTC()).
+			Where("id = ?", cred.ID).Exec(r.Context()); err == nil {
+			cred.PasswordCiphertext = &pwd
+		}
+	}
 	// Resolve grant for this credential+endpoint (D10 allows multiple; pick most relevant active/latest).
 	var grants []*model.AccessGrant
 	_ = db.DB.NewSelect().Model(&grants).
@@ -577,6 +625,9 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 		"expires_at":          nil,
 		"traffic_quota_bytes": int64(0),
 		"traffic_used_bytes":  int64(0),
+		"plan_type":           "",
+		"speed_limit_mbps":    int64(0),
+		"client_limit":        int64(0),
 	}
 	if grant != nil {
 		CheckAndResetTrafficCycle(r.Context(), grant, now)
@@ -590,6 +641,15 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 		}
 		grantPayload["traffic_quota_bytes"] = grant.TrafficQuotaBytes
 		grantPayload["traffic_used_bytes"] = grant.TrafficUsedBytes
+		// v3.1 策略透传（contract-amend）：planType/speedLimit/clientLimit 随部署下发，
+		// Agent/网关据此执行 admission 与展示；包级限速排期见 docs/api.md §5.6。
+		if grant.PlanType != nil {
+			grantPayload["plan_type"] = *grant.PlanType
+		} else {
+			grantPayload["plan_type"] = ""
+		}
+		grantPayload["speed_limit_mbps"] = grant.SpeedLimitMbps
+		grantPayload["client_limit"] = grant.ClientLimit
 	}
 
 	rev := d.Revision
@@ -682,6 +742,7 @@ func AgentReportDeployments(w http.ResponseWriter, r *http.Request) {
 	accepted := 0
 	conflicts := make([]map[string]interface{}, 0)
 	now := time.Now().UTC()
+	deliveredCreds := make([][2]string, 0) // (credential_id, endpoint_id) applied=active
 	for _, it := range req.Items {
 		if it.CredentialID == "" || it.EndpointID <= 0 {
 			continue
@@ -751,6 +812,25 @@ func AgentReportDeployments(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		accepted++
+		if normalizeAppliedState(it.AppliedState) == "active" {
+			deliveredCreds = append(deliveredCreds, [2]string{it.CredentialID, strconv.FormatInt(it.EndpointID, 10)})
+		}
+	}
+	// v3.0：Agent 上报 applied=active 后，若对应订阅仍为 pending，置 active 并入队 delivered。
+	for _, dc := range deliveredCreds {
+		epID, _ := strconv.ParseInt(dc[1], 10, 64)
+		var grants []model.AccessGrant
+		if err := db.DB.NewSelect().Model(&grants).
+			Where("credential_id = ? AND endpoint_id = ? AND status = ?", dc[0], epID, model.AccessGrantStatusPending).
+			Scan(r.Context()); err == nil {
+			for i := range grants {
+				if _, err := deliverGrant(r.Context(), r, &grants[i]); err != nil {
+					logger.WarnContext(r.Context(), "auto deliver on applied failed",
+						"credential_id", dc[0], "endpoint_id", epID, "error", err.Error(),
+					)
+				}
+			}
+		}
 	}
 	logger.InfoContext(r.Context(), "processed agent deployment reports",
 		"agent_id", agent.ID,
@@ -853,6 +933,7 @@ func AgentReportTraffic(w http.ResponseWriter, r *http.Request) {
 				Set("traffic_updated_at = ?", now).
 				Where("id = ?", it.GrantID).
 				Exec(r.Context())
+			checkExhaustedGrant(r.Context(), it.GrantID)
 			continue
 		}
 		if it.CredentialID != "" {
@@ -865,6 +946,20 @@ func AgentReportTraffic(w http.ResponseWriter, r *http.Request) {
 				q = q.Where("endpoint_id = ?", req.EndpointID)
 			}
 			_, _ = q.Exec(r.Context())
+			// v3.0：超量关断事件（去重键含配额，同配额只发一次）。
+			sq := db.DB.NewSelect().Model((*model.AccessGrant)(nil)).Where("credential_id = ?", it.CredentialID)
+			if req.EndpointID > 0 {
+				sq = sq.Where("endpoint_id = ?", req.EndpointID)
+			}
+			var grants []model.AccessGrant
+			if err := sq.Scan(r.Context(), &grants); err == nil {
+				for i := range grants {
+					if grants[i].TrafficQuotaBytes > 0 && grants[i].TrafficUsedBytes >= grants[i].TrafficQuotaBytes &&
+						grants[i].Status == model.AccessGrantStatusActive {
+						enqueueTrafficExhausted(r.Context(), &grants[i])
+					}
+				}
+			}
 		}
 	}
 	logger.InfoContext(r.Context(), "processed agent traffic report",
@@ -875,6 +970,19 @@ func AgentReportTraffic(w http.ResponseWriter, r *http.Request) {
 	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
 		"code": 0, "message": "success", "data": map[string]interface{}{"accepted": true},
 	})
+}
+
+// checkExhaustedGrant 在流量累加后检查单条订阅是否耗尽，耗尽则入队 v3.0 事件
+//（去重键含当前配额，同配额只发一次）。
+func checkExhaustedGrant(ctx context.Context, grantID string) {
+	var g model.AccessGrant
+	if err := db.DB.NewSelect().Model(&g).Where("id = ?", grantID).Scan(ctx); err != nil {
+		return
+	}
+	if g.TrafficQuotaBytes > 0 && g.TrafficUsedBytes >= g.TrafficQuotaBytes &&
+		g.Status == model.AccessGrantStatusActive {
+		enqueueTrafficExhausted(ctx, &g)
+	}
 }
 
 type StateSyncPresentItem struct {

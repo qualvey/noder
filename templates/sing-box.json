@@ -4,7 +4,7 @@
         "timestamp": true
     },
     "experimental": {
-	            "clash_api": {
+        "clash_api": {
             "external_controller": "0.0.0.0:9090",
             "external_ui": "./zash",
             "external_ui_download_url": "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip",
@@ -27,7 +27,7 @@
         "servers": [
             {
                 "tag": "google",
-                "type": "udp",
+                "type": "https",
                 "server": "8.8.8.8",
                 "detour": "Proxy"
             },
@@ -54,11 +54,14 @@
                 ],
                 "action": "reject"
             },
-	          {
-        "query_type": ["SVCB", "HTTPS", "PTR"],
-
-        "action": "reject"
-      },
+            {
+                "query_type": [
+                    "SVCB",
+                    "HTTPS",
+                    "PTR"
+                ],
+                "action": "reject"
+            },
             {
                 "clash_mode": "global",
                 "server": "google"
@@ -98,13 +101,13 @@
             "listen": "127.0.0.1",
             "listen_port": 8080
         },
-	        {
+        {
             "tag": "tun-in",
             "interface_name": "sing-tun",
             "type": "tun",
             "address": [
                 "172.19.0.0/30",
-		"fdfe:dcba:9876::1/126"
+                "fdfe:dcba:9876::1/126"
             ],
             "mtu": 1400,
             "auto_route": true,
@@ -147,6 +150,11 @@
                 "action": "reject"
             },
             {
+                "ip_is_private": true,
+                "action": "bypass",
+                "outbound": "direct"
+            },
+            {
                 "action": "sniff"
             },
             {
@@ -155,11 +163,6 @@
                 ],
                 "action": "reject",
                 "no_drop": true
-            },
-            {
-                "protocol": "ssh",
-                "action": "bypass",
-                "outbound": "direct"
             },
             {
                 "type": "logical",
@@ -179,7 +182,12 @@
                 "action": "bypass",
                 "outbound": "direct"
             },
-                        {
+            {
+                "protocol": "bittorrent",
+                "action": "bypass",
+                "outbound": "direct"
+            },
+            {
                 "type": "logical",
                 "mode": "and",
                 "rules": [
@@ -190,21 +198,7 @@
                         ]
                     }
                 ],
-		"outbound": "Proxy"
-            },
-            {
-                "protocol": "bittorrent",
-                "action": "bypass",
-                "outbound": "direct"
-            },
-            {
-                "protocol": "ntp",
-                "outbound": "direct"
-            },
-            {
-                "ip_is_private": true,
-                "action": "bypass",
-                "outbound": "direct"
+                "outbound": "Proxy"
             },
             {
                 "clash_mode": "global",
@@ -215,15 +209,15 @@
                 "outbound": "Proxy"
             },
             {
-                "rule_set": [
-                    "geosite-geolocation-cn",
-                    "geosite-cn"
-                ],
+                "rule_set": "geoip-cn",
                 "action": "bypass",
                 "outbound": "direct"
             },
             {
-                "rule_set": "geoip-cn",
+                "rule_set": [
+                    "geosite-geolocation-cn",
+                    "geosite-cn"
+                ],
                 "action": "bypass",
                 "outbound": "direct"
             },

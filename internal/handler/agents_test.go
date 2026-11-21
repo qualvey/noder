@@ -379,3 +379,58 @@ func TestAgentTopologyConfigRevision(t *testing.T) {
 	}
 }
 
+func TestEndpointMultiAgentGate(t *testing.T) {
+	r, cleanup := setupAgentAdminTest(t)
+	defer cleanup()
+	ctx := t.Context()
+
+	node := &model.Node{Tag: "multi-gate", NodeName: "multi-gate", Protocol: "vless", ServerAddress: "9.9.9.9", ServerPort: 443, IsActive: true, Status: "active"}
+	if _, err := db.DB.NewInsert().Model(node).Exec(ctx); err != nil {
+		t.Fatalf("insert node %v", err)
+	}
+	for _, id := range []string{"ag_multi_01", "ag_multi_02"} {
+		body, _ := json.Marshal(map[string]string{"id": id, "name": id})
+		req := httptest.NewRequest("POST", "/api/agents", bytes.NewReader(body))
+		req.Header.Set("X-Admin-Token", "admin-secret")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("create %s failed %d %s", id, w.Code, w.Body.String())
+		}
+	}
+
+	bind := func(url, payload string) int {
+		req := httptest.NewRequest("POST", url, bytes.NewReader([]byte(payload)))
+		req.Header.Set("X-Admin-Token", "admin-secret")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	// 默认关闭：第一个绑定成功，第二个 409（两个视角都要拦）
+	if code := bind("/api/agents/ag_multi_01/bindings", fmt.Sprintf(`{"endpoint_id":%d}`, node.ID)); code != http.StatusOK {
+		t.Fatalf("first bind expected 200 got %d", code)
+	}
+	if code := bind("/api/agents/ag_multi_02/bindings", fmt.Sprintf(`{"endpoint_id":%d}`, node.ID)); code != http.StatusConflict {
+		t.Fatalf("second agent bind expected 409 got %d", code)
+	}
+	if code := bind(fmt.Sprintf("/api/endpoints/%d/bindings", node.ID), `{"agent_id":"ag_multi_02"}`); code != http.StatusConflict {
+		t.Fatalf("endpoint perspective second bind expected 409 got %d", code)
+	}
+	// 同 agent 幂等不受影响
+	if code := bind("/api/agents/ag_multi_01/bindings", fmt.Sprintf(`{"endpoint_id":%d}`, node.ID)); code != http.StatusOK {
+		t.Fatalf("idempotent rebind expected 200 got %d", code)
+	}
+
+	// 打开开关后放行
+	if _, err := db.DB.NewInsert().Model(&model.AppSetting{Key: "endpoint_allow_multi_agent", Value: "true"}).
+		On("CONFLICT (key) DO UPDATE").Set("value = EXCLUDED.value").Exec(ctx); err != nil {
+		t.Fatalf("enable switch %v", err)
+	}
+	if code := bind("/api/agents/ag_multi_02/bindings", fmt.Sprintf(`{"endpoint_id":%d}`, node.ID)); code != http.StatusOK {
+		t.Fatalf("second bind after enable expected 200 got %d", code)
+	}
+}
+

@@ -3,7 +3,10 @@ import AgentsView from './views/AgentsView.vue'
 import FilesView from './views/FilesView.vue'
 import HelpView from './views/HelpView.vue'
 import NodesView from './views/NodesView.vue'
+import PendingPoolView from './views/PendingPoolView.vue'
 import ReleaseLogsView from './views/ReleaseLogsView.vue'
+import SettingsView from './views/SettingsView.vue'
+import WebhookEventsView from './views/WebhookEventsView.vue'
 import ToolsView from './views/ToolsView.vue'
 import UsersView from './views/UsersView.vue'
 import WatermarkTool from './tools/WatermarkTool.vue'
@@ -42,10 +45,28 @@ export const router = createRouter({
       meta: { navKey: 'files' },
     },
     {
+      path: '/pending',
+      name: 'pending',
+      component: PendingPoolView,
+      meta: { navKey: 'pending' },
+    },
+    {
       path: '/release-logs',
       name: 'release-logs',
       component: ReleaseLogsView,
       meta: { navKey: 'release-logs' },
+    },
+    {
+      path: '/settings',
+      name: 'settings',
+      component: SettingsView,
+      meta: { navKey: 'settings' },
+    },
+    {
+      path: '/webhooks',
+      name: 'webhooks',
+      component: WebhookEventsView,
+      meta: { navKey: 'webhooks' },
     },
     {
       path: '/help',

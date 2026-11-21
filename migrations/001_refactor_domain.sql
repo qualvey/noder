@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS access_grants (
     CONSTRAINT uk_access_grants_user_endpoint UNIQUE (user_id, endpoint_id),
     CONSTRAINT fk_access_grants_credential FOREIGN KEY (credential_id, user_id)
         REFERENCES credentials (id, user_id) ON DELETE RESTRICT,
-    CONSTRAINT ck_access_grants_status CHECK (status IN ('active', 'disabled', 'revoked'))
+    CONSTRAINT ck_access_grants_status CHECK (status IN ('pending_procurement','pending','active','exhausted','expired','revoked'))
 );
 
 CREATE TABLE IF NOT EXISTS agent_nodes (

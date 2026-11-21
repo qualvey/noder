@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"noder/internal/contract"
@@ -87,6 +88,21 @@ func CreateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// v3.0 端点业务编码：提供时必须全局唯一；未提供时落库后自动生成 ep-<id>。
+	if code, _ := body["endpoint_code"].(string); strings.TrimSpace(code) != "" {
+		code = strings.TrimSpace(code)
+		if len(code) > 64 {
+			RespondError(w, http.StatusBadRequest, "endpoint_code 最长 64 字符")
+			return
+		}
+		body["endpoint_code"] = code
+		exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("endpoint_code = ?", code).Exists(r.Context())
+		if exists {
+			RespondError(w, http.StatusBadRequest, fmt.Sprintf("endpoint_code '%s' 已被使用", code))
+			return
+		}
+	}
+
 	nodeData, _ := json.Marshal(body)
 	var node model.Node
 	_ = json.Unmarshal(nodeData, &node)
@@ -94,6 +110,12 @@ func CreateNode(w http.ResponseWriter, r *http.Request) {
 	if _, err := db.DB.NewInsert().Model(&node).Exec(r.Context()); err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	if node.EndpointCode == nil || strings.TrimSpace(*node.EndpointCode) == "" {
+		gen := fmt.Sprintf("ep-%d", node.ID)
+		_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).Set("endpoint_code = ?", gen).Where("id = ?", node.ID).Exec(r.Context())
+		node.EndpointCode = &gen
 	}
 
 	RespondJSON(w, http.StatusOK, node)
@@ -199,9 +221,36 @@ func UpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// v3.0 端点业务编码：修改时必须全局唯一（排除自身）。
+	if rawCode, ok := merged["endpoint_code"]; ok && rawCode != nil {
+		if code, isStr := rawCode.(string); isStr && strings.TrimSpace(code) != "" {
+			code = strings.TrimSpace(code)
+			if len(code) > 64 {
+				RespondError(w, http.StatusBadRequest, "endpoint_code 最长 64 字符")
+				return
+			}
+			merged["endpoint_code"] = code
+			exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("endpoint_code = ? AND id != ?", code, id).Exists(r.Context())
+			if exists {
+				RespondError(w, http.StatusBadRequest, fmt.Sprintf("endpoint_code '%s' 已被使用", code))
+				return
+			}
+		} else {
+			merged["endpoint_code"] = nil
+		}
+	}
+
 	mergedBytes, _ := json.Marshal(merged)
 	_ = json.Unmarshal(mergedBytes, &existing)
 	existing.ID = id
+
+	if existing.EndpointCode == nil || strings.TrimSpace(*existing.EndpointCode) == "" {
+		gen := fmt.Sprintf("ep-%d", id)
+		merged["endpoint_code"] = gen
+		mergedBytes, _ = json.Marshal(merged)
+		_ = json.Unmarshal(mergedBytes, &existing)
+		existing.ID = id
+	}
 
 	if _, err := db.DB.NewUpdate().Model(&existing).Where("id = ?", id).Exec(r.Context()); err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())

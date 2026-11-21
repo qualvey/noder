@@ -10,11 +10,7 @@ import (
 )
 
 // CheckAndResetTrafficCycle 检查并执行单条订阅的周期到期清零与重置 (方案 B)
-// 当订阅当前时间已到达 traffic_reset_at，且整体服务未彻底过期 (ExpiresAt > now) 时触发：
-// 1. 已用流量 traffic_used_bytes 彻底清零 (0)
-// 2. 流量配额 traffic_quota_bytes 重置为套餐标准周期额度 cycle_quota_bytes (绝不累加旧结余)
-// 3. traffic_reset_at 顺延推进到下一个周期
-// 4. 若此前因超量处于 traffic_exhausted，清零后自动恢复 active 并触发 Agent 下发放行
+// 4. 若此前因超量处于 exhausted，清零后自动恢复 active 并触发 Agent 下发放行
 func CheckAndResetTrafficCycle(ctx context.Context, grant *model.AccessGrant, now time.Time) bool {
 	if grant == nil || grant.TrafficResetAt == nil || grant.ExpiresAt == nil {
 		return false
@@ -47,7 +43,7 @@ func CheckAndResetTrafficCycle(ctx context.Context, grant *model.AccessGrant, no
 	grant.UpdatedAt = now
 
 	reactivated := false
-	if grant.Status == model.AccessGrantStatusTrafficExhausted {
+	if grant.Status == model.AccessGrantStatusExhausted {
 		grant.Status = model.AccessGrantStatusActive
 		reactivated = true
 	}
@@ -78,7 +74,25 @@ func StartTrafficCycleWorker(ctx context.Context) {
 			return
 		case <-ticker.C:
 			runCycleResetScan(ctx)
+			runExpiryScan(ctx)
 		}
+	}
+}
+
+func runExpiryScan(ctx context.Context) {
+	// v3.0 subscription.expired：存储态 active/pending 且已过期的订阅入队事件。
+	// 去重键含 expiresAt，同到期时间只发一次。
+	now := time.Now().UTC()
+	var due []model.AccessGrant
+	err := db.DB.NewSelect().Model(&due).
+		Where("expires_at IS NOT NULL AND expires_at <= ?", now).
+		Where("status IN ('active','pending','pending_procurement')").
+		Limit(100).Scan(ctx)
+	if err != nil || len(due) == 0 {
+		return
+	}
+	for i := range due {
+		enqueueExpired(ctx, &due[i])
 	}
 }
 

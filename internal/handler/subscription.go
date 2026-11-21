@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/uptrace/bun"
@@ -18,6 +20,7 @@ import (
 
 func RegisterSubscriptionRoutes(r chi.Router) {
 	r.Get("/sub", GetSingboxConfig)
+	r.Get("/sub/{token}", GetSingboxConfigByPath)
 	r.Get("/node", GetUserNodes)
 	r.Get("/mihomo", GetMihomoConfig)
 	r.Get("/xray", GetXrayConfig)
@@ -25,9 +28,159 @@ func RegisterSubscriptionRoutes(r chi.Router) {
 	r.Get("/api/user/nodes", GetNodesForUser)
 }
 
+// resolveSubGrant 将按订阅凭证 sub_tok_* 解析到所属用户与单份授权。
+// 语义：token 与 grant 同生命周期——revoked/expired/超量关断的订阅拒绝服务，
+// 即使同用户名下仍有其他有效订阅（按订单隔离）。
+func resolveSubGrant(ctx context.Context, subToken string) (*model.User, *model.AccessGrant, error) {
+	var grants []model.AccessGrant
+	if err := db.DB.NewSelect().Model(&grants).
+		Relation("Endpoint").
+		Relation("Credential").
+		Where("override_config LIKE ?", "%"+subToken+"%").Scan(ctx); err != nil {
+		return nil, nil, err
+	}
+	for i := range grants {
+		if grantSubToken(&grants[i]) != subToken {
+			continue
+		}
+		g := &grants[i]
+		if g.Status == model.AccessGrantStatusRevoked {
+			return nil, nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "subscription revoked"}
+		}
+		if g.ExpiresAt != nil && !g.ExpiresAt.After(time.Now().UTC()) {
+			return nil, nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "subscription expired"}
+		}
+		if g.TrafficQuotaBytes > 0 && g.TrafficUsedBytes >= g.TrafficQuotaBytes {
+			return nil, nil, &contract.APIError{StatusCode: http.StatusForbidden, Detail: "traffic exhausted"}
+		}
+		var user model.User
+		if err := db.DB.NewSelect().Model(&user).Where("id = ? AND is_active = true", g.UserID).Scan(ctx); err != nil {
+			return nil, nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "Invalid or inactive user token"}
+		}
+		return &user, g, nil
+	}
+	return nil, nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "Invalid or inactive user token"}
+}
+
+// resolveSubToken 将按订阅凭证 sub_tok_* 解析到所属用户（生命周期闸门同 resolveSubGrant）。
+func resolveSubToken(ctx context.Context, subToken string) (*model.User, error) {
+	user, _, err := resolveSubGrant(ctx, subToken)
+	return user, err
+}
+
+// ensureTuicCredentialPassword 存量自愈：TUIC 出参要求 uuid + password，
+// 旧 provision 逻辑建的 TUIC 凭据无 password，在此补生成并落库（幂等）。
+// 新单由 provision 直接带 password，走不到这里。
+func ensureTuicCredentialPassword(ctx context.Context, grant *model.AccessGrant) {
+	if grant == nil || grant.Credential == nil {
+		return
+	}
+	proto := ""
+	if grant.Endpoint != nil {
+		proto = strings.TrimSpace(grant.Endpoint.Protocol)
+	}
+	if !strings.EqualFold(proto, "tuic") {
+		return
+	}
+	if pw := grant.Credential.EffectivePassword(); pw != nil && strings.TrimSpace(*pw) != "" {
+		return
+	}
+	pwd := "pwd_" + randomHex(12)
+	if _, err := db.DB.NewUpdate().Model((*model.Credential)(nil)).
+		Set("password_ciphertext = ?", pwd).
+		Set("updated_at = ?", time.Now().UTC()).
+		Where("id = ?", grant.CredentialID).Exec(ctx); err != nil {
+		return
+	}
+	grant.Credential.PasswordCiphertext = &pwd
+}
+
+// singleGrantEndpoint 将单份授权投影为订阅出参（与 GetActiveDomainEndpoints 单条语义一致）。
+// revoked/expired/超量/凭证不可用返回对应闸门错误；socks5 无 sing-box 出参返回 404。
+func singleGrantEndpoint(grant *model.AccessGrant) (*model.Endpoint, error) {
+	if grant == nil {
+		return nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "Invalid or inactive user token"}
+	}
+	now := time.Now()
+	if grant.Status == model.AccessGrantStatusRevoked {
+		return nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "subscription revoked"}
+	}
+	if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
+		return nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "subscription expired"}
+	}
+	if grant.TrafficQuotaBytes > 0 && grant.TrafficUsedBytes >= grant.TrafficQuotaBytes {
+		return nil, &contract.APIError{StatusCode: http.StatusForbidden, Detail: "traffic exhausted"}
+	}
+	if grant.Credential == nil || !grant.Credential.IsUsable(now) {
+		return nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "subscription credential unavailable"}
+	}
+	ep := grant.Endpoint
+	if ep == nil || !ep.IsActive || (ep.Status != "" && ep.Status != model.AccessGrantStatusActive) {
+		return nil, &contract.APIError{StatusCode: http.StatusNotFound, Detail: "No active nodes associated with this subscription"}
+	}
+	if ep.Protocol == "socks5" {
+		return nil, &contract.APIError{StatusCode: http.StatusNotFound, Detail: "No sing-box nodes associated with this subscription"}
+	}
+	uuidValue := ""
+	if grant.Credential.UUIDValue != nil {
+		uuidValue = *grant.Credential.UUIDValue
+	}
+	tag := ep.Tag
+	if grant.DisplayName != nil && strings.TrimSpace(*grant.DisplayName) != "" {
+		tag = *grant.DisplayName
+	}
+	if grant.TagOverride != nil && strings.TrimSpace(*grant.TagOverride) != "" {
+		tag = *grant.TagOverride
+	}
+	urlTest := grant.IsURLTest
+	return &model.Endpoint{
+		ID:        grant.EndpointID,
+		UserID:    grant.UserID,
+		NodeID:    &grant.EndpointID,
+		Node:      ep,
+		Tag:       tag,
+		UUID:      uuidValue,
+		Username:  grant.Credential.Username,
+		Password:  grant.Credential.EffectivePassword(),
+		Status:    model.AccessGrantStatusActive,
+		IsActive:  true,
+		IsURLTest: &urlTest,
+		SortOrder: grant.SortOrder,
+		Remark:    grant.Remark,
+	}, nil
+}
+
+// subscriptionEndpoints 按 token 解析订阅出参：sub_tok_* 收窄到单份授权，
+// 普通 user token 走整户出参。返回用户与出参列表。
+func subscriptionEndpoints(ctx context.Context, token string) (*model.User, []*model.Endpoint, error) {
+	if strings.HasPrefix(strings.TrimSpace(token), "sub_tok_") {
+		user, grant, err := resolveSubGrant(ctx, strings.TrimSpace(token))
+		if err != nil {
+			return nil, nil, err
+		}
+		// 存量自愈：TUIC 订单建凭证时缺 password（provision 旧逻辑），在此补齐并落库，
+		// 否则已交付的 TUIC 订阅 /sub 永远 400。新单由 provision 直接带 password。
+		ensureTuicCredentialPassword(ctx, grant)
+		ep, err := singleGrantEndpoint(grant)
+		if err != nil {
+			return nil, nil, err
+		}
+		return user, []*model.Endpoint{ep}, nil
+	}
+	user, err := getActiveUser(ctx, token)
+	if err != nil {
+		return nil, nil, err
+	}
+	return user, getUserActiveEndpoints(user), nil
+}
+
 func getActiveUser(ctx context.Context, token string) (*model.User, error) {
 	if token == "" {
 		return nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "Invalid or inactive user token"}
+	}
+	// v3.1 按订阅凭证优先：sub_tok_* 走 grant 生命周期闸门。
+	if strings.HasPrefix(strings.TrimSpace(token), "sub_tok_") {
+		return resolveSubToken(ctx, strings.TrimSpace(token))
 	}
 
 	var user model.User
@@ -153,13 +306,11 @@ func getKnownTokens(endpoints []*model.Endpoint) []string {
 
 func GetSingboxConfig(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
-	user, err := getActiveUser(r.Context(), token)
+	user, activeEndpoints, err := subscriptionEndpoints(r.Context(), token)
 	if err != nil {
 		HandleAPIError(w, err)
 		return
 	}
-
-	activeEndpoints := getUserActiveEndpoints(user)
 	if len(activeEndpoints) == 0 {
 		RespondError(w, http.StatusNotFound, "No active nodes associated with this user")
 		return
@@ -188,6 +339,30 @@ func GetSingboxConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	RespondJSON(w, http.StatusOK, cfg)
+}
+
+// GetSingboxConfigByPath 契约 path 形态：GET /sub/{token}（v3.1 subUrl）。
+// sub_tok_* 收窄到单份授权的单个出参；普通 token 行为与 /sub?token= 一致。
+func GetSingboxConfigByPath(w http.ResponseWriter, r *http.Request) {
+	token := chi.URLParam(r, "token")
+	user, activeEndpoints, err := subscriptionEndpoints(r.Context(), token)
+	if err != nil {
+		HandleAPIError(w, err)
+		return
+	}
+	if len(activeEndpoints) == 0 {
+		RespondError(w, http.StatusNotFound, "No active nodes associated with this user")
+		return
+	}
+	if rejectXHTTPForCore(w, activeEndpoints, "sing-box") {
+		return
+	}
+	cfg, err := singbox.GenerateSingboxConfigFromEndpoints(activeEndpoints, user)
+	if err != nil {
+		HandleAPIError(w, err)
+		return
+	}
 	RespondJSON(w, http.StatusOK, cfg)
 }
 

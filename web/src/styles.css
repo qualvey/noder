@@ -1,5 +1,18 @@
 @import 'tailwindcss';
 
+/* Tailwind 4 语义 token：复用上面的 CSS 变量（单一主题来源，明暗主题自动跟随）。
+ * 注意：变量是 hex/rgba 裸值，不支持 bg-primary/50 这类透明度修饰符，
+ * 需要半透明请直接用 CSS var() 或 rgba。 */
+@theme {
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-muted: var(--text-muted);
+  --color-dim: var(--text-dim);
+  --color-soft: var(--bg-soft);
+  --color-glass: var(--border-glass);
+  --color-elevated: var(--bg-elevated);
+}
+
 /* 固定滚动条槽位：Tab/内容切换时滚动条出现/消失不再引起宽度跳变 */
 html {
   scrollbar-gutter: stable;

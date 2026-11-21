@@ -28,8 +28,21 @@ const showBindingModal = ref(false)
 const selectedNodes = ref<Set<number>>(new Set())
 
 const { searchQuery, filteredItems: filteredAgents, clear: clearSearch } = useFuzzySearch(agents, (a) => [
-  a.id, a.name, a.status, a.is_online ? 'online' : 'offline', String(a.binding_count),
+  a.id, a.name, a.status, a.state ?? '', a.xray_status ?? '',
+  a.is_online ? 'online' : 'offline', String(a.binding_count),
 ])
+
+function displayState(a: Agent): string {
+  if (a.status === 'disabled') return 'disabled'
+  if (a.state) return a.state
+  return a.is_online ? 'online' : 'offline'
+}
+
+function stateTitle(a: Agent): string {
+  const hb = formatTime(a.last_heartbeat_at)
+  const xu = formatTime(a.xray_updated_at ?? null)
+  return `heartbeat: ${hb} / xray: ${xu}`
+}
 
 function formatTime(v?: string | null) {
   if (!v) return '-'
@@ -215,8 +228,11 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
                 <span class="status-dot"></span>{{ a.status }}
               </span>
             </td>
-            <td class="col-center">
-              <span :class="a.is_online ? 'online-text' : 'muted-text'">{{ a.is_online ? t('agents.online') : t('agents.offline') }}</span>
+            <td class="col-center" :title="stateTitle(a)">
+              <span v-if="displayState(a) === 'online'" class="online-text">{{ t('agents.online') }}</span>
+              <span v-else-if="displayState(a) === 'xray_offline'" class="xray-offline-text">{{ t('agents.xrayOffline') }}</span>
+              <span v-else-if="displayState(a) === 'disabled'" class="muted-text">{{ t('agents.disabled') }}</span>
+              <span v-else class="muted-text">{{ t('agents.offline') }}</span>
             </td>
             <td class="muted-text text-sm">{{ formatTime(a.last_heartbeat_at) }}</td>
             <td class="col-center"><span class="badge-count">{{ a.binding_count }}</span></td>
@@ -329,6 +345,7 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
 .mono-sm { font-size: 0.78rem; }
 .cell-name { font-weight: 600; }
 .online-text { color: var(--accent-emerald); }
+.xray-offline-text { color: var(--accent-amber); font-weight: 600; }
 .muted-text { color: var(--text-muted); }
 .text-sm { font-size: 0.78rem; }
 .badge-count { background: rgba(99,102,241,0.15); color: #a5b4fc; border: 1px solid rgba(99,102,241,0.3); padding: 2px 8px; border-radius: 10px; }

@@ -9,6 +9,7 @@ import { useTheme } from './composables/useTheme'
 import { useAuth } from './composables/useAuth'
 import { ToastKey, PopoverKey, MetricsKey } from './injectionKeys'
 import { setLocale, type LocaleType } from './i18n'
+import { api } from './api'
 import { mainNavItems, type TabKey } from './navigation'
 import { useStorage } from './composables/useStorage'
 import { useTabStickyNav } from './composables/useTabStickyNav'
@@ -54,7 +55,7 @@ const activeTab = computed<TabKey>(() => {
 const adminTokenInput = ref(adminToken.value || 'admin-secret')
 const showToken = ref(false)
 const unlockError = ref(false)
-const metrics = ref({ nodes: 0, users: 0 })
+const metrics = ref({ nodes: 0, users: 0, dispatchOffline: 0 })
 
 const tabs = computed(() =>
   mainNavItems.map((item) => ({ key: item.key, to: item.to, label: t(item.labelKey) })),
@@ -79,8 +80,18 @@ function handleUnlockSubmit() {
 }
 
 // ============== 生命周期 ==============
+let dispatchBadgeTimer: number | undefined
+async function refreshDispatchBadge() {
+  if (!isUnlocked.value || document.hidden) return
+  try {
+    const s = await api.subscriptions.awaitingDispatchStats()
+    metrics.value = { ...metrics.value, dispatchOffline: s.agent_offline ?? 0 }
+  } catch { /* 徽标轮询失败不打扰 */ }
+}
 onMounted(async () => {
   await revalidate()
+  void refreshDispatchBadge()
+  dispatchBadgeTimer = window.setInterval(() => void refreshDispatchBadge(), 30000)
 
   window.addEventListener('keydown', handleGlobalKeydown)
   window.addEventListener('scroll', handleGlobalScrollOrResize, { passive: true })
@@ -89,6 +100,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.clearInterval(dispatchBadgeTimer)
   window.removeEventListener('keydown', handleGlobalKeydown)
   window.removeEventListener('scroll', handleGlobalScrollOrResize)
   window.removeEventListener('resize', handleGlobalScrollOrResize)
@@ -122,7 +134,7 @@ function saveMobileToken() {
 }
 
 function updateMetricsCallback(n: number, u: number) {
-  metrics.value = { nodes: n, users: u }
+  metrics.value = { ...metrics.value, nodes: n, users: u }
 }
 updateMetrics.value = updateMetricsCallback
 </script>

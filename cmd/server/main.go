@@ -22,13 +22,23 @@ import (
 	"noder/internal/db"
 	"noder/internal/handler"
 	"noder/internal/logger"
+	"noder/internal/model"
+
+	qenv "github.com/qualvey/pkg/env"
 )
 
 var Version = "dev"
 
 func main() {
-	logger.Init("", "", "")
-	config.Init("")
+	// 配置先行：env.Load 自动读 ./.env + .env.local + 系统环境变量，
+	// 生产必填缺失/类型错误在此以 ValidationErrors 返回，启动期直接 fail-fast。
+	if err := config.Load(""); err != nil {
+		if _, ok := err.(qenv.ValidationErrors); ok {
+			panic(err)
+		}
+		panic(err)
+	}
+	logger.Init(config.Cfg.AppEnv, config.Cfg.LogLevel, config.Cfg.LogFormat)
 
 	// 初始化数据库及迁移
 	_, err := db.InitDB()
@@ -66,17 +76,18 @@ func main() {
 	handler.RegisterDownloadRoutes(r)
 	handler.RegisterSubscriptionRoutes(r)
 	handler.RegisterServiceRoutes(r)
+	handler.RegisterServiceAdminRoutes(r)
 	handler.RegisterAgentRoutes(r)
 	handler.RegisterAgentAdminRoutes(r)
 	handler.RegisterServiceReleaseLogRoutes(r)
+	handler.RegisterServiceRequestLogRoutes(r)
+	handler.RegisterWebhookEventRoutes(r)
+	handler.RegisterClientRoutes(r)
 
 	// 挂载 SPA 前端静态资源
 	mountSPA(r)
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8000"
-	}
+	port := fmt.Sprintf("%d", config.Cfg.Port)
 
 	driver := "SQLite (modernc)"
 	dsn := config.DBPath
@@ -85,14 +96,18 @@ func main() {
 		dsn = "postgresql://***"
 	}
 
-	env := os.Getenv("APP_ENV")
-	if env == "" {
-		env = "development"
+	envName := config.Cfg.AppEnv
+	if envName == "" {
+		envName = "development"
 	}
+
+	// P0: 启动期积压盘点（失败不阻断启动，查不到= -1/空，看板自动隐藏）。
+	bootPending, bootOldestAge, bootWHPending, bootWHRetry, bootWHFailed,
+		bootWHURLSet, bootWHSecretSet, bootStaleAgents := collectBootBacklog()
 
 	logger.PrintBootSummary(logger.BootInfo{
 		Version:     Version,
-		Environment: env,
+		Environment: envName,
 		GoVersion:   runtime.Version(),
 		PID:         os.Getpid(),
 		Port:        port,
@@ -103,9 +118,23 @@ func main() {
 		JWTSecret:   config.AdminSecretToken,
 		Routers: []string{
 			"Auth", "Node", "User", "Domain", "Template", "Settings",
-			"File", "Download", "Subscription", "Service", "AgentV1", "AgentAdmin", "SPA",
+			"File", "Download", "Subscription", "Service", "AgentV1", "AgentAdmin", "ClientV1", "SPA",
 		},
+		PendingActivations: bootPending,
+		OldestPendingAge:   bootOldestAge,
+		WebhookPending:     bootWHPending,
+		WebhookRetry:       bootWHRetry,
+		WebhookFailed:      bootWHFailed,
+		MallWebhookSet:     bootWHURLSet,
+		WebhookSecretSet:   bootWHSecretSet,
+		StaleAgents:        bootStaleAgents,
 	})
+	// P0 落盘一条结构化日志，JSON 模式下也能被采集到（看板只打终端）。
+	logger.Info("boot backlog",
+		"pending_activations", bootPending, "oldest_pending_age", bootOldestAge,
+		"webhook_pending", bootWHPending, "webhook_retry", bootWHRetry, "webhook_failed", bootWHFailed,
+		"mall_webhook_set", bootWHURLSet, "webhook_secret_set", bootWHSecretSet,
+		"stale_agents", bootStaleAgents)
 
 	server := &http.Server{
 		Addr:    ":" + port,
@@ -117,6 +146,12 @@ func main() {
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 
 	go handler.StartTrafficCycleWorker(context.Background())
+
+	go handler.StartWebhookWorker(context.Background())
+
+	go handler.StartServiceRequestLogJanitor(context.Background())
+
+	go handler.StartDispatchWatchdog(context.Background())
 
 	go func() {
 		logger.Info("HTTP server started listening", "addr", "http://0.0.0.0:"+port, "version", Version)
@@ -139,6 +174,55 @@ func main() {
 	logger.Info("Server exited successfully")
 }
 
+// collectBootBacklog 启动期积压盘点：pending 订阅、外发箱各状态计数、webhook 配置、stale agent。
+// 任何一步失败返回 -1/零值且不阻断启动。
+func collectBootBacklog() (pending int, oldestAge string, whPending, whRetry, whFailed int, urlSet, secretSet bool, staleAgents int) {
+	pending, whPending, whRetry, whFailed, staleAgents = -1, -1, -1, -1, -1
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if db.DB == nil {
+		return pending, oldestAge, whPending, whRetry, whFailed, urlSet, secretSet, staleAgents
+	}
+	if n, err := db.DB.NewSelect().Model((*model.AccessGrant)(nil)).
+		Where("status = ?", model.AccessGrantStatusPendingActivation).Count(ctx); err == nil {
+		pending = n
+		var oldest model.AccessGrant
+		if err := db.DB.NewSelect().Model(&oldest).
+			Where("status = ?", model.AccessGrantStatusPendingActivation).
+			Order("created_at ASC").Limit(1).Scan(ctx); err == nil {
+			oldestAge = time.Since(oldest.CreatedAt.UTC()).Round(time.Minute).String()
+		}
+	}
+	if n, err := db.DB.NewSelect().Model((*model.WebhookEvent)(nil)).
+		Where("status = ?", "pending").Count(ctx); err == nil {
+		whPending = n
+	}
+	if n, err := db.DB.NewSelect().Model((*model.WebhookEvent)(nil)).
+		Where("status = ?", "retry").Count(ctx); err == nil {
+		whRetry = n
+	}
+	if n, err := db.DB.NewSelect().Model((*model.WebhookEvent)(nil)).
+		Where("status = ?", "failed").Count(ctx); err == nil {
+		whFailed = n
+	}
+	var s model.AppSetting
+	if err := db.DB.NewSelect().Model(&s).Where("key = ?", "mall_webhook_url").Scan(ctx); err == nil && strings.TrimSpace(s.Value) != "" {
+		urlSet = true
+	}
+	if err := db.DB.NewSelect().Model(&s).Where("key = ?", "noder_webhook_secret").Scan(ctx); err == nil && strings.TrimSpace(s.Value) != "" {
+		secretSet = true
+	}
+	cutoff := time.Now().UTC().Add(-90 * time.Second)
+	if n, err := db.DB.NewSelect().TableExpr("endpoint_agent_bindings AS b").
+		Join("JOIN agent_nodes AS a ON a.id = b.agent_node_id").
+		Where("b.status = ?", "active").
+		Where("a.last_heartbeat_at IS NULL OR a.last_heartbeat_at < ?", cutoff).
+		Count(ctx); err == nil {
+		staleAgents = n
+	}
+	return pending, oldestAge, whPending, whRetry, whFailed, urlSet, secretSet, staleAgents
+}
+
 func mountSPA(r *chi.Mux) {
 	subFS, err := fs.Sub(noder.StaticFS, "static")
 	if err != nil {
@@ -154,7 +238,7 @@ func mountSPA(r *chi.Mux) {
 
 		// 如果是 API 或下载/订阅前缀且 404，返回标准 JSON 404
 		if strings.HasPrefix(path, "/api") || strings.HasPrefix(path, "/dl") ||
-			path == "/sub" || path == "/node" || path == "/mihomo" || path == "/xray" {
+			path == "/sub" || strings.HasPrefix(path, "/sub/") || path == "/node" || path == "/mihomo" || path == "/xray" {
 			handler.RespondError(w, http.StatusNotFound, fmt.Sprintf("Path '%s' not found", path))
 			return
 		}

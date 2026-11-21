@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	qenv "github.com/qualvey/pkg/env"
 )
 
 // Level 定义系统日志级别枚举。
@@ -149,11 +151,11 @@ func Init(args ...string) *slog.Logger {
 			currentWriter = io.MultiWriter(writers...)
 		}
 
-		env = os.Getenv("APP_ENV")
+		env = qenv.GetString("APP_ENV", "")
 		if env == "" {
 			env = "development"
 		}
-		format = os.Getenv("LOG_FORMAT")
+		format = qenv.GetString("LOG_FORMAT", "")
 		if format == "" {
 			if env == "production" {
 				format = "json"
@@ -167,16 +169,16 @@ func Init(args ...string) *slog.Logger {
 		format = a3
 
 		if env == "" {
-			env = os.Getenv("APP_ENV")
+			env = qenv.GetString("APP_ENV", "")
 			if env == "" {
 				env = "development"
 			}
 		}
 		if levelStr == "" {
-			levelStr = os.Getenv("LOG_LEVEL")
+			levelStr = qenv.GetString("LOG_LEVEL", "")
 		}
 		if format == "" {
-			format = os.Getenv("LOG_FORMAT")
+			format = qenv.GetString("LOG_FORMAT", "")
 			if format == "" {
 				if env == "production" {
 					format = "json"
@@ -204,7 +206,7 @@ func Init(args ...string) *slog.Logger {
 func rebuildLoggerLocked() {
 	opts := &slog.HandlerOptions{
 		Level:     slogLevelVar,
-		AddSource: os.Getenv("LOG_SOURCE") == "true",
+		AddSource: qenv.GetBool("LOG_SOURCE", false),
 	}
 
 	out := currentWriter
@@ -396,6 +398,15 @@ type BootInfo struct {
 	JWTSecret   string // will be masked
 	Routers     []string
 	AgentCount  int
+	// P0 可观测：启动期积压盘点（查不到填 -1 即不展示，由 main.go 回填）。
+	PendingActivations int    // status=pending 的订阅数
+	OldestPendingAge   string // 最老 pending 的等待时长，如 "6d3h"（无则为空）
+	WebhookPending     int    // webhook_events status=pending 数
+	WebhookRetry       int    // webhook_events status=retry 数
+	WebhookFailed      int    // webhook_events status=failed 数
+	MallWebhookSet     bool   // mall_webhook_url 是否已配置
+	WebhookSecretSet   bool   // noder_webhook_secret 是否已配置
+	StaleAgents        int    // binding 有但心跳超 90s 的 agent 数（-1=未知）
 }
 
 // PrintBootSummary prints the standardized ASCII startup dashboard.
@@ -444,5 +455,30 @@ func PrintBootSummary(b BootInfo) {
 	if b.AgentCount > 0 {
 		fmt.Printf("  %-12s Active Agents/Endpoints: %d | Heartbeat Timeout: 90s\n", "[AGENTS]", b.AgentCount)
 	}
+	// P0: 积压盘点行（查不到=-1 时不展示，避免单测/迁移场景噪音）。
+	if b.PendingActivations >= 0 || b.WebhookPending >= 0 || b.WebhookRetry >= 0 || b.WebhookFailed >= 0 {
+		oldest := b.OldestPendingAge
+		if oldest == "" {
+			oldest = "-"
+		}
+		fmt.Printf("  %-12s Pending: %d (oldest %s) | Webhook pending/retry/failed: %d/%d/%d\n",
+			"[BACKLOG]", max0(b.PendingActivations), oldest,
+			max0(b.WebhookPending), max0(b.WebhookRetry), max0(b.WebhookFailed))
+	}
+	if b.StaleAgents > 0 {
+		fmt.Printf("  %-12s %sStale agents (binding active, heartbeat >90s): %d%s\n",
+			"[HEALTH]", colorYellow, b.StaleAgents, colorReset)
+	}
+	if !b.MallWebhookSet || !b.WebhookSecretSet {
+		fmt.Printf("  %-12s %sMall webhook NOT fully configured (url_set=%t secret_set=%t): delivered/failed events will pile as pending%s\n",
+			"[WEBHOOK]", colorYellow, b.MallWebhookSet, b.WebhookSecretSet, colorReset)
+	}
 	fmt.Println(colorCyan + border + colorReset)
+}
+
+func max0(n int) int {
+	if n < 0 {
+		return 0
+	}
+	return n
 }

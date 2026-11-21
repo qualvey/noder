@@ -107,12 +107,13 @@ func TestAgentHeartbeat(t *testing.T) {
 		t.Fatalf("expected 401 for wrong token, got %d", w.Code)
 	}
 
-	// 3. Valid Heartbeat -> 200
+	// 3. Valid Heartbeat (xray running) -> 200, state online
 	hbBody := map[string]interface{}{
 		"agent_version": "1.0.0",
 		"xray_version":  "1.8.24",
 		"hostname":      "line-hk-01",
 		"capabilities":  []string{"xray.vless", "traffic"},
+		"xray_running":  true,
 		"endpoints": []map[string]interface{}{
 			{
 				"endpoint_id": node.ID,
@@ -152,10 +153,65 @@ func TestAgentHeartbeat(t *testing.T) {
 	if updatedAgent.Status != "online" || updatedAgent.LastHeartbeatAt == nil {
 		t.Fatalf("agent not updated to online: %+v", updatedAgent)
 	}
+	if updatedAgent.XrayStatus != "online" || updatedAgent.XrayUpdatedAt == nil {
+		t.Fatalf("agent xray not updated to online: %+v", updatedAgent)
+	}
+	if agentDisplayState(&updatedAgent) != "online" || !isAgentOnline(&updatedAgent) {
+		t.Fatalf("agent state should be online: %+v", updatedAgent)
+	}
 
 	// Verify isAgentOnlineForEndpoint
 	if !isAgentOnlineForEndpoint(ctx, node.ID) {
 		t.Fatalf("isAgentOnlineForEndpoint expected true")
+	}
+
+	// 4. Heartbeat with xray down -> 200, state xray_offline, 派发门禁 false
+	hbDown := map[string]interface{}{
+		"agent_version": "1.0.0",
+		"xray_version":  "1.8.24",
+		"hostname":      "line-hk-01",
+		"xray_running":  false,
+	}
+	downBytes, _ := json.Marshal(hbDown)
+	req = httptest.NewRequest("POST", "/api/agent/v1/heartbeat", bytes.NewReader(downBytes))
+	req.Header.Set("X-Agent-Token", *agent.ControlTokenCiphertext)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for xray-down heartbeat, got %d: %s", w.Code, w.Body.String())
+	}
+	_ = db.DB.NewSelect().Model(&updatedAgent).Where("id = ?", agent.ID).Scan(ctx)
+	if updatedAgent.XrayStatus != "offline" {
+		t.Fatalf("agent xray should be offline: %+v", updatedAgent)
+	}
+	if agentDisplayState(&updatedAgent) != "xray_offline" {
+		t.Fatalf("agent state should be xray_offline: %+v", updatedAgent)
+	}
+	if !isAgentConnOnline(&updatedAgent) {
+		t.Fatalf("conn should still be online when xray down: %+v", updatedAgent)
+	}
+	if isAgentOnline(&updatedAgent) || isAgentOnlineForEndpoint(ctx, node.ID) {
+		t.Fatalf("ready gate should be false when xray down: %+v", updatedAgent)
+	}
+
+	// 5. Heartbeat without xray fields (old agent) -> 不覆盖 xray 列；
+	// 全新 unknown agent 按离线处理
+	hbLegacy := map[string]interface{}{"agent_version": "1.0.0"}
+	legacyBytes, _ := json.Marshal(hbLegacy)
+	req = httptest.NewRequest("POST", "/api/agent/v1/heartbeat", bytes.NewReader(legacyBytes))
+	req.Header.Set("X-Agent-Token", *agent.ControlTokenCiphertext)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for legacy heartbeat, got %d", w.Code)
+	}
+	_ = db.DB.NewSelect().Model(&updatedAgent).Where("id = ?", agent.ID).Scan(ctx)
+	if updatedAgent.XrayStatus != "offline" {
+		t.Fatalf("legacy heartbeat must not overwrite xray status: %+v", updatedAgent)
+	}
+	unknown := &model.AgentNode{Status: "offline", XrayStatus: "unknown"}
+	if agentDisplayState(unknown) != "offline" || isAgentOnline(unknown) {
+		t.Fatalf("unknown agent must be offline: %+v", unknown)
 	}
 }
 

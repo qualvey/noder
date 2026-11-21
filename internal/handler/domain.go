@@ -231,7 +231,7 @@ func UpdateAccessGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Status != nil {
 		switch *req.Status {
-		case model.AccessGrantStatusActive, model.AccessGrantStatusDisabled, model.AccessGrantStatusRevoked:
+		case model.AccessGrantStatusActive, model.AccessGrantStatusPending, model.AccessGrantStatusPendingProcurement, model.AccessGrantStatusRevoked:
 			grant.Status = *req.Status
 		default:
 			RespondError(w, http.StatusBadRequest, "invalid access grant status")

@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +13,97 @@ import (
 	"noder/internal/db"
 	"noder/internal/model"
 )
+
+// callerIPFromRequest 优先 X-Forwarded-For 首 IP，回落 RemoteAddr。
+func callerIPFromRequest(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		if i := strings.Index(xff, ","); i >= 0 {
+			return strings.TrimSpace(xff[:i])
+		}
+		return xff
+	}
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+func requestIDFromRequest(r *http.Request) *string {
+	for _, k := range []string{"X-Request-ID", "X-Request-Id", "X-RequestId"} {
+		if v := strings.TrimSpace(r.Header.Get(k)); v != "" {
+			return &v
+		}
+	}
+	return nil
+}
+
+func countDeploymentsForLog(ctx context.Context, credentialID string) int {
+	if strings.TrimSpace(credentialID) == "" {
+		return 0
+	}
+	n, err := db.DB.NewSelect().Model((*model.CredentialDeployment)(nil)).
+		Where("credential_deployment.credential_id = ?", credentialID).Count(ctx)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// logReleaseAttempt 审计放行/交付动作：service_release_logs 有读无写是当前盲区，
+// 交付成功后页面一直为空。在 Deliver/DeliverToOrder/Assign 的关键返回点调用，
+// best-effort 入库，失败不影响主流程。
+func logReleaseAttempt(r *http.Request, start time.Time, grant *model.AccessGrant, endpointID int64, httpStatus, businessCode int, errorCode, message string, delivered bool) {
+	if grant == nil || strings.TrimSpace(grant.ID) == "" {
+		return
+	}
+	var credentialID *string
+	if strings.TrimSpace(grant.CredentialID) != "" {
+		v := grant.CredentialID
+		credentialID = &v
+	}
+	var externalRef *string
+	if v := orderNoOf(grant); v != "" {
+		externalRef = &v
+	}
+	var errCode *string
+	if strings.TrimSpace(errorCode) != "" {
+		v := strings.TrimSpace(errorCode)
+		errCode = &v
+	}
+	var msg *string
+	if strings.TrimSpace(message) != "" {
+		v := strings.TrimSpace(message)
+		msg = &v
+	}
+	agentOnline := false
+	if endpointID != 0 {
+		agentOnline = isAgentOnlineForEndpoint(r.Context(), endpointID)
+	} else if grant.EndpointID != 0 {
+		agentOnline = isAgentOnlineForEndpoint(r.Context(), grant.EndpointID)
+	}
+	deploymentCount := countDeploymentsForLog(r.Context(), grant.CredentialID)
+	rec := &model.ServiceReleaseLog{
+		SubscriptionID:  grant.ID,
+		CredentialID:    credentialID,
+		EndpointID:      endpointID,
+		ExternalRef:     externalRef,
+		CallerIP:        callerIPFromRequest(r),
+		RequestID:       requestIDFromRequest(r),
+		HttpStatus:      httpStatus,
+		BusinessCode:    businessCode,
+		ErrorCode:       errCode,
+		Message:         msg,
+		Delivered:       delivered,
+		DeploymentCount: deploymentCount,
+		AgentOnline:     agentOnline,
+		LatencyMs:       time.Since(start).Milliseconds(),
+		CreatedAt:       time.Now().UTC(),
+	}
+	if rec.EndpointID == 0 {
+		rec.EndpointID = grant.EndpointID
+	}
+	_, _ = db.DB.NewInsert().Model(rec).Exec(r.Context())
+}
 
 // RegisterServiceReleaseLogRoutes exposes admin-facing read APIs for service_release_logs.
 // Best-practices:

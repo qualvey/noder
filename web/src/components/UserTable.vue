@@ -188,6 +188,18 @@ function onBeforeLeave(el: Element) {
 </template>
 
 <style scoped>
+.loading-cell {
+  text-align: center;
+}
+.table-loading-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 48px 0;
+  color: var(--text-muted);
+}
 .copyable-cell {
   cursor: pointer;
   padding: 1px 0;

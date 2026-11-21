@@ -282,6 +282,13 @@
 
 ## 5. Mall 商城服务级自动化交付域 (Mall Service Automation Delivery)
 
+> 本节测试用例基于旧 snake_case 合约编写，已被 v3.0 替代（见 `docs/api.md` §5）。
+> 保留为历史参考；v3.0 用例见 `internal/handler/service_subscription_test.go`（provision/deliver/
+> extend/quota/revoke）与 `internal/handler/webhook_test.go`（签名投递/到期扫描/超量事件）。
+> 状态收口（2026-11-21）：`pending_activation→pending`、`traffic_exhausted→exhausted`
+>（事件 `subscription.exhausted`），`disabled`/`activation_failed` 下线为 `revoked`；
+>待采购池/内转交付/保活用例见 `internal/handler/service_pending_test.go`。本节正文不再更新。
+
 ### TC-MALL-001: [P0] 两阶段开通：POST /activate 只建待放行状态
 - **测试目的**：验证商业系统调用开通接口时，只创建 `pending_activation` 记录，不触发边缘 Agent 下发。
 - **测试步骤**：

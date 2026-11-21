@@ -1,6 +1,13 @@
 # Noder ↔ Mall 代理订阅自动交付 —— 实施 Spec（Noder 侧）
 
-> 状态：可执行（本文 = Mall 侧 `attach-noder.md` 的 Noder 物化版；冲突以本文为准）
+> ⚠️ **本文已被 Mall ↔ Noder 通信契约 v3.0（对称解耦架构，2026-11-20）替代**：
+> 以 `docs/api.md` §5 为准（`provision` 统一 `202` + Webhook 结案，无 `activate`/`release`）。
+> 状态收口（2026-11-21）：`pending_activation→pending`、`traffic_exhausted→exhausted`
+>（事件 `subscription.exhausted`），`disabled`/`activation_failed` 下线为 `revoked`；
+>新增 `GET /api/admin/subscriptions/pending`、`POST /api/admin/subscriptions/{id}/assign`、
+>`GET /api/service/subscriptions/{id}`。本文保留为历史实施参考，正文不再更新。
+>
+> 状态：~~可执行~~ 已归档（本文 = Mall 侧 `attach-noder.md` 的 Noder 物化版；冲突以 `docs/api.md` 为准）
 > 日期：2026-11-07
 > 目标读者：**Nopder 仓库的新 agent**。本文不引用 Mall 仓库文件；如需核对 Mall 行为，Mall 仓库只能读不能改。
 > 涉及仓库：**只有** `/home/ryu/code/noder`（分支 `dev-refactor`，HEAD `f2873c2`）

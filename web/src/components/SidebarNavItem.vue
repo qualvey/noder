@@ -6,7 +6,7 @@ import { RouterLink } from 'vue-router'
 import SidebarNavIcon from './SidebarNavIcon.vue'
 
 const props = defineProps<{
-  item: { key: string; to: string; labelKey: string; icon: string; badge?: number | undefined }
+  item: { key: string; to: string; labelKey: string; icon: string; badge?: number | undefined; badgeDanger?: boolean }
   isExpanded: boolean
 }>()
 
@@ -32,7 +32,7 @@ const isActive = computed(() => route.meta.navKey === props.item.key)
     <span
       v-if="item.badge !== undefined"
       class="nav-badge"
-      :class="{ 'badge-dot': !isExpanded }"
+      :class="{ 'badge-dot': !isExpanded, 'badge-danger': item.badgeDanger }"
     >
       <span v-if="isExpanded">{{ item.badge }}</span>
     </span>
@@ -119,5 +119,22 @@ const isActive = computed(() => route.meta.navKey === props.item.key)
   position: absolute;
   top: 10px;
   right: 10px;
+}
+
+.nav-badge.badge-danger {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fb7185;
+  border-color: rgba(244, 63, 94, 0.5);
+}
+
+:global([data-theme='light']) .nav-badge.badge-danger {
+  background: rgba(244, 63, 94, 0.12);
+  color: #e11d48;
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+.nav-badge.badge-danger.badge-dot {
+  background: #f43f5e;
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.8);
 }
 </style>

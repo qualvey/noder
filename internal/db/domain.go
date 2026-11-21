@@ -147,7 +147,7 @@ func projectLegacyEndpoint(ctx context.Context, user *model.User, legacy *model.
 	} else {
 		status := model.AccessGrantStatusActive
 		if legacy.Status != "" && legacy.Status != model.AccessGrantStatusActive || !legacy.IsActive {
-			status = model.AccessGrantStatusDisabled
+			status = model.AccessGrantStatusRevoked
 		}
 		grant = model.AccessGrant{
 			ID:             uuid.NewString(),

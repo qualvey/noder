@@ -77,16 +77,16 @@ Token 下载时进行个性化渲染；远程文件还包含 `source_url`、`cac
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/agents` | 查询 Agent 列表（含 `is_online`/`binding_count`，支持 `?status=&q=&page=&limit=`） |
+| `GET` | `/api/agents` | 查询 Agent 列表（含 `is_online`/`binding_count`，支持 `?status=&state=&q=&page=&limit=`；`state=online\|xray_offline\|offline\|disabled` 为派生三态过滤，`is_online` 为就绪语义 `conn && xray`，unknown 按离线） |
 | `POST` | `/api/agents` | 创建 Agent，返回一次性 `control_token`（`{id?, name}`） |
-| `GET` | `/api/agents/{id}` | 查询单个 Agent |
+| `GET` | `/api/agents/{id}` | 查询单个 Agent（含 `state/xray_status/xray_online/xray_updated_at`） |
 | `PUT` | `/api/agents/{id}` | 更新 `name`/`status`（`disabled` 后拒绝 `X-Agent-Token`） |
 | `DELETE` | `/api/agents/{id}` | 删除 Agent；有 active 绑定时 `409`，`?force=true` 强制解绑并清理 `credential_deployments` |
 | `POST` | `/api/agents/{id}/token/rotate` | 轮换 `control_token`，旧 token 立即失效 |
 | `GET` | `/api/agents/{id}/bindings` | 查询该 Agent 绑定的端点 |
 | `POST` | `/api/agents/{id}/bindings` | 绑定端点 `{"endpoint_id":1}` 或 `{"endpoint_ids":[1,2]}` 幂等 |
 | `DELETE` | `/api/agents/{id}/bindings/{endpointId}` | 解绑 |
-| `GET` | `/api/endpoints/{id}/bindings` | 端点视角：查询绑定的 Agent |
+| `GET` | `/api/endpoints/{id}/bindings` | 端点视角：查询绑定的 Agent（含 `state/xray_online`，`is_online` 为就绪语义） |
 | `POST` | `/api/endpoints/{id}/bindings` | 端点视角：绑定 `{"agent_id":"ag_xx"}` 或 `{"agent_ids":[...]}` |
 | `DELETE` | `/api/endpoints/{id}/bindings/{agentId}` | 端点视角：解绑 |
 
@@ -239,13 +239,40 @@ GET /dl/{id}?token={user_token}
 服务端会按用户凭证渲染模板；使用 `download=1` 或 `raw=1` 可跳过 ZIP 引导页
 并直接返回文件。响应包含 `Content-Disposition`。
 
-## 5. 服务侧 API（Mall 自动化交付，P1）
+## 5. 服务侧 API（Mall 自动化交付，契约 v3.1 对称解耦+按需采购）
 
-统一前缀 ` /api/service/*`，鉴权 `X-Service-Token`（`ServiceAuth`），外壳 `{code,message,data}`，`code!=0` 仍 `HTTP 200`。
+> 契约来源：Mall ↔ Noder 通信契约规范 v3.1（2026-11-20，全场景解耦与按需采购架构）。
+> v3.1 **完全替代**旧 snake_case 合约（`activate`/`release` 两阶段、`code:0` + HTTP 200、
+> `order_item_id` 幂等、`format`/`exit_route_tag` 二元键）。旧接口已从服务端移除，
+> Mall 侧以本节为准。`docs/attach-mall.md` 与 `docs/spec/mall-attach-noder.md` 中与本节冲突的内容以本节为准。
 
-### 5.0 查询 Endpoint 与 Agent 绑定 `GET /api/service/endpoints`
+统一前缀 `/api/service/*`，鉴权 `X-Service-Token: <SECRET_TOKEN>`，
+数据格式 `application/json; charset=utf-8`。响应 `code` 与 HTTP 状态对齐（`202`/`200`），不再使用 `code: 0`。
 
-读取全部 Endpoint（包括停用项）及其 active Agent binding。需要 `X-Service-Token`。
+v3.1 核心变化（相对旧合约）：
+
+- **两类履约形态（Mall 无脑推单，Noder 按参数判断）**：A（自动化池：`provision` 带
+  `endpointId` → 202 → Webhook 结案）与 B（按需采购：`provision` 不带 `endpointId` +
+  `onDemand:true` 建 `pending_procurement` 占位 → 202 → 运维在 Noder 录机后调
+  `POST /api/admin/subscriptions/assign` 或 `deliver-to-order` 绑定端点交付 → Webhook
+  结案）。交付动作只属于 Noder 控制台，不在 `/api/service` 服务契约内。是否按需只看
+  `provision` 参数，不再另设通知接口（`POST /api/service/orders/notify` 已废弃，见 §5.1d）。
+- **端点寻址三形态兼容**：`endpointId` 支持默认编码（`ep-1`）、纯数字节点 ID（`"1"`，
+  服务端兼容 `endpoint_code = ? OR id = ?`）、语义化业务编码（`ep-us-la-01`）。
+- **字段 camelCase**：`externalUserId` / `externalOrderNo` / `endpointId` / `durationDays` 等。
+- **幂等键**：`externalOrderNo`（UNIQUE，重放返回同一订阅，不重建）。
+- **计费时钟仍由 Noder 持有**（旧 D4 延续）：`expiresAt = provision_time + durationDays`；
+  `startsAt` 为实际交付时间。
+- **`extend` 只延时间、`quota` 只加额度**：旧 `extend` 捆绑额度的语义已拆分。
+- **`planType` / `speedLimitMbps` / `clientLimit` 仅接收落库、不执行**（能力缺口，见 §5.6）。
+
+### 5.0 端点业务编码与查询 `GET /api/service/endpoints`
+
+`node` 新增 `endpoint_code` 唯一业务编码（如 `ep-us-la-01`）。`provision` 按编码解析，
+未知编码返回 `40401 ENDPOINT_NOT_FOUND`（§5.1 错误表）。
+
+`GET /api/service/endpoints` 保持不变（需 `X-Service-Token`），响应每项新增 `endpoint_code`
+字段；其余字段与绑定语义见 [Endpoint 与 Agent 绑定查询契约](../docs/dev/noder-endpoint-binding-spec.md)。
 
 ```http
 GET /api/service/endpoints
@@ -292,105 +319,362 @@ X-Service-Token: <service_token>
 
 鉴权失败返回 HTTP `401`；查询失败返回 HTTP `500`。详细约定见 [Endpoint 与 Agent 绑定查询契约](../docs/dev/noder-endpoint-binding-spec.md)。
 
-### 5.1 开通 POST /api/service/subscriptions/activate
+### 5.1 原子化预留开通 `POST /api/service/subscriptions/provision`
 
-只建 `pending_activation`，不下发。
+创建订阅实例。若用户在 Noder 未开户则自动初始化（`externalUserId` 唯一）。**统一返回 `202` 异步受理**，
+就绪后由 Webhook（§5.5）通知 Mall 结案；Mall 收到 202 后即向买家展示“开通中 / 等待网络调度”。
 
 **Request**
+
 ```json
 {
-  "external_id": "u_xxx",
-  "endpoint_id": 123,
-  "format": "landing",
-  "exit_route_tag": "exit-us-la-01",
-  "duration_seconds": 2592000,
-  "traffic_quota_bytes": 107374182400,
-  "order_item_id": "oi_xxx",
-  "tag_override": "美国·洛杉矶 #2"
+  "externalUserId": "usr_99812",
+  "externalOrderNo": "ORD-20261120155924d3b8164c",
+  "endpointId": "ep-us-la-01",
+  "planType": "exclusive",
+  "durationDays": 30,
+  "trafficLimitBytes": 107374182400,
+  "speedLimitMbps": 100,
+  "clientLimit": 2
 }
 ```
+
 | 字段 | 必填 | 校验 | 说明 |
 |---|---|---|---|
-| `external_id` | 是 | `1..64` | Mall user_id |
-| `endpoint_id` | 是 | 存在且 `is_active` | 否则 `40401 ENDPOINT_NOT_FOUND` |
-| `format` | 是 | `socks\|landing` | `socks` 强制 `exit_route_tag=""` |
-| `exit_route_tag` | 否 | `landing` 必填，`socks` 非空 `40001` | 组成 `(endpoint,tag)` 二元键 |
-| `duration_seconds` | 是 | `>0` | 起点 `activate now`，`release` 不重算 |
-| `traffic_quota_bytes` | 是 | `>=0`，`socks` 必须 `0` | `0=不限` |
-| `order_item_id` | 是 | `UNIQUE external_ref` | 幂等键 |
-| `tag_override` | 否 | `<=64` | 同用户同出口多份时区分，否则自动 `#N` |
+| `externalUserId` | 是 | `1..64` | Mall 用户 ID；Noder 侧 `findOrCreate` |
+| `externalOrderNo` | 是 | `UNIQUE` | 幂等键；重放返回同一 `subscriptionId`，不重建 |
+| `endpointId` | 是 | 默认编码 / 纯数字 ID / 语义编码三兼容，存在且启用 | 否则 `40401 ENDPOINT_NOT_FOUND` |
+| `planType` | 是 | `exclusive\|light_share` | 仅接收落库，不参与调度（缺口见 §5.6） |
+| `durationDays` | 是 | `>0` | 计费时长；`expiresAt = provision_time + durationDays`（Noder 时钟） |
+| `trafficLimitBytes` | 是 | `>=0` | `0 = 不限量` |
+| `onDemand` | 否 | `bool` | 吃空单开关：`true` 时允许 `endpointId` 为空，建 `pending_procurement` 占位 grant 后直接 `202`（不部署、无 webhook，待内转交付） |
+| `country` / `countryCode` | 否 | `<=16` | 采购目标国家（如 `US`），大写落库，供待采购池展示（`countryCode` 优先） |
+| `landingGroup` | 否 | `<=64` | 落地组（如 `us-la`），落库供待采购池展示/选点 |
+| `nodeRef` | 否 | `<=64` | 期望节点引用（如 `node_us_01`），运维采购参考 |
+| `productTitle` | 否 | `<=128` | 商品标题（如 `美国洛杉矶独享 100M`），待采购池展示 |
+| `speedLimitMbps` | 否 | `>=0` | 仅接收落库，不下发限速（缺口见 §5.6） |
+| `clientLimit` | 否 | `>=0` | 仅接收落库，不做设备数闸门（缺口见 §5.6） |
 
-**Response 200**
+**Response 202**
+
 ```json
-{"code":0,"message":"success","data":{"subscription_id":"<grant.id>","status":"pending_activation","delivered":false,"delivered_at":"...","expires_at":"...","user_id":42,"credential_id":"...","sub_urls":{},"readiness":{"endpoint_active":true,"agent_online":false,"route_ok":false,"egress_ip_match":false}}}
+{
+  "code": 202,
+  "message": "provisioning_accepted",
+  "data": {
+    "subscriptionId": "sub_noder_8871ab9c",
+    "externalOrderNo": "ORD-20261120155924d3b8164c",
+    "status": "pending",
+    "estimatedDeliverySeconds": 60
+  }
+}
 ```
-幂等重放按 `order_item_id` 返回现 grant，`delivered = status==active && (socks?endpointActive:agentOnline&&hasDeployment)`。
 
-**Failure（HTTP status + `{code, error, message}`）**
+**Failure（HTTP 状态 + `{code, message, error}`）**
+
 ```json
 // 400 参数错误
-{"code":40001,"error":"INVALID_ARGUMENT","message":"exit_route_tag is required for landing"}
-// 400 socks 额度非法
-{"code":40001,"error":"INVALID_ARGUMENT","message":"traffic_quota_bytes must be 0 for socks (unlimited)"}
-// 404 端点不存在
-{"code":40401,"error":"ENDPOINT_NOT_FOUND","message":"endpoint not found"}
-// 409 幂等冲突由DB兜底，重放返回200现grant而非409
+{"code":40001,"error":"INVALID_ARGUMENT","message":"endpointId is required"}
+// 404 端点编码未知或已停用
+{"code":40401,"error":"ENDPOINT_NOT_FOUND","message":"endpoint 'ep-us-xx-99' not found"}
+// 409 幂等冲突由 DB 兜底：externalOrderNo 已存在时返回 200 + 现订阅，不重建
+{"code":200,"message":"already_provisioned","data":{"subscriptionId":"sub_noder_8871ab9c","status":"active"}}
 ```
-`RespondServiceCodedError` 外壳见 `internal/handler/service_auth.go:84`，`RespondServiceError` 为裸 `{code:HTTP, message}`（如 `Invalid JSON body`）。
 
-### 5.2 放行 POST /api/service/subscriptions/{id}/release
+投递路由：socks/免 Agent 端点当场交付并入队 `subscription.delivered`；需 Agent 的端点先下发
+期望部署，待 Agent 上报 `applied=active` 后自动交付；无绑定的入队 `subscription.provision_failed`
+（`NO_AGENT_BINDING`），运维绑定后走控制台放行（§5.1b）结案。
 
-`{id}=grant.id`，无body。建议携带 `Idempotency-Key: <order_item_id>:release`。
+**吃空单（onDemand）**：`{"endpointId":"", "onDemand":true, ...}` → `202`，`data={subscriptionId, externalOrderNo, externalUserId, status:"pending_procurement"}`。
+建无端点占位 grant（`endpoint_id=0`，凭证名不带端点后缀，部署时按实际绑定端点派生），不下发部署、不入队 webhook。
+不带 `onDemand` 的空 `endpointId` 仍 `400`；直接放行空单（`POST /api/admin/subscriptions/{id}/deliver`）`409`，
+必须经 `deliver-to-order` 带 `endpointId` 内转交付（绑定端点后 `active` + `delivered` 事件）。
 
-#### 通用行为
+### 5.1b 按订阅放行 `POST /api/admin/subscriptions/{id}/deliver`（Noder 控制台）
 
-| 前置状态 | 结果 |
-|---|---|
-| `pending_activation\|activation_failed` | `200`，将 grant 与 credential 状态置 `active`，返回完整订阅数据（同 activate 响应结构） |
-| `active` | `200` 幂等，直接返回现有订阅数据，**不重算 `expires_at`**（有效期仍从 `activate` 时起算） |
-| `revoked` | `40901 SUBSCRIPTION_REVOKED` |
-| `expired/traffic_exhausted` | `40902 INVALID_SUBSCRIPTION_STATE` |
-| grant 不存在 | `40402 SUBSCRIPTION_NOT_FOUND` |
+> 交付动作由 Noder 侧运维事实触发（机器上线/端口就绪），**不属于 Mall 服务契约**，
+> 只挂在 `/api/admin/*`，鉴权 `X-Admin-Token`；Mall 侧不可调用，只通过 §5.5 Webhook 拿到结果。
 
-成功后 `/sub` 渲染、`socks auth-list` 生效。
-
-#### `format=socks` 的特殊行为（重要备注）
-
-1. **不部署、不下发配置**：socks 是直连落地机，`release` **不调用** `createDesiredDeployments`，不会写 `credential_deployments`，也不会检查 Agent 是否在线。
-2. **节点校验**：`release` 会校验 `grant.EndpointID` 对应的 `node` 记录是否存在、协议是否为 `socks5`、是否 `is_active`。若节点缺失、协议不匹配或未激活，应返回对应错误（Mall 据此知晓底层 socks 节点不可用）。
-3. **`delivered` 语义**：socks 下仅取决于落地机节点本身是否 `is_active`（`delivered = endpointActive`），**不代表用户已收到可用的 socks 配置**。
-4. **配置获取路径**：Mall 不应期望 `release` 响应体里包含 `host:port:user:pass`。用户/商城需通过独立接口 `GET /api/service/users/{token}/socks5-list`（需 `X-Service-Token` 或用户 token 鉴权）自行拉取 socks 节点列表，输出格式为 `host:port:username:password` 或 `socks5://user:pass@host:port#tag`。
-5. **流量/期限**：socks 强制 `traffic_quota_bytes=0`（不限流），`expires_at` 由 `activate` 的 `duration_seconds` 一次性确定，`release` 不重算。
-
-#### 错误示例（HTTP status + `{code, error, message}`）
+运维在控制台录入裸机参数后调用，将 `pending` 置为 `active`
+（`startsAt=now`），并入队 `subscription.delivered`。`{id}` 支持
+`subscriptionId` 或 `externalOrderNo`。`active` 重放幂等 `200`；`revoked` → `40901`；
+`expired`/`exhausted` → `40902`（先 `extend`/`quota`）。
 
 ```json
-// 404 grant 不存在
-{"code":40402,"error":"SUBSCRIPTION_NOT_FOUND","message":"subscription not found"}
-// 409 socks 节点不存在
-{"code":40401,"error":"ENDPOINT_NOT_FOUND","message":"endpoint 7 not found"}
-// 409 socks 节点协议不匹配
-{"code":40902,"error":"ENDPOINT_PROTOCOL_MISMATCH","message":"endpoint 7 protocol is vless, expected socks5"}
-// 409 socks 节点未激活
-{"code":40902,"error":"ENDPOINT_INACTIVE","message":"endpoint 7 is inactive or status=disabled"}
-// 409 已撤销
-{"code":40901,"error":"SUBSCRIPTION_REVOKED","message":"subscription is revoked"}
-// 409 非法状态（expired/traffic_exhausted）
-{"code":40902,"error":"INVALID_SUBSCRIPTION_STATE","message":"cannot release subscription in state expired"}
+{"code":200,"message":"delivered","data":{"subscriptionId":"sub_noder_8871ab9c","status":"active","startsAt":"2026-11-20T16:00:00Z"}}
 ```
 
-`RespondServiceCodedError` 外壳见 `internal/handler/service_auth.go:84`，`RespondServiceError` 为裸 `{code:HTTP, message}`（如 `Invalid JSON body`）。
+### 5.1c 按订单交付 `POST /api/admin/subscriptions/deliver-to-order`（按需补交付，Noder 控制台）
 
-### 5.3 查询/续费/加油包/撤销
+> 同样只在 `/api/admin/*` 暴露（`X-Admin-Token`）。Mall 不感知 `endpointId`/录机时机，
+> 不调用此接口；Mall 订单保持 `paid` 待采购，由 Noder 交付完成后用 Webhook 结案。
 
-| 方法 | 路径 | 说明 |
+两种用法：① `provision(onDemand:true)` 占位单已存在时，绑定 `endpointId` 内转交付；
+② 无占位单的兜底直建（运维传全参现场建授权与凭证并置 `active`）。一律入队
+`subscription.delivered` 回调 Mall 结案。重复点击幂等（返回现订阅）。
+
+```json
+// Request
+{"externalOrderNo":"ORD-20261120155924d3b8164c","externalUserId":"usr_99812","endpointId":"ep-uk-01","durationDays":30,"trafficLimitBytes":107374182400}
+// Response 200
+{"code":200,"message":"delivered_and_webhook_queued","data":{"subscriptionId":"sub_noder_8871ab9c","externalOrderNo":"ORD-20261120155924d3b8164c","status":"active"}}
+```
+
+`endpointId` 三形态兼容同 §5.1；`durationDays` 缺省 `30`，
+`trafficLimitBytes` 缺省 `0`（不限量）。`externalUserId` 必填（无占位单时建用户用；
+有占位单且已绑定用户时可省略回退）。
+
+历史订单收件箱（§5.1d，已废弃）若留有该订单行，缺失的采购字段仍会用它补齐；
+新单以请求参数为准。交付成功后收件箱行（如有）置 `delivered` 并记录 `subscriptionId`。
+
+### 5.1d Mall 订单事实通知 `POST /api/service/orders/notify`（已废弃 ⛔）
+
+> **已废弃**：服务端一律回 `410 GONE`（`code:41001, error:GONE`）。按需采购不再走
+> "先通知后交付"，Mall 有订单一律调 `provision`（无货时 `endpointId` 为空 +
+> `onDemand:true`，采购字段 `country/countryCode/landingGroup/nodeRef/productTitle`
+> 随 `provision` 一并透存，供待采购池展示与 `assign`/`deliver-to-order` 使用）。
+> `mall_orders` 表与 `GET /api/admin/orders`（`/orders` 页面）保留，只读历史，不再写入。
+
+### 5.1e 待采购池 `GET /api/admin/subscriptions/pending`（Noder 控制台）
+
+> 仅 `X-Admin-Token`。查 `access_grants WHERE status=pending_procurement`（onDemand 吃空单占位），
+> 按 `created_at` 升序（等最久的在前）。前端页面：`/pending`（待采购池），“完成”按钮调 §5.1f。
+
+鉴权 `X-Admin-Token`；可选 `q`（订单号/用户/国家/组/商品模糊）/`country`/`landingGroup`/`page`/`limit`。
+
+```json
+// Response 200
+{"code":0,"message":"success","data":{"items":[
+  {"subscriptionId":"sub_noder_8871ab9c","externalOrderNo":"ORD-20261120155924d3b8164c",
+   "externalUserId":"usr_99812","country":"US","countryCode":"US",
+   "landingGroup":"us-la","nodeRef":"node_us_01","productTitle":"美国洛杉矶独享 100M",
+   "planType":"exclusive",
+   "durationDays":30,"trafficLimitBytes":107374182400,
+   "waitingSeconds":86400,"createdAt":"2026-11-20T16:00:00Z"}],
+ "total":1,"page":1,"limit":20,"total_pages":1}}
+```
+
+### 5.1f 内转交付 `POST /api/admin/subscriptions/{id}/assign`（Noder 控制台）
+
+> 仅 `X-Admin-Token`。`{id}` 支持 `subscriptionId` 或 `externalOrderNo`。
+> 把 `deliver-to-order` 的绑定逻辑搬过来：回填 `endpoint_id` + 端点域凭证名，
+> 再走 Agent 下发 + `delivered` webhook；无可用绑定时仍置 `active` 并入队 `provision_failed`
+>（复用 `deliverGrant`/`enqueueProvisionFailed`）。`GET` 池里的“完成”按钮只传
+> `subscriptionId + endpointId` 即调此接口。
+
+```json
+// Request
+{"endpointId":"ep-uk-01"}
+// Response 200
+{"code":200,"message":"assigned","data":{"subscriptionId":"sub_noder_8871ab9c",
+ "externalOrderNo":"ORD-20261120155924d3b8164c","status":"active",
+ "endpointId":"ep-uk-01","agentBound":true}}
+// 无绑定时 message=assigned_provision_pending，data 另含 "warning":"NO_AGENT_BINDING"
+```
+
+已 `active` 且端点一致时幂等 `200`；`revoked` → `40901`；`expired`/`exhausted` 或非
+`pending_procurement` → `40902`；端点未知/停用 → `40401`；回调未配置 → `50301`
+（绑定已落库，保持 `pending_procurement` 可重试）。
+
+### 5.1g 保活对账 `GET /api/service/subscriptions/{id}`（Mall → Noder）
+
+> 鉴权 `X-Service-Token`。`{id}` 支持 `subscriptionId` 或 `externalOrderNo`。
+> 返回存储态 + 推导态 + 流量 + 到期，**不泄露 `token`/`subUrl`/账密**，供 Mall 对账/展示轮询。
+> `extend`/`quota`/`revoke` 幂等（`subscription_operations` 去重，`revoke` 重放 `200`）与
+> 出站 Webhook HMAC + 退避 5 次不变；出站 `X-Noder-Timestamp`（毫秒）由 Mall 在 **300s 窗**
+> 内验签，入站暂无签名要求（Mall→Noder 仍只验 `X-Service-Token`，如需加签另行约定）。
+
+```json
+// Response 200
+{"code":200,"message":"ok","data":{"subscriptionId":"sub_noder_8871ab9c",
+ "externalOrderNo":"ORD-20261120155924d3b8164c","status":"active",
+ "effectiveStatus":"active","endpointId":"ep-uk-01","planType":"exclusive",
+ "country":"US","countryCode":"US","landingGroup":"us-la",
+ "nodeRef":"node_us_01","productTitle":"美国洛杉矶独享 100M",
+ "expiresAt":"2026-12-20T16:00:00Z",
+ "trafficQuotaBytes":107374182400,"trafficUsedBytes":0,
+ "deliveredAt":"2026-11-20T16:05:00Z","startsAt":"2026-11-20T16:05:00Z"}}
+```
+
+不存在 → `40402`；`status` 为存储态，`effectiveStatus` 为推导态
+（`revoked` > `expired` > `exhausted` > 存储态）。
+
+### 5.2 订阅续期 `POST /api/service/subscriptions/{id}/extend`
+
+延长已激活或已过期订阅的有效截止日期。**只延时间，不动额度**（加额度走 §5.3）。
+
+`{id}` 为 `subscriptionId`。`expired` 可续费救回；`revoked` 返回 `40901`；`pending`
+调续期允许且保持 `pending`（还需交付）。每次续费 Mall 生成新的 `externalOrderNo`（新续费订单），
+重放返回当前快照，本地不二次累加。
+
+**Request**
+
+```json
+{
+  "durationDays": 30,
+  "externalOrderNo": "ORD-20261220091100f1a2334b"
+}
+```
+
+| 字段 | 必填 | 校验 | 说明 |
+|---|---|---|---|
+| `durationDays` | 是 | `>0` | `newExpiresAt = max(now, expiresAt) + durationDays` |
+| `externalOrderNo` | 是 | `UNIQUE`（续费幂等键） | 重放返回当前快照 |
+
+**Response 200**
+
+```json
+{
+  "code": 200,
+  "message": "extended",
+  "data": {
+    "subscriptionId": "sub_noder_8871ab9c",
+    "newExpiresAt": "2027-01-19T15:59:24Z"
+  }
+}
+```
+
+### 5.3 追加流量包 `POST /api/service/subscriptions/{id}/quota`
+
+追加流量限额。`addTrafficBytes` 必须为正（`<=0` → `40002`）；只加不减。
+`resetExhaustedStatus: true` 时，若订阅此前因超量被关断，Noder 累加后自动解除网关流控恢复放行；
+`false` 则仅累加、状态不变。`revoked` 返回 `40901`；`pending` 允许且保持 `pending`。
+
+**Request**
+
+```json
+{
+  "addTrafficBytes": 53687091200,
+  "resetExhaustedStatus": true
+}
+```
+
+**Response 200**
+
+```json
+{
+  "code": 200,
+  "message": "quota_added",
+  "data": {
+    "subscriptionId": "sub_noder_8871ab9c",
+    "totalQuotaBytes": 161061273600,
+    "status": "active"
+  }
+}
+```
+
+### 5.4 强制撤销与销毁 `POST /api/service/subscriptions/{id}/revoke`
+
+买家退款、关单或管理员违规查封时调用。物理回收端口、清除代理证书、释放配额。
+已撤销再调返回 `200`（退款/Outbox 重试安全）。`reason` / `operator` 可选（空 body 亦可）。
+
+**Request**
+
+```json
+{
+  "reason": "user_self_refund",
+  "operator": "system_auto"
+}
+```
+
+**Response 200**
+
+```json
+{
+  "code": 200,
+  "message": "revoked",
+  "data": {
+    "subscriptionId": "sub_noder_8871ab9c",
+    "releasedAt": "2026-11-20T16:02:11Z"
+  }
+}
+```
+
+`{id}` 支持 `subscriptionId` 或 `externalOrderNo`；不存在 → `40402 SUBSCRIPTION_NOT_FOUND`；
+已撤销 → `40901 SUBSCRIPTION_REVOKED`（`revoke` 自身重放返回 `200 revoked`，退款/Outbox 重试安全）。
+
+### 5.5 Noder → Mall 事件（Webhook 契约）
+
+Mall 暴露接收端点 `POST /api/v1/internal/noder/webhook`（Mall 侧实现）。
+Noder 在订阅状态跃迁时主动推送，Mall 验签后结案/标红/提醒。Noder 侧保证 at-least-once
+投递 + `eventId` 稳定（重试不换号），Mall 按 `eventId` 做 24 小时去重。
+
+**Noder 侧配置（`AppSetting`）**
+
+| Key | 说明 |
+|---|---|
+| `mall_webhook_url` | Mall 接收端点完整 URL |
+| `noder_webhook_secret` | HMAC 签名密钥（与 Mall 线下约定，不进代码库） |
+| `admin_alert_webhook_url` | 管理员告警通道（可选；`provision_failed` 的 `technicalDetail` 抄送，未配置则只记日志） |
+
+**签名头规范**
+
+- `X-Noder-Timestamp`：13 位毫秒 Unix 时间戳。
+- `X-Noder-Signature`：`sha256=` + `HMAC-SHA256(secret, Timestamp + "." + RawBody)`。
+
+**投递语义**：本地事件表（`eventId` 唯一）+ 指数退避重试（v3.1 契约：`1m/5m/15m/1h/6h`，
+最多 5 次，`webhookBackoff`）；`provision_failed` 同时抄送管理员告警
+（`technicalDetail` 仅发管理员通道，不进买家文案）。以下事件与 v3.1 契约一一对应：
+
+| `eventType` | Noder 触发点 | Mall 消费行为 |
 |---|---|---|
-| `GET` | `/api/service/subscriptions/{id}` | 查询状态、`expires_at`、`readiness`、`traffic`、`sub_urls` |
-| `POST` | `/api/service/subscriptions/{id}/extend` | `{"duration_seconds":..,"traffic_quota_bytes":..,"order_item_id":".."} ` 续费，`expires_at=max(now,expires)+duration` |
-| `POST` | `/api/service/subscriptions/{id}/quota` | `{"delta_bytes":..,"order_item_id":".."} ` 加油包，`delta>0` |
-| `POST` | `/api/service/subscriptions/{id}/revoke` | `{"reason":"refund"} ` 撤销，幂等 200 |
+| `subscription.delivered` | Agent 自动部署就绪，或运维在 Noder 控制台录入裸机参数并点击放行 | 订单 `completed`，资产 `active`，保存订阅 Token/URL，发就绪通知 |
+| `subscription.provision_failed` | 目标机离线、端口冲突耗尽、母鸡脚本报错、超时排队失败 | 资产标失败，点亮自助退款按钮；`technicalDetail` 转管理员告警 |
+| `subscription.exhausted` | 周期清算检测到配额耗尽并执行关断 | 资产关断展示，加油包/续费入口引导 |
+| `subscription.expired` | 到达 `expiresAt` 并关闭端口 | 资产到期展示，续费入口引导 |
 
-详见 `docs/attach-mall.md#7` 与 `docs/spec/mall-attach-noder.md#7`。
+Payload 字段以 v3.1 契约为准：`delivered` 携带 `subscriptionId` / `externalOrderNo` /
+`externalUserId` / `status` / `startsAt` / `expiresAt` / `token`（按订阅 `sub_tok_*`，与 grant
+同生命周期）/ `subUrl`（`{base}/sub/{token}` path 形态，另附 `userToken` / `subUrlLegacy`
+供存量兼容）/ `nodeTitle` / `protocol`，另透传 `planType` / `speedLimitMbps` / `clientLimit`；
+`protocol`；`provision_failed` 携带 `errorCode` / `publicReason`（买家文案）/ `technicalDetail`
+（管理员）；`exhausted` 携带 `usedBytes` / `quotaBytes` / `exhaustedAt`；`expired`
+携带 `expiredAt`。**脱敏矩阵（Noder 侧发送保证）**：`publicReason` 只含买家可读文案，
+禁止出现内网 IP/端口、SSH/dial 错误、endpoint id、Agent id、栈信息；`technicalDetail`
+承载完整内部定位信息，仅发管理员告警通道（`admin_alert_webhook_url`）与 Webhook 事件
+`technicalDetail` 字段，禁止落买家侧日志。断言见 `TestDesensitizationMatrix`。
+
+**订阅拉取**：`GET /sub?token=` 存量兼容；v3.1 新增 `GET /sub/{token}` path 形态，
+`delivered.subUrl` 即此形态。`sub_tok_*` 按**单份授权**收窄：只渲染该 grant 对应的单个
+出参（tag/UUID/账密均取自该 grant 的 credential，不含同用户其他订阅）；revoked/expired/
+超量关断均拒绝（`401/403`），即使用户名下仍有其他有效订阅（按订单隔离）。socks5 订阅无
+sing-box 出参，返回 `404`（与整户口径一致）。
+
+### 5.6 策略属性执行语义（v3.1 契约修正，替代“缺口”说法）
+
+- **`clientLimit` 已在三处执行**：登录/心跳/设备列表取 `min(全局 client_device_limit, 有效 grant
+  的 clientLimit>0 最小值）`（`effectiveClientLimit`）；`<=0` 视为不限。
+- **`speedLimitMbps` / `planType` 执行语义（contract-amend）**：`provision` /
+  `deliver-to-order` 校验并落库，`delivered` payload 原样透传，Agent 期望部署
+  `grant` 段携带 `plan_type` / `speed_limit_mbps` / `client_limit` 供 Agent/网关执行
+  admission 与展示。包级实时整形（tc/Xray 下发）排期网关层，在此之前 Mall 不得向买家
+  承诺实时限速已生效——本条为契约条文，非缺口。
+- **人工节点放行动作（仅 Noder 控制台，X-Admin-Token）**：`POST /api/admin/subscriptions/deliver-to-order`
+  （控制台【按订单交付】表单在放行日志页）+ `POST /api/admin/subscriptions/{id}/deliver`
+  （按订阅放行）+ `POST /api/admin/subscriptions/{id}/assign`（待采购池内转交付，
+  §5.1f）+ `GET /api/admin/subscriptions/pending`（待采购池，§5.1e）。这些动作由运维
+  录机/上线事实触发，**已从 `/api/service` 服务契约移除**，Mall 不可调用，只通过
+  §5.5 Webhook 感知交付结果。
+- **对账查询接口**：`GET /api/service/subscriptions/{id}`（§5.1g，`X-Service-Token`），
+  返回存储态 + 推导态 + 流量 + 到期，不泄露 token，供 Mall 对账/展示轮询。
+- **错误包络**：成功包络按 v3.0（`code` 对齐 HTTP）；失败码表沿用 `40001` / `40401` /
+  `40402` / `40901` / `40902` + `error` 字段，待联调确认。
+- **旧接口下线窗口**：旧 `activate` / `release` / `GET /subscriptions/{id}` / 旧字段形状的
+  `extend` / `quota` / `revoke` 已从服务端移除（v3.0 完全替代）；`ServiceReleaseLog` 历史审计查询
+  接口（`/api/admin/service-release-logs`）保留。
+
+### 5.7 新旧合约对照表
+
+| 旧合约（已废弃） | v3.0 新合约 | 说明 |
+|---|---|---|
+| `POST .../subscriptions/activate`（`external_id`/`endpoint_id:int`/`format`/`exit_route_tag`/`duration_seconds`/`traffic_quota_bytes`/`order_item_id`），同步返回 `delivered` | `POST .../subscriptions/provision`（`externalUserId`/`externalOrderNo`/`endpointId:string`/`planType`/`durationDays`/`trafficLimitBytes`/`speedLimitMbps`/`clientLimit`），一律 `202` | 两步放行取消，改为异步 + Webhook 结案 |
+| `POST .../subscriptions/{id}/release` | （删除，被 Webhook `subscription.delivered` 替代） | 自动秒开由 Agent 部署就绪触发；人工节点由控制台放行触发 |
+| `GET .../subscriptions/{id}` | `GET /api/service/subscriptions/{id}`（§5.1g 对账查询，不泄露 token） | 轮询对账改为事件驱动，查询仅供对账/排障 |
+| `extend {duration_seconds, traffic_quota_bytes, order_item_id}` 时间+额度捆绑 | `extend {durationDays, externalOrderNo}` 只延时间 | 额度拆分到 `quota` |
+| `quota {delta_bytes, order_item_id}` | `quota {addTrafficBytes, resetExhaustedStatus}` | 新增解封开关 |
+| `revoke {reason?}` → `{subscription_id, status}` | `revoke {reason, operator}` → `{subscriptionId, releasedAt}` | 字段对齐 |
+| 幂等键 `order_item_id`（`external_ref`） | 幂等键 `externalOrderNo` | 续费每次用新订单号（旧 `subscription_operations` 语义延续） |
+| `code: 0` + HTTP 200 | `code` 对齐 HTTP（`202` / `200`） | 包络变更 |
 
 ## 6. Agent 控制面 API（xray-agent）
 
@@ -407,7 +691,7 @@ X-Service-Token: <service_token>
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `POST` | `/api/agent/v1/heartbeat` | 心跳上报，驱动 `agent_nodes.status=online`、`last_heartbeat_at` 与 `grant.readiness.agent_online` |
+| `POST` | `/api/agent/v1/heartbeat` | 心跳上报，驱动 `agent_nodes.status=online`、`last_heartbeat_at`、`xray_status` 与 `grant.readiness.agent_online`（就绪语义 `conn && xray`） |
 | `GET` | `/api/agent/v1/deployments` | 拉取期望部署（支持 `endpoint_id`/`since_revision`/`limit`/`cursor` 增量分页） |
 | `POST` | `/api/agent/v1/deployments/report` | 上报 `applied_state`，单调 `revision` 冲突检测 |
 | `POST` | `/api/agent/v1/traffic/report` | 流量上报，`report_id` 去重 24h 幂等 |
@@ -417,7 +701,8 @@ X-Service-Token: <service_token>
 
 ### 6.1 心跳 `POST /api/agent/v1/heartbeat`
 
-Agent 定时（建议 15s）上报，Noder 置 `status=online`、`last_heartbeat_at=now`、`metadata`，并对 `endpoints[].ready=true` 的绑定刷新 `endpoint_agent_bindings.last_sync_at`。
+Agent 定时（建议 15s）上报，Noder 置 `status=online`、`last_heartbeat_at=now`、`metadata`，
+并按 `xray_running/xray_status` 刷新 `xray_status/xray_updated_at`，对 `endpoints[].ready=true` 的绑定刷新 `endpoint_agent_bindings.last_sync_at`。
 
 **Request**
 
@@ -433,6 +718,7 @@ Content-Type: application/json
   "xray_version": "1.8.24",
   "hostname": "line-hk-01",
   "capabilities": ["xray.vless", "xray.vmess", "xray.trojan", "xray.shadowsocks", "traffic"],
+  "xray_running": true,
   "endpoints": [
     {"endpoint_id": 2, "inbound_tag": "in-443", "ready": true}
   ]
@@ -445,6 +731,8 @@ Content-Type: application/json
 | `xray_version` | 否 | Xray-core 版本 |
 | `hostname` | 否 | 主机名 |
 | `capabilities` | 否 | 能力集 |
+| `xray_running` | 否 | **三态主信号**：`true`→xray online，`false`→xray offline；缺失=老 Agent，按 `xray_offline` 处理。详见 `docs/spec/agent-xray-status.md` |
+| `xray_status` | 否 | 兼容字符串：`healthy/online/running/up/ok`→online，`degraded/down/offline/stopped/unhealthy/error/failed`→offline，`unknown`/空→不覆盖；与 `xray_running` 并存时以前者为准 |
 | `endpoints` | 否 | 端点就绪列表；`ready=true` 时刷新 `last_sync_at` |
 | `endpoints[].endpoint_id` | 是 | 端点 ID |
 | `endpoints[].inbound_tag` | 否 | 入站 Tag |
@@ -696,12 +984,39 @@ Content-Type: application/json
 {"code":401,"error":"ERR_INVALID_TOKEN","message":"unauthorized"}
 ```
 
-## 7. 配置与安全提示
+## 7. 客户端 API（Windows 私有客户端，P1）
+
+> 完整字段契约以 [Client API v1 Spec](client-api-v1.md) 为准。本节只记录 Noder 已实现的路由与关键行为差异。
+
+统一前缀 `/api/v1/client`，除登录/刷新外均需 `Authorization: Bearer <access_token>`（JWT，`exp 15min`）。错误外壳 `{code,msg,detail}`，其中 `code` 为业务码（如 `40101`）、`msg` 为英文原因（`AUTH_FAILED / TOKEN_EXPIRED / REFRESH_EXPIRED / DEVICE_KICKED / DISABLED / REVOKED / DEVICE_LIMIT_EXCEEDED / RATE_LIMITED`）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/v1/client/auth/login` | 用户名密码换双 token 并注册/更新设备。`{username,password,device_id,device_name?,platform?}`。设备超限 `409 {code:40901,msg:DEVICE_LIMIT_EXCEEDED}`；禁用 `403 DISABLED` |
+| `POST` | `/api/v1/client/auth/refresh` | `{refresh_token,device_id}`，旋转刷新 token。旧 token 立即作废，重放返回 `401 REFRESH_EXPIRED` |
+| `POST` | `/api/v1/client/heartbeat` | 保活 + 准入闸门（`intent: connect\|keepalive`）。`allowed==false` 时客户端必须立即断开。`reason: OK\|EXPIRED\|TRAFFIC_EXHAUSTED\|DEVICE_LIMIT\|KICKED\|REVOKED\|DISABLED` |
+| `GET` | `/api/v1/client/nodes` | 裸节点参数（本地拼装 xray.json）。`{template_version,nodes[]}`，`nodes[]` 字段同 spec §4 |
+| `GET` | `/api/v1/client/devices` | 在线设备列表。`is_online = last_heartbeat_at > now-5min` |
+| `POST` | `/api/v1/client/devices/:id/kick` | 踢掉指定设备，`204` 无 body。被踢设备后续调用返回 `401 DEVICE_KICKED` |
+
+实现要点（`internal/handler/client.go`）：
+
+- 登录密码为管理端 `POST/PUT /api/users` 的 `login_password` 字段（bcrypt 落库 `user.password_hash`）；未设置时回退比对 legacy `user.password` 明文。
+- 设备表 `client_devices`（`device_uuid` 唯一，单设备单 refresh token，kick 置 `kicked=true` 并清空 token）。
+- 设备上限默认 `3`，可通过 `PUT /api/settings {"client_device_limit": "{\"limit\":5}"}` 或纯数字覆盖。
+- JWT 为自研 HS256（标准库，无外部依赖），密钥 `CLIENT_JWT_SECRET`（未设置时回退 `ADMIN_SECRET_TOKEN`）；编译注入 `ClientAPIBaseURL/ClientVersion` 见 spec §8。
+- 心跳同时是准入闸门：用户禁用 → `DISABLED`；无可用 grant → `EXPIRED`；额度用尽 → `TRAFFIC_EXHAUSTED`；全撤销 → `REVOKED`；超设备数 → `DEVICE_LIMIT`。
+
+## 8. 配置与安全提示
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `ADMIN_SECRET_TOKEN` | `admin-secret` | 管理 API 密钥 |
+| `CLIENT_JWT_SECRET` | 回退 `ADMIN_SECRET_TOKEN` | 客户端 access_token 签名密钥，生产建议独立设置 |
 | `PORT` | `8000` | HTTP 监听端口 |
+
+Noder 侧 Webhook 相关配置存 `AppSetting`（见 §5.5）：`mall_webhook_url`（Mall 接收端点）、
+`noder_webhook_secret`（HMAC 签名密钥，与 Mall 线下约定）。
 
 生产环境务必修改 `ADMIN_SECRET_TOKEN` 并使用 HTTPS。用户 Token、UUID、密码和
 共享下载 Token 会出现在 API 响应或 URL 中，不应写入公开日志。

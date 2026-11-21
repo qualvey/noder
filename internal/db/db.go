@@ -33,6 +33,8 @@ func InitDB() (*bun.DB, error) {
 		(*model.EndpointAgentBinding)(nil), (*model.CredentialDeployment)(nil), (*model.LegacyMigrationMap)(nil),
 		(*model.SubscriptionOperation)(nil), (*model.AgentTrafficReport)(nil),
 		(*model.ServiceReleaseLog)(nil), (*model.AgentHealthLog)(nil),
+		(*model.ClientDevice)(nil), (*model.WebhookEvent)(nil), (*model.MallOrder)(nil),
+		(*model.ServiceRequestLog)(nil),
 	)
 
 	ctx := context.Background()
@@ -73,6 +75,8 @@ func OpenDB() (*bun.DB, error) {
 		(*model.EndpointAgentBinding)(nil), (*model.CredentialDeployment)(nil), (*model.LegacyMigrationMap)(nil),
 		(*model.SubscriptionOperation)(nil), (*model.AgentTrafficReport)(nil),
 		(*model.ServiceReleaseLog)(nil), (*model.AgentHealthLog)(nil),
+		(*model.ClientDevice)(nil), (*model.WebhookEvent)(nil), (*model.MallOrder)(nil),
+		(*model.ServiceRequestLog)(nil),
 	)
 	return DB, nil
 }
@@ -99,6 +103,10 @@ func CreateDBAndTables(ctx context.Context) error {
 		(*model.AgentTrafficReport)(nil),
 		(*model.ServiceReleaseLog)(nil),
 		(*model.AgentHealthLog)(nil),
+		(*model.ClientDevice)(nil),
+		(*model.WebhookEvent)(nil),
+		(*model.MallOrder)(nil),
+		(*model.ServiceRequestLog)(nil),
 	}
 
 	for _, m := range models {
@@ -161,7 +169,7 @@ func CreateDBAndTables(ctx context.Context) error {
 	_, _ = DB.ExecContext(ctx, "UPDATE node SET inbound_tag = tag WHERE inbound_tag IS NULL OR inbound_tag = ''")
 	_, _ = DB.ExecContext(ctx, "UPDATE node SET transport_type = NULL, path = NULL WHERE protocol = 'tuic'")
 
-	userCols := []string{"remark", "config_override", "node_order", "template_branch_id", "external_id", "independent_node_ids", "status"}
+	userCols := []string{"remark", "config_override", "node_order", "template_branch_id", "external_id", "independent_node_ids", "status", "password_hash"}
 	for _, col := range userCols {
 		_, _ = DB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE \"user\" ADD COLUMN %s VARCHAR", col))
 	}
@@ -227,7 +235,17 @@ func CreateDBAndTables(ctx context.Context) error {
 	_, _ = DB.ExecContext(ctx, "UPDATE agent_nodes SET config_revision = '0' WHERE config_revision IS NULL")
 	_, _ = DB.ExecContext(ctx, "UPDATE agent_nodes SET overall_status = 'unknown' WHERE overall_status IS NULL")
 	_, _ = DB.ExecContext(ctx, "UPDATE agent_nodes SET health_dimensions = '{}' WHERE health_dimensions IS NULL")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN xray_status TEXT NOT NULL DEFAULT 'unknown'")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN xray_updated_at TIMESTAMP")
+	_, _ = DB.ExecContext(ctx, "UPDATE agent_nodes SET xray_status = 'unknown' WHERE xray_status IS NULL")
 	if _, err := DB.NewCreateIndex().Model((*model.AgentHealthLog)(nil)).IfNotExists().Index("agent_health_log_agent_idx").Column("agent_node_id", "created_at").Exec(ctx); err != nil {
+		return err
+	}
+
+	if _, err := DB.NewCreateIndex().Model((*model.ClientDevice)(nil)).IfNotExists().Index("client_device_user_idx").Column("user_id").Exec(ctx); err != nil {
+		return err
+	}
+	if _, err := DB.NewCreateIndex().Model((*model.ClientDevice)(nil)).IfNotExists().Index("client_device_uuid_idx").Unique().Column("device_uuid").Exec(ctx); err != nil {
 		return err
 	}
 
@@ -256,6 +274,49 @@ func CreateDBAndTables(ctx context.Context) error {
 	if _, err := DB.NewCreateIndex().Model((*model.ServiceReleaseLog)(nil)).IfNotExists().Index("service_release_logs_endpoint_time_idx").Column("endpoint_id", "created_at").Exec(ctx); err != nil {
 		return err
 	}
+
+	if _, err := DB.NewCreateIndex().Model((*model.WebhookEvent)(nil)).IfNotExists().Index("webhook_events_status_retry_idx").Column("status", "next_retry_at").Exec(ctx); err != nil {
+		return err
+	}
+	if _, err := DB.NewCreateIndex().Model((*model.WebhookEvent)(nil)).IfNotExists().Index("webhook_events_sub_time_idx").Column("subscription_id", "created_at").Exec(ctx); err != nil {
+		return err
+	}
+	if _, err := DB.NewCreateIndex().Model((*model.MallOrder)(nil)).IfNotExists().Index("mall_orders_status_time_idx").Column("status", "notified_at").Exec(ctx); err != nil {
+		return err
+	}
+	if _, err := DB.NewCreateIndex().Model((*model.ServiceRequestLog)(nil)).IfNotExists().Index("service_request_logs_route_time_idx").Column("route", "created_at").Exec(ctx); err != nil {
+		return err
+	}
+
+	// v3.0 端点业务编码：历史行回填 ep-<id>，新建行由管理 API 自动生成。
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN endpoint_code VARCHAR")
+	_, _ = DB.ExecContext(ctx, "UPDATE node SET endpoint_code = 'ep-' || CAST(id AS VARCHAR) WHERE endpoint_code IS NULL OR endpoint_code = ''")
+	if _, err := DB.NewCreateIndex().Model((*model.Node)(nil)).IfNotExists().Index("node_endpoint_code_idx").Unique().Column("endpoint_code").Exec(ctx); err != nil {
+		return err
+	}
+
+	// v3.0 provision 透存字段与交付时间。
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN plan_type VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN country VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN landing_group VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN node_ref VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN product_title VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN speed_limit_mbps BIGINT DEFAULT 0")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN client_limit BIGINT DEFAULT 0")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN starts_at TIMESTAMP")
+	_, _ = DB.ExecContext(ctx, "UPDATE access_grants SET speed_limit_mbps = 0 WHERE speed_limit_mbps IS NULL")
+	_, _ = DB.ExecContext(ctx, "UPDATE access_grants SET client_limit = 0 WHERE client_limit IS NULL")
+	// 场景 B 收件箱同样透存采购信息（notify 落库，供 deliver-to-order 补齐与控制台展示）。
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE mall_orders ADD COLUMN country VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE mall_orders ADD COLUMN landing_group VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE mall_orders ADD COLUMN node_ref VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE mall_orders ADD COLUMN product_title VARCHAR")
+
+	// 状态收口（pending_activation→pending、traffic_exhausted→exhausted；
+	// disabled/activation_failed 下线为 revoked）。幂等，可重复执行。
+	_, _ = DB.ExecContext(ctx, "UPDATE access_grants SET status = 'pending' WHERE status = 'pending_activation'")
+	_, _ = DB.ExecContext(ctx, "UPDATE access_grants SET status = 'exhausted' WHERE status = 'traffic_exhausted'")
+	_, _ = DB.ExecContext(ctx, "UPDATE access_grants SET status = 'revoked' WHERE status IN ('disabled','activation_failed')")
 
 	return nil
 }
@@ -336,6 +397,8 @@ func SeedDefaultData(ctx context.Context) error {
 	if _, err := DB.NewInsert().Model(&[]*model.Node{tuicNode, vlessNode, anytlsNode}).Exec(ctx); err != nil {
 		return err
 	}
+	// v3.0：种子节点同样回填端点业务编码。
+	_, _ = DB.ExecContext(ctx, "UPDATE node SET endpoint_code = 'ep-' || CAST(id AS VARCHAR) WHERE endpoint_code IS NULL OR endpoint_code = ''")
 
 	testUser := &model.User{
 		Name:     "张三",
