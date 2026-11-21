@@ -126,6 +126,132 @@ export interface UserDownload {
   downloaded_at: string
 }
 
+// 正表凭证（credentials）：商城单每单一个，人工用户经投影也有。
+// password 不下发（后端 json:"-"），编辑时只能填新值覆盖。
+export interface Credential {
+  id: string
+  user_id: number
+  scheme: string
+  display_name?: string | null
+  uuid_value?: string | null
+  username?: string | null
+  status: string
+  is_default?: boolean
+  expires_at?: string | null
+  revoked_at?: string | null
+  created_at: string
+  updated_at: string
+}
+
+// 正表授权（access_grants）：用户×节点的授权，挂过期/流量/订单归属。
+export interface AccessGrant {
+  id: string
+  user_id: number
+  endpoint_id: number
+  credential_id: string
+  endpoint?: Node | null
+  display_name?: string | null
+  tag_override?: string | null
+  status: string
+  format?: string | null
+  is_urltest: boolean
+  sort_order: number
+  remark?: string | null
+  delivered_at?: string | null
+  starts_at?: string | null
+  expires_at?: string | null
+  plan_type?: string | null
+  speed_limit_mbps: number
+  client_limit: number
+  traffic_reset_at?: string | null
+  cycle_seconds: number
+  cycle_quota_bytes: number
+  traffic_quota_bytes: number
+  traffic_used_bytes: number
+  created_at: string
+  updated_at: string
+}
+
+export interface CredentialRotateResult extends Credential {
+  affected_grant_ids?: string[]
+  affected_endpoint_ids?: number[]
+}
+
+export interface CredentialDeploymentView {
+  credentialId: string
+  endpointId: number
+  endpointTag?: string
+  agentNodeId: string
+  agentName?: string
+  desiredState: string
+  appliedState: string
+  revision: string
+  lastSyncAt?: string | null
+  lastError?: string | null
+  agentOnline: boolean
+  xrayOnline: boolean
+  agentState: string
+}
+
+export interface CredentialGrantView {
+  id: string
+  endpointId: number
+  endpointTag?: string
+  status: string
+  format?: string | null
+  expiresAt?: string | null
+}
+
+export interface CredentialTargetAgentView {
+  endpointId: number
+  endpointTag?: string
+  agentNodeId: string
+  agentName?: string
+  agentOnline: boolean
+  agentState: string
+}
+
+export interface CredentialOverview {
+  credentialId: string
+  scheme: string
+  displayName?: string | null
+  uuidValue?: string | null
+  username?: string | null
+  status: string
+  revokedAt?: string | null
+  expiresAt?: string | null
+  desiredState: string
+  appliedState: string
+  agentOnline: boolean
+  endpointBound: boolean
+  combinedState: string
+  grants?: CredentialGrantView[]
+  deployments?: CredentialDeploymentView[]
+  targetAgents?: CredentialTargetAgentView[]
+}
+
+export interface AgentDeploymentView {
+  credential_id: string
+  credential_name?: string | null
+  username?: string | null
+  credential_status: string
+  endpoint_id: number
+  endpoint_tag?: string
+  agent_node_id: string
+  desired_state: string
+  applied_state: string
+  revision: string
+  last_sync_at?: string | null
+  last_error?: string | null
+  grant_id?: string | null
+  grant_status?: string | null
+  grant_expires_at?: string | null
+  agent_online: boolean
+  xray_online: boolean
+  agent_state: string
+  online: boolean
+}
+
 export type FileType = 'apk' | 'zip' | 'text'
 
 export interface DistFile {
@@ -190,6 +316,8 @@ export interface ServiceRequestLog {
   request_id?: string | null
   http_status: number
   latency_ms: number
+  request_body?: string | null
+  response_body?: string | null
   created_at: string
 }
 
@@ -203,6 +331,41 @@ export interface ServiceRequestLogPage {
 
 export interface ServiceRequestLogStats {
   total: number
+  success_2xx: number
+  client_4xx: number
+  server_5xx: number
+}
+
+// 统一请求审计日志（request_logs）：Mall 入站、Agent 入站、Noder 出站。
+export interface RequestLog {
+  id: number
+  source: 'mall' | 'agent' | 'noder'
+  direction: 'inbound' | 'outbound'
+  method: string
+  route: string
+  resource?: string | null
+  caller_ip: string
+  request_id?: string | null
+  http_status: number
+  latency_ms: number
+  request_body?: string | null
+  response_body?: string | null
+  created_at: string
+}
+
+export interface RequestLogPage {
+  items: RequestLog[]
+  total: number
+  page: number
+  limit: number
+  total_pages: number
+}
+
+export interface RequestLogStats {
+  total: number
+  mall_in: number
+  agent_in: number
+  noder_out: number
   success_2xx: number
   client_4xx: number
   server_5xx: number
@@ -292,6 +455,7 @@ export interface AwaitingDispatchSubscription {
   agentOnline?: boolean
   agents: DispatchAgentInfo[]
   appliedState?: string
+  lastError?: string
   stalled?: boolean
 }
 
@@ -303,11 +467,12 @@ export interface AwaitingDispatchPage {
   total_pages: number
 }
 
-// 等待派发汇总（侧边栏徽标轮询用）：总数 / agent 离线卡单数 / 超时数。
+// 等待派发汇总（侧边栏徽标轮询用）：总数 / agent 离线卡单数 / 超时数 / 部署失败数。
 export interface AwaitingDispatchStats {
   total: number
   agent_offline: number
   stalled: number
+  failed: number
 }
 
 export interface SubNodeItem {

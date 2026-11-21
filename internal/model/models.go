@@ -22,8 +22,8 @@ type UserNodeLink struct {
 type Node struct {
 	bun.BaseModel `bun:"table:node"`
 
-	ID                int64   `bun:"id,pk,autoincrement" json:"id"`
-	Tag               string  `bun:"tag,notnull" json:"tag"`
+	ID  int64  `bun:"id,pk,autoincrement" json:"id"`
+	Tag string `bun:"tag,notnull" json:"tag"`
 	// EndpointCode 是 Mall 侧销售单元业务编码（如 ep-us-la-01），v3.0 provision 按此解析。
 	// 历史行由迁移回填 ep-<id>；新建节点未传时自动生成。
 	EndpointCode      *string `bun:"endpoint_code" json:"endpoint_code,omitempty"`
@@ -49,9 +49,9 @@ type Node struct {
 	// Status and Config are the canonical endpoint lifecycle/configuration
 	// fields. The legacy columns above remain temporarily for compatibility
 	// with existing SQLite installations and are not used for credentials.
-	Status string  `bun:"status,notnull,default:'active'" json:"status"`
-	Config *string `bun:"config" json:"config,omitempty"`
-	IsAgentless bool `bun:"is_agentless,notnull,default:false" json:"is_agentless"`
+	Status      string  `bun:"status,notnull,default:'active'" json:"status"`
+	Config      *string `bun:"config" json:"config,omitempty"`
+	IsAgentless bool    `bun:"is_agentless,notnull,default:false" json:"is_agentless"`
 
 	Users []*User `bun:"m2m:usernodelink,join:Node=User" json:"-"`
 }
@@ -79,15 +79,15 @@ const (
 
 	// 状态收口：pending（原 pending_activation）、exhausted（原 traffic_exhausted）。
 	// expired/revoked 保持；disabled/activation_failed 已下线（存量由迁移转为 revoked）。
-	AccessGrantStatusPending = "pending"
-	AccessGrantStatusActive  = "active"
-	AccessGrantStatusRevoked = "revoked"
-	AccessGrantStatusExpired = "expired"   // 逻辑状态，由effectiveGrantStatus()推导
+	AccessGrantStatusPending   = "pending"
+	AccessGrantStatusActive    = "active"
+	AccessGrantStatusRevoked   = "revoked"
+	AccessGrantStatusExpired   = "expired"   // 逻辑状态，由effectiveGrantStatus()推导
 	AccessGrantStatusExhausted = "exhausted" // 逻辑状态，同上
 
 	// Deprecated aliases（兼容旧代码/旧文档字面，值已收口到新状态）：
 	AccessGrantStatusPendingActivation = AccessGrantStatusPending
-	AccessGrantStatusTrafficExhausted   = AccessGrantStatusExhausted
+	AccessGrantStatusTrafficExhausted  = AccessGrantStatusExhausted
 
 	// MallOrderStatusPendingProcurement：Mall 已支付、等待 Noder 采购/录机。
 	MallOrderStatusPendingProcurement = "pending_procurement"
@@ -140,42 +140,42 @@ func (c *Credential) IsUsable(now time.Time) bool {
 type AccessGrant struct {
 	bun.BaseModel `bun:"table:access_grants"`
 
-	ID               string      `bun:"id,pk" json:"id"`
-	UserID           int64       `bun:"user_id,notnull" json:"user_id"`
-	User             *User       `bun:"rel:belongs-to,join:user_id=id" json:"-"`
-	EndpointID       int64       `bun:"endpoint_id,notnull" json:"endpoint_id"`
-	Endpoint         *Node       `bun:"rel:belongs-to,join:endpoint_id=id" json:"endpoint,omitempty"`
-	CredentialID     string      `bun:"credential_id,notnull" json:"credential_id"`
-	ExternalRef      *string     `bun:"external_ref,nullzero" json:"-"` // 外部权益引用（Mall 的 order_item_id）；NULL 表示历史/手工开通
-	Credential       *Credential `bun:"rel:belongs-to,join:credential_id=id" json:"-"`
-	DisplayName      *string     `bun:"display_name" json:"display_name,omitempty"`
-	TagOverride      *string     `bun:"tag_override" json:"tag_override,omitempty"`
-	Status           string      `bun:"status,notnull,default:'active'" json:"status"`
-	Format           *string     `bun:"format" json:"format,omitempty"`                  // socks | landing
-	ExitRouteTag     *string     `bun:"exit_route_tag" json:"exit_route_tag,omitempty"`  // landing 出口路由标签；socks 为空
-	IsURLTest        bool        `bun:"is_urltest,notnull,default:true" json:"is_urltest"`
-	SortOrder        int         `bun:"sort_order,notnull,default:0" json:"sort_order"`
-	OverrideConfig   string      `bun:"override_config,notnull,default:'{}'" json:"override_config"`
-	Remark           *string     `bun:"remark" json:"remark,omitempty"`
-	DeliveredAt      *time.Time  `bun:"delivered_at" json:"delivered_at,omitempty"`
-	StartsAt         *time.Time  `bun:"starts_at" json:"starts_at,omitempty"` // 实际交付时间（v3.0 delivered webhook 的 startsAt）
-	ExpiresAt        *time.Time  `bun:"expires_at" json:"expires_at,omitempty"`
+	ID             string      `bun:"id,pk" json:"id"`
+	UserID         int64       `bun:"user_id,notnull" json:"user_id"`
+	User           *User       `bun:"rel:belongs-to,join:user_id=id" json:"-"`
+	EndpointID     int64       `bun:"endpoint_id,notnull" json:"endpoint_id"`
+	Endpoint       *Node       `bun:"rel:belongs-to,join:endpoint_id=id" json:"endpoint,omitempty"`
+	CredentialID   string      `bun:"credential_id,notnull" json:"credential_id"`
+	ExternalRef    *string     `bun:"external_ref,nullzero" json:"-"` // 外部权益引用（Mall 的 order_item_id）；NULL 表示历史/手工开通
+	Credential     *Credential `bun:"rel:belongs-to,join:credential_id=id" json:"-"`
+	DisplayName    *string     `bun:"display_name" json:"display_name,omitempty"`
+	TagOverride    *string     `bun:"tag_override" json:"tag_override,omitempty"`
+	Status         string      `bun:"status,notnull,default:'active'" json:"status"`
+	Format         *string     `bun:"format" json:"format,omitempty"`                 // socks | landing
+	ExitRouteTag   *string     `bun:"exit_route_tag" json:"exit_route_tag,omitempty"` // landing 出口路由标签；socks 为空
+	IsURLTest      bool        `bun:"is_urltest,notnull,default:true" json:"is_urltest"`
+	SortOrder      int         `bun:"sort_order,notnull,default:0" json:"sort_order"`
+	OverrideConfig string      `bun:"override_config,notnull,default:'{}'" json:"override_config"`
+	Remark         *string     `bun:"remark" json:"remark,omitempty"`
+	DeliveredAt    *time.Time  `bun:"delivered_at" json:"delivered_at,omitempty"`
+	StartsAt       *time.Time  `bun:"starts_at" json:"starts_at,omitempty"` // 实际交付时间（v3.0 delivered webhook 的 startsAt）
+	ExpiresAt      *time.Time  `bun:"expires_at" json:"expires_at,omitempty"`
 	// 以下为 v3.0 provision 透存字段：接收落库，不参与调度/执行。
-	PlanType         *string     `bun:"plan_type" json:"plan_type,omitempty"`               // exclusive | light_share
-	Country          *string     `bun:"country" json:"country,omitempty"`                     // onDemand 空单时 Mall 声明的采购目标国家（如 US），待采购池展示用
-	LandingGroup     *string     `bun:"landing_group" json:"landing_group,omitempty"`         // Mall 声明的落地组（如 us-la），待采购池展示/选点用
-	NodeRef          *string     `bun:"node_ref" json:"node_ref,omitempty"`                   // Mall 期望的节点引用（如 node_us_01），运维采购参考
-	ProductTitle     *string     `bun:"product_title" json:"product_title,omitempty"`         // Mall 商品标题（如 美国洛杉矶独享 100M），待采购池展示用
-	SpeedLimitMbps   int64       `bun:"speed_limit_mbps,notnull,default:0" json:"speed_limit_mbps"`
-	ClientLimit      int64       `bun:"client_limit,notnull,default:0" json:"client_limit"` // 0 = 不限
-	TrafficResetAt   *time.Time  `bun:"traffic_reset_at" json:"traffic_reset_at,omitempty"` // 当前流量周期的到期/重置时间点 (方案B)
-	CycleSeconds     int64       `bun:"cycle_seconds,notnull,default:0" json:"cycle_seconds"` // 计费周期秒数 (如 30 天)
-	CycleQuotaBytes  int64       `bun:"cycle_quota_bytes,notnull,default:0" json:"cycle_quota_bytes"` // 每个周期的标准流量配额
+	PlanType          *string    `bun:"plan_type" json:"plan_type,omitempty"`         // exclusive | light_share
+	Country           *string    `bun:"country" json:"country,omitempty"`             // onDemand 空单时 Mall 声明的采购目标国家（如 US），待采购池展示用
+	LandingGroup      *string    `bun:"landing_group" json:"landing_group,omitempty"` // Mall 声明的落地组（如 us-la），待采购池展示/选点用
+	NodeRef           *string    `bun:"node_ref" json:"node_ref,omitempty"`           // Mall 期望的节点引用（如 node_us_01），运维采购参考
+	ProductTitle      *string    `bun:"product_title" json:"product_title,omitempty"` // Mall 商品标题（如 美国洛杉矶独享 100M），待采购池展示用
+	SpeedLimitMbps    int64      `bun:"speed_limit_mbps,notnull,default:0" json:"speed_limit_mbps"`
+	ClientLimit       int64      `bun:"client_limit,notnull,default:0" json:"client_limit"`               // 0 = 不限
+	TrafficResetAt    *time.Time `bun:"traffic_reset_at" json:"traffic_reset_at,omitempty"`               // 当前流量周期的到期/重置时间点 (方案B)
+	CycleSeconds      int64      `bun:"cycle_seconds,notnull,default:0" json:"cycle_seconds"`             // 计费周期秒数 (如 30 天)
+	CycleQuotaBytes   int64      `bun:"cycle_quota_bytes,notnull,default:0" json:"cycle_quota_bytes"`     // 每个周期的标准流量配额
 	TrafficQuotaBytes int64      `bun:"traffic_quota_bytes,notnull,default:0" json:"traffic_quota_bytes"` // 0 = 不限
 	TrafficUsedBytes  int64      `bun:"traffic_used_bytes,notnull,default:0" json:"traffic_used_bytes"`
 	TrafficUpdatedAt  *time.Time `bun:"traffic_updated_at" json:"traffic_updated_at,omitempty"`
-	CreatedAt        time.Time   `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
-	UpdatedAt        time.Time   `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
+	CreatedAt         time.Time  `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
+	UpdatedAt         time.Time  `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
 }
 
 func (g *AccessGrant) IsUsable(now time.Time) bool {
@@ -232,16 +232,16 @@ type EndpointAgentBinding struct {
 
 type CredentialDeployment struct {
 	bun.BaseModel `bun:"table:credential_deployments"`
-	CredentialID  string     `bun:"credential_id,pk" json:"credential_id"`
-	EndpointID    int64      `bun:"endpoint_id,pk" json:"endpoint_id"`
-	AgentNodeID   string     `bun:"agent_node_id,pk" json:"agent_node_id"`
-	DesiredState  string     `bun:"desired_state,notnull" json:"desired_state"`
-	AppliedState  string     `bun:"applied_state,notnull,default:'unknown'" json:"applied_state"`
+	CredentialID  string `bun:"credential_id,pk" json:"credential_id"`
+	EndpointID    int64  `bun:"endpoint_id,pk" json:"endpoint_id"`
+	AgentNodeID   string `bun:"agent_node_id,pk" json:"agent_node_id"`
+	DesiredState  string `bun:"desired_state,notnull" json:"desired_state"`
+	AppliedState  string `bun:"applied_state,notnull,default:'unknown'" json:"applied_state"`
 	// Revision is a monotonic version (millisecond timestamp string) bumped on
 	// every desired-state change. Used for incremental sync and conflict detection.
-	Revision      string     `bun:"revision,notnull,default:'0'" json:"revision"`
-	LastSyncAt    *time.Time `bun:"last_sync_at" json:"last_sync_at,omitempty"`
-	LastError     *string    `bun:"last_error" json:"last_error,omitempty"`
+	Revision   string     `bun:"revision,notnull,default:'0'" json:"revision"`
+	LastSyncAt *time.Time `bun:"last_sync_at" json:"last_sync_at,omitempty"`
+	LastError  *string    `bun:"last_error" json:"last_error,omitempty"`
 }
 
 // AgentTrafficReport deduplicates traffic report_id values (idempotency, 24h TTL).
@@ -285,18 +285,18 @@ type SubscriptionOperation struct {
 type WebhookEvent struct {
 	bun.BaseModel `bun:"table:webhook_events"`
 
-	ID             int64     `bun:"id,pk,autoincrement" json:"id"`
-	EventID        string    `bun:"event_id,notnull,unique" json:"event_id"`
-	EventType      string    `bun:"event_type,notnull" json:"event_type"` // subscription.delivered | provision_failed | exhausted | expired
-	SubscriptionID string    `bun:"subscription_id,notnull" json:"subscription_id"`
-	ExternalOrderNo *string  `bun:"external_order_no" json:"external_order_no,omitempty"`
-	Payload        string    `bun:"payload,notnull" json:"payload"`
-	Status         string    `bun:"status,notnull,default:'pending'" json:"status"` // pending | sent | failed
-	Attempts       int       `bun:"attempts,notnull,default:0" json:"attempts"`
-	NextRetryAt    *time.Time `bun:"next_retry_at" json:"next_retry_at,omitempty"`
-	LastError      *string   `bun:"last_error" json:"last_error,omitempty"`
-	CreatedAt      time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
-	UpdatedAt      time.Time `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
+	ID              int64      `bun:"id,pk,autoincrement" json:"id"`
+	EventID         string     `bun:"event_id,notnull,unique" json:"event_id"`
+	EventType       string     `bun:"event_type,notnull" json:"event_type"` // subscription.delivered | provision_failed | exhausted | expired
+	SubscriptionID  string     `bun:"subscription_id,notnull" json:"subscription_id"`
+	ExternalOrderNo *string    `bun:"external_order_no" json:"external_order_no,omitempty"`
+	Payload         string     `bun:"payload,notnull" json:"payload"`
+	Status          string     `bun:"status,notnull,default:'pending'" json:"status"` // pending | sent | failed
+	Attempts        int        `bun:"attempts,notnull,default:0" json:"attempts"`
+	NextRetryAt     *time.Time `bun:"next_retry_at" json:"next_retry_at,omitempty"`
+	LastError       *string    `bun:"last_error" json:"last_error,omitempty"`
+	CreatedAt       time.Time  `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
+	UpdatedAt       time.Time  `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
 }
 
 // MallOrder 是 Mall 推送过来的"已支付待采购"订单事实（收件箱），
@@ -368,8 +368,30 @@ type ServiceRequestLog struct {
 	CallerIP   string    `bun:"caller_ip,notnull" json:"caller_ip"`
 	RequestID  *string   `bun:"request_id" json:"request_id,omitempty"`
 	HttpStatus int       `bun:"http_status,notnull" json:"http_status"`
-	LatencyMs  int64     `bun:"latency_ms,notnull,default:0" json:"latency_ms"`
-	CreatedAt  time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
+	LatencyMs    int64     `bun:"latency_ms,notnull,default:0" json:"latency_ms"`
+	RequestBody  *string   `bun:"request_body" json:"request_body,omitempty"`
+	ResponseBody *string   `bun:"response_body" json:"response_body,omitempty"`
+	CreatedAt    time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
+}
+
+// RequestLog 统一请求审计日志：记录 Mall 入站、Agent 入站、Noder 出站三类请求。
+// source: mall | agent | noder；direction: inbound | outbound。
+type RequestLog struct {
+	bun.BaseModel `bun:"table:request_logs"`
+
+	ID           int64     `bun:"id,pk,autoincrement" json:"id"`
+	Source       string    `bun:"source,notnull" json:"source"`       // mall | agent | noder
+	Direction    string    `bun:"direction,notnull" json:"direction"` // inbound | outbound
+	Method       string    `bun:"method,notnull" json:"method"`
+	Route        string    `bun:"route,notnull" json:"route"`
+	Resource     *string   `bun:"resource" json:"resource,omitempty"`
+	CallerIP     string    `bun:"caller_ip,notnull" json:"caller_ip"`
+	RequestID    *string   `bun:"request_id" json:"request_id,omitempty"`
+	HttpStatus   int       `bun:"http_status,notnull" json:"http_status"`
+	LatencyMs    int64     `bun:"latency_ms,notnull,default:0" json:"latency_ms"`
+	RequestBody  *string   `bun:"request_body" json:"request_body,omitempty"`
+	ResponseBody *string   `bun:"response_body" json:"response_body,omitempty"`
+	CreatedAt    time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
 }
 
 // Endpoint 完整节点实体（入口节点 + 鉴权凭证 + 路由 Tag）
@@ -451,7 +473,7 @@ func (u *User) GetSortedNodeIDs() []int64 {
 
 	var orderedList []int64
 	if u.NodeOrder != nil && *u.NodeOrder != "" {
-		var parsed []interface{}
+		var parsed []any
 		if err := json.Unmarshal([]byte(*u.NodeOrder), &parsed); err == nil {
 			for _, item := range parsed {
 				switch v := item.(type) {

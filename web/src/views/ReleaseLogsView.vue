@@ -191,6 +191,21 @@ const rlimit = ref(20)
 const rtotalPages = ref(0)
 const rstats = ref<ServiceRequestLogStats | null>(null)
 const rfilters = ref({ route: '', resource: '', http_status: '', request_id: '', since: '', until: '' })
+const rexpandedId = ref<number | null>(null)
+const rcolCount = 9
+
+function toggleRequestExpand(id: number) {
+  rexpandedId.value = rexpandedId.value === id ? null : id
+}
+
+function prettyBody(body?: string | null) {
+  if (!body) return ''
+  try {
+    return JSON.stringify(JSON.parse(body), null, 2)
+  } catch {
+    return body
+  }
+}
 
 async function fetchRequestPage(p = rpage.value) {
   loading.value = true
@@ -482,28 +497,54 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
               <th scope="col">{{ t('releaseLogs.reqColCaller') }}</th>
               <th scope="col" class="col-latency">{{ t('releaseLogs.colLatency') }}</th>
               <th scope="col" class="col-time">{{ t('releaseLogs.colTime') }}</th>
+              <th scope="col">{{ t('requestLogs.colActions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="loading">
-              <td colspan="8" class="state-cell">
+              <td :colspan="rcolCount" class="state-cell">
                 <span class="spinner spinner-inline"></span>
                 {{ t('common.loading') }}
               </td>
             </tr>
             <tr v-else-if="!ritems.length">
-              <td colspan="8" class="state-cell-lg">{{ t('releaseLogs.reqEmpty') }}</td>
+              <td :colspan="rcolCount" class="state-cell-lg">{{ t('releaseLogs.reqEmpty') }}</td>
             </tr>
-            <tr v-for="row in ritems" :key="row.id">
-              <td><code class="mono-id">{{ row.id }}</code></td>
-              <td><code class="mono-id">{{ row.method }}</code></td>
-              <td class="mono" :title="row.route">{{ row.route }}</td>
-              <td class="mono" :title="row.resource || ''">{{ row.resource || '-' }}</td>
-              <td><span :class="reqStatusCls(row.http_status)">{{ row.http_status }}</span></td>
-              <td class="mono" :title="row.request_id || ''">{{ row.caller_ip }}</td>
-              <td class="muted-sm">{{ row.latency_ms }}ms</td>
-              <td class="muted-xs"><time :datetime="row.created_at">{{ formatTime(row.created_at) }}</time></td>
-            </tr>
+            <template v-for="row in ritems" :key="row.id">
+              <tr>
+                <td><code class="mono-id">{{ row.id }}</code></td>
+                <td><code class="mono-id">{{ row.method }}</code></td>
+                <td class="mono" :title="row.route">{{ row.route }}</td>
+                <td class="mono" :title="row.resource || ''">{{ row.resource || '-' }}</td>
+                <td><span :class="reqStatusCls(row.http_status)">{{ row.http_status }}</span></td>
+                <td class="mono" :title="row.request_id || ''">{{ row.caller_ip }}</td>
+                <td class="muted-sm">{{ row.latency_ms }}ms</td>
+                <td class="muted-xs"><time :datetime="row.created_at">{{ formatTime(row.created_at) }}</time></td>
+                <td>
+                  <button class="btn btn-secondary btn-sm !px-1.5 !py-0.5" @click="toggleRequestExpand(row.id)" :aria-expanded="rexpandedId === row.id">
+                    {{ rexpandedId === row.id ? t('requestLogs.hideBody') : t('requestLogs.showBody') }}
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="rexpandedId === row.id">
+                <td :colspan="rcolCount" class="!p-0">
+                  <div class="px-4 py-3 bg-[var(--bg-soft)] border-t border-glass text-xs">
+                    <div class="grid gap-3 md:grid-cols-2">
+                      <div>
+                        <div class="font-semibold mb-1 text-muted">{{ t('requestLogs.requestBody') }}</div>
+                        <pre v-if="row.request_body" class="m-0 p-2 rounded-md bg-[var(--bg-card)] border border-glass overflow-auto max-h-64 whitespace-pre-wrap break-all font-mono text-[11px]">{{ prettyBody(row.request_body) }}</pre>
+                        <div v-else class="text-muted">{{ t('requestLogs.noBody') }}</div>
+                      </div>
+                      <div>
+                        <div class="font-semibold mb-1 text-muted">{{ t('requestLogs.responseBody') }}</div>
+                        <pre v-if="row.response_body" class="m-0 p-2 rounded-md bg-[var(--bg-card)] border border-glass overflow-auto max-h-64 whitespace-pre-wrap break-all font-mono text-[11px]">{{ prettyBody(row.response_body) }}</pre>
+                        <div v-else class="text-muted">{{ t('requestLogs.noBody') }}</div>
+                      </div>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>

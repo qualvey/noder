@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"noder/internal/db"
 	"noder/internal/config"
+	"noder/internal/db"
 	"noder/internal/logger"
 	"noder/internal/model"
 )
@@ -89,7 +89,7 @@ func signWebhookPayload(secret, timestamp, rawBody string) string {
 
 // enqueueWebhookEvent 写入外发箱，eventID 全局唯一（幂等键），已存在则直接返回 false。
 // P0 可观测：成功入队打 INFO（grep external_order_no 可见），幂等命中打 DEBUG。
-func enqueueWebhookEvent(ctx context.Context, eventID, eventType, subscriptionID string, externalOrderNo *string, data map[string]interface{}) (bool, error) {
+func enqueueWebhookEvent(ctx context.Context, eventID, eventType, subscriptionID string, externalOrderNo *string, data map[string]any) (bool, error) {
 	payloadBytes, _ := json.Marshal(data)
 	now := time.Now().UTC()
 	orderNo := ""
@@ -132,7 +132,7 @@ func grantSubToken(grant *model.AccessGrant) string {
 	if grant == nil || strings.TrimSpace(grant.OverrideConfig) == "" {
 		return ""
 	}
-	var m map[string]interface{}
+	var m map[string]any
 	if err := json.Unmarshal([]byte(grant.OverrideConfig), &m); err != nil {
 		return ""
 	}
@@ -153,12 +153,12 @@ func ensureGrantSubToken(ctx context.Context, grant *model.AccessGrant) string {
 		return tok
 	}
 	tok := newSubToken()
-	var m map[string]interface{}
+	var m map[string]any
 	if strings.TrimSpace(grant.OverrideConfig) != "" {
 		_ = json.Unmarshal([]byte(grant.OverrideConfig), &m)
 	}
 	if m == nil {
-		m = map[string]interface{}{}
+		m = map[string]any{}
 	}
 	m["subToken"] = tok
 	raw, _ := json.Marshal(m)
@@ -170,7 +170,7 @@ func ensureGrantSubToken(ctx context.Context, grant *model.AccessGrant) string {
 // buildDeliveredData 组装 subscription.delivered 的 data 段。
 // v3.1 契约：token 为按订阅凭证（sub_tok_*），subUrl 为 path 形态 /sub/<token>；
 // 同时保留 userToken/subUrlLegacy 供存量 Mall 兼容。
-func buildDeliveredData(r *http.Request, grant *model.AccessGrant, user *model.User, node *model.Node) map[string]interface{} {
+func buildDeliveredData(r *http.Request, grant *model.AccessGrant, user *model.User, node *model.Node) map[string]any {
 	baseURL := getBaseURL(r)
 	subToken := grantSubToken(grant)
 	if subToken == "" {
@@ -199,7 +199,7 @@ func buildDeliveredData(r *http.Request, grant *model.AccessGrant, user *model.U
 	if grant.ExpiresAt != nil {
 		expiresAt = grant.ExpiresAt.UTC().Format(time.RFC3339)
 	}
-	data := map[string]interface{}{
+	data := map[string]any{
 		"subscriptionId": grant.ID,
 		"status":         "active",
 		"startsAt":       startsAt,
@@ -294,7 +294,7 @@ func deliverGrant(ctx context.Context, r *http.Request, grant *model.AccessGrant
 }
 
 func enqueueProvisionFailed(ctx context.Context, grant *model.AccessGrant, code, publicReason, technical string) {
-	data := map[string]interface{}{
+	data := map[string]any{
 		"subscriptionId":  grant.ID,
 		"errorCode":       code,
 		"publicReason":    publicReason,
@@ -312,7 +312,7 @@ func enqueueProvisionFailed(ctx context.Context, grant *model.AccessGrant, code,
 }
 
 func enqueueTrafficExhausted(ctx context.Context, grant *model.AccessGrant) {
-	data := map[string]interface{}{
+	data := map[string]any{
 		"subscriptionId": grant.ID,
 		"usedBytes":      grant.TrafficUsedBytes,
 		"quotaBytes":     grant.TrafficQuotaBytes,
@@ -330,7 +330,7 @@ func enqueueExpired(ctx context.Context, grant *model.AccessGrant) {
 	if grant.ExpiresAt == nil {
 		return
 	}
-	data := map[string]interface{}{
+	data := map[string]any{
 		"subscriptionId": grant.ID,
 		"expiredAt":      grant.ExpiresAt.UTC().Format(time.RFC3339),
 	}
@@ -360,14 +360,14 @@ func webhookBackoff(attempts int) time.Duration {
 
 // sendAdminAlert 将 technicalDetail 发送至管理员告警通道（best-effort）。
 // 配置键 admin_alert_webhook_url（可选）；未配置时记 WARN 日志，不影响主流程。
-func sendAdminAlert(ctx context.Context, eventType, technical string, data map[string]interface{}) {
+func sendAdminAlert(ctx context.Context, eventType, technical string, data map[string]any) {
 	url := webhookSetting(ctx, "admin_alert_webhook_url")
 	if url == "" {
 		logger.WarnContext(ctx, "admin alert (no webhook configured)",
 			"event_type", eventType, "technical", technical)
 		return
 	}
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"eventType":       eventType,
 		"technicalDetail": technical,
 		"data":            data,
@@ -447,7 +447,7 @@ func sendDueWebhooks(ctx context.Context) {
 		ev := &events[i]
 		body := ev.Payload
 		// 事件信封：v3.0 {eventId, eventType, timestamp, data}。
-		envelope, _ := json.Marshal(map[string]interface{}{
+		envelope, _ := json.Marshal(map[string]any{
 			"eventId":   ev.EventID,
 			"eventType": ev.EventType,
 			"timestamp": time.Now().UTC().UnixMilli(),
@@ -463,13 +463,27 @@ func sendDueWebhooks(ctx context.Context) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Noder-Timestamp", timestamp)
 		req.Header.Set("X-Noder-Signature", signWebhookPayload(secret, timestamp, raw))
+		start := time.Now()
 		resp, err := client.Do(req)
+		latency := time.Since(start).Milliseconds()
+		httpStatus := 0
+		var respBody *string
+		if resp != nil {
+			httpStatus = resp.StatusCode
+			respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, int64(serviceRequestLogBodyLimit+1)))
+			_ = resp.Body.Close()
+			respCT := strings.ToLower(resp.Header.Get("Content-Type"))
+			respBody = sanitizeCapturedBody(respBytes, serviceRequestLogBodyLimit, respCT)
+		}
+		// Noder→Mall 出站请求审计（best-effort）。
+		eventID := ev.EventID
+		reqBody := sanitizeCapturedBody([]byte(raw), serviceRequestLogBodyLimit, "application/json")
+		RecordRequestLog("noder", "outbound", http.MethodPost, url, &ev.SubscriptionID,
+			"", &eventID, httpStatus, latency, reqBody, respBody)
 		if err != nil {
 			markWebhookResult(ctx, ev, false, err.Error())
 			continue
 		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			markWebhookResult(ctx, ev, true, "")
 		} else {

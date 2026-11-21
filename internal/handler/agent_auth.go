@@ -3,8 +3,12 @@ package handler
 import (
 	"context"
 	"net/http"
+	"strings"
+	"time"
 
+	"github.com/go-chi/chi/v5"
 	"noder/internal/db"
+	"noder/internal/logger"
 	"noder/internal/model"
 )
 
@@ -24,13 +28,30 @@ func AgentNodeFromContext(ctx context.Context) *model.AgentNode {
 	return agent
 }
 
+// logAgentRequest 记录 agent 入站请求审计（best-effort，不影响主流程）。
+func logAgentRequest(r *http.Request, start time.Time, status int, agentID *string, requestBody, responseBody *string) {
+	latency := time.Since(start).Milliseconds()
+	route := r.Method + " " + r.URL.Path
+	if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePattern() != "" {
+		route = r.Method + " " + rc.RoutePattern()
+	}
+	RecordRequestLog("agent", "inbound", r.Method, route, agentID, callerIPFromRequest(r),
+		requestIDFromRequest(r), status, latency, requestBody, responseBody)
+}
+
 // AgentAuth authenticates /api/agent/v1 requests via X-Agent-Token and binds
 // the resolved AgentNode to the request context.
 func AgentAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		reqBody, reqBodyErr := captureRequestBody(r, serviceRequestLogBodyLimit)
+		if reqBodyErr != nil {
+			logger.WarnContext(r.Context(), "agent request log capture request body failed", "error", reqBodyErr)
+		}
 		token := r.Header.Get("X-Agent-Token")
 		if token == "" {
-			RespondServiceJSON(w, http.StatusUnauthorized, map[string]interface{}{
+			logAgentRequest(r, start, http.StatusUnauthorized, nil, reqBody, nil)
+			RespondServiceJSON(w, http.StatusUnauthorized, map[string]any{
 				"code":    401,
 				"message": "missing X-Agent-Token",
 				"error":   "ERR_INVALID_TOKEN",
@@ -43,7 +64,8 @@ func AgentAuth(next http.Handler) http.Handler {
 			Where("control_token_ciphertext = ?", token).
 			Where("status != ?", "disabled").
 			Scan(r.Context()); err != nil {
-			RespondServiceJSON(w, http.StatusUnauthorized, map[string]interface{}{
+			logAgentRequest(r, start, http.StatusUnauthorized, nil, reqBody, nil)
+			RespondServiceJSON(w, http.StatusUnauthorized, map[string]any{
 				"code":    401,
 				"message": "invalid agent token",
 				"error":   "ERR_INVALID_TOKEN",
@@ -51,7 +73,10 @@ func AgentAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		next.ServeHTTP(w, r.WithContext(contextWithAgentNode(r.Context(), &agent)))
+		cw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK, limit: serviceRequestLogBodyLimit}
+		next.ServeHTTP(cw, r.WithContext(contextWithAgentNode(r.Context(), &agent)))
+		respBody := sanitizeCapturedBody(cw.body.Bytes(), serviceRequestLogBodyLimit, strings.ToLower(cw.Header().Get("Content-Type")))
+		logAgentRequest(r, start, cw.status, &agent.ID, reqBody, respBody)
 	})
 }
 
@@ -65,7 +90,7 @@ func requireAgentEndpointAccess(w http.ResponseWriter, r *http.Request, agentID 
 		Where("agent_node_id = ? AND endpoint_id = ? AND status = ?", agentID, endpointID, "active").
 		Exists(r.Context())
 	if err != nil || !exists {
-		RespondServiceJSON(w, http.StatusForbidden, map[string]interface{}{
+		RespondServiceJSON(w, http.StatusForbidden, map[string]any{
 			"code":    403,
 			"message": "agent not bound to endpoint",
 			"error":   "ERR_FORBIDDEN",

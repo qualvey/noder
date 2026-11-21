@@ -34,7 +34,7 @@ func InitDB() (*bun.DB, error) {
 		(*model.SubscriptionOperation)(nil), (*model.AgentTrafficReport)(nil),
 		(*model.ServiceReleaseLog)(nil), (*model.AgentHealthLog)(nil),
 		(*model.ClientDevice)(nil), (*model.WebhookEvent)(nil), (*model.MallOrder)(nil),
-		(*model.ServiceRequestLog)(nil),
+		(*model.ServiceRequestLog)(nil), (*model.RequestLog)(nil),
 	)
 
 	ctx := context.Background()
@@ -76,13 +76,13 @@ func OpenDB() (*bun.DB, error) {
 		(*model.SubscriptionOperation)(nil), (*model.AgentTrafficReport)(nil),
 		(*model.ServiceReleaseLog)(nil), (*model.AgentHealthLog)(nil),
 		(*model.ClientDevice)(nil), (*model.WebhookEvent)(nil), (*model.MallOrder)(nil),
-		(*model.ServiceRequestLog)(nil),
+		(*model.ServiceRequestLog)(nil), (*model.RequestLog)(nil),
 	)
 	return DB, nil
 }
 
 func CreateDBAndTables(ctx context.Context) error {
-	models := []interface{}{
+	models := []any{
 		(*model.UserNodeLink)(nil),
 		(*model.Node)(nil),
 		(*model.User)(nil),
@@ -107,6 +107,7 @@ func CreateDBAndTables(ctx context.Context) error {
 		(*model.WebhookEvent)(nil),
 		(*model.MallOrder)(nil),
 		(*model.ServiceRequestLog)(nil),
+		(*model.RequestLog)(nil),
 	}
 
 	for _, m := range models {
@@ -137,6 +138,10 @@ func CreateDBAndTables(ctx context.Context) error {
 	// 唯一性按订单约束：external_ref（Mall 的 order_item_id）唯一——防重复交付 + 幂等。
 	// 注意：credential_id 不做全局唯一。legacy 投影里多个 grant 共享同一 credential
 	// （同 UUID 渲染到多个节点）是合法状态；D10 新权益由 activate 语义保证每次新建凭证。
+	// 存量库 CREATE TABLE IF NOT EXISTS 不会补列。必须先 ADD COLUMN 再建唯一索引：
+	// 列不存在时，SQLite 会把双引号标识符 "external_ref" 当成字符串常量，
+	// 唯一索引就建在同一个字面量上，多行即报 UNIQUE constraint failed。
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN external_ref VARCHAR")
 	if _, err := DB.NewCreateIndex().Model((*model.AccessGrant)(nil)).IfNotExists().Index("access_grant_external_ref_idx").Unique().Column("external_ref").Exec(ctx); err != nil {
 		return err
 	}
@@ -288,6 +293,12 @@ func CreateDBAndTables(ctx context.Context) error {
 		return err
 	}
 
+	// 请求日志补充请求/响应体，便于前端排查 5xx 与对账请求参数。
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE service_request_logs ADD COLUMN request_body TEXT")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE service_request_logs ADD COLUMN response_body TEXT")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE request_logs ADD COLUMN request_body TEXT")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE request_logs ADD COLUMN response_body TEXT")
+
 	// v3.0 端点业务编码：历史行回填 ep-<id>，新建行由管理 API 自动生成。
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN endpoint_code VARCHAR")
 	_, _ = DB.ExecContext(ctx, "UPDATE node SET endpoint_code = 'ep-' || CAST(id AS VARCHAR) WHERE endpoint_code IS NULL OR endpoint_code = ''")
@@ -363,8 +374,8 @@ func SeedDefaultData(ctx context.Context) error {
 		ServerAddress:     "tuic.example.com",
 		ServerPort:        8443,
 		Security:          "tls",
-		SNI:               strPtr("tuic.example.com"),
-		CongestionControl: strPtr("bbr"),
+		SNI:               new("tuic.example.com"),
+		CongestionControl: new("bbr"),
 		IsActive:          true,
 	}
 
@@ -375,11 +386,11 @@ func SeedDefaultData(ctx context.Context) error {
 		ServerAddress: "example.com",
 		ServerPort:    8443,
 		Security:      "reality",
-		SNI:           strPtr("aws.amazon.com"),
-		PublicKey:     strPtr("99BZ0JCnaSB55YEQYOCV66GhKTiK2ZGMPR3b6D_Q3wo"),
-		ShortID:       strPtr("1a91"),
-		Fingerprint:   strPtr("chrome"),
-		Flow:          strPtr("xtls-rprx-vision"),
+		SNI:           new("aws.amazon.com"),
+		PublicKey:     new("99BZ0JCnaSB55YEQYOCV66GhKTiK2ZGMPR3b6D_Q3wo"),
+		ShortID:       new("1a91"),
+		Fingerprint:   new("chrome"),
+		Flow:          new("xtls-rprx-vision"),
 		IsActive:      true,
 	}
 
@@ -390,7 +401,7 @@ func SeedDefaultData(ctx context.Context) error {
 		ServerAddress: "anytls.example.com",
 		ServerPort:    8443,
 		Security:      "tls",
-		SNI:           strPtr("anytls.example.com"),
+		SNI:           new("anytls.example.com"),
 		IsActive:      true,
 	}
 
@@ -403,8 +414,8 @@ func SeedDefaultData(ctx context.Context) error {
 	testUser := &model.User{
 		Name:     "张三",
 		Token:    "my-secret-token",
-		UUID:     strPtr(uuid.New().String()),
-		Password: strPtr(randomHex(4)),
+		UUID:     new(uuid.New().String()),
+		Password: new(randomHex(4)),
 		IsActive: true,
 	}
 	if _, err := DB.NewInsert().Model(testUser).Exec(ctx); err != nil {
@@ -501,14 +512,14 @@ func loadMihomoTemplateYAML() string {
 	if data, err := os.ReadFile(config.MihomoTemplatePath); err == nil && len(data) > 0 {
 		return string(data)
 	}
-	basic := map[string]interface{}{
+	basic := map[string]any{
 		"mixed-port": 7890,
 		"log-level":  "info",
 		"mode":       "rule",
-		"proxies":    []interface{}{},
-		"proxy-groups": []interface{}{
-			map[string]interface{}{"name": "Proxy", "type": "select", "proxies": []string{"auto"}},
-			map[string]interface{}{
+		"proxies":    []any{},
+		"proxy-groups": []any{
+			map[string]any{"name": "Proxy", "type": "select", "proxies": []string{"auto"}},
+			map[string]any{
 				"name": "auto", "type": "url-test", "proxies": []string{},
 				"url": "http://www.gstatic.com/generate_204", "interval": 300,
 			},
@@ -526,6 +537,7 @@ func loadXrayTemplateJSON() string {
 	return `{"outbounds": []}`
 }
 
+//go:fix inline
 func strPtr(s string) *string {
-	return &s
+	return new(s)
 }

@@ -11,7 +11,10 @@ package handler
 //   - 留存由 StartServiceRequestLogJanitor 按天清扫（默认 30 天，app_settings 可配）。
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -30,15 +33,116 @@ var serviceRequestLogSkip = map[string]bool{
 	"/api/service/socks5/nodes/{nodeId}/auth-list": true,
 }
 
+const serviceRequestLogBodyLimit = 16 * 1024
+
 type statusCaptureWriter struct {
 	http.ResponseWriter
 	status int
+	body   bytes.Buffer
+	limit  int
 }
 
 func (w *statusCaptureWriter) WriteHeader(code int) {
 	w.status = code
 	w.ResponseWriter.WriteHeader(code)
 }
+
+func (w *statusCaptureWriter) Write(p []byte) (int, error) {
+	if w.limit > 0 {
+		remain := w.limit - w.body.Len()
+		if remain > 0 {
+			if len(p) <= remain {
+				_, _ = w.body.Write(p)
+			} else {
+				_, _ = w.body.Write(p[:remain])
+			}
+		}
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *statusCaptureWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func captureRequestBody(r *http.Request, limit int) (*string, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	if strings.Contains(ct, "multipart/form-data") || strings.Contains(ct, "application/octet-stream") {
+		s := "[binary body omitted]"
+		return &s, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit+1)))
+	if err != nil {
+		return nil, err
+	}
+	// Restore consumed bytes for downstream handler; keep remaining stream unread.
+	orig := r.Body
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{Reader: io.MultiReader(bytes.NewReader(body), orig), Closer: orig}
+	return sanitizeCapturedBody(body, limit, ct), nil
+}
+
+func sanitizeCapturedBody(body []byte, limit int, contentType string) *string {
+	if len(body) == 0 {
+		return nil
+	}
+	truncated := len(body) > limit
+	if truncated {
+		body = body[:limit]
+	}
+	s := string(body)
+	if strings.Contains(contentType, "json") || json.Valid([]byte(s)) {
+		s = redactSensitiveJSON([]byte(s))
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	if truncated {
+		s += "\n...[truncated]"
+	}
+	return &s
+}
+
+func redactSensitiveJSON(body []byte) string {
+	var v any
+	if err := json.Unmarshal(body, &v); err != nil {
+		return string(body)
+	}
+	redactSensitiveValue(v)
+	out, err := json.Marshal(v)
+	if err != nil {
+		return string(body)
+	}
+	return string(out)
+}
+
+func redactSensitiveValue(v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			lk := strings.ToLower(k)
+			if strings.Contains(lk, "password") || strings.Contains(lk, "secret") || strings.Contains(lk, "authorization") || strings.Contains(lk, "cookie") || strings.Contains(lk, "private_key") || strings.Contains(lk, "privatekey") || lk == "token" || lk == "access_token" || lk == "refresh_token" || lk == "api_key" || lk == "apikey" {
+				x[k] = "[REDACTED]"
+				continue
+			}
+			redactSensitiveValue(val)
+		}
+	case []any:
+		for _, it := range x {
+			redactSensitiveValue(it)
+		}
+	}
+}
+
+
 
 // ServiceRequestLogMiddleware 审计 /api/service 全量请求。挂在
 // RegisterServiceRoutes 的 /api/service 分组上（鉴权与否都记）。
@@ -58,8 +162,13 @@ func ServiceRequestLogMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Request-ID", *rid)
 		ip := callerIPFromRequest(r)
 
+		reqBody, reqBodyErr := captureRequestBody(r, serviceRequestLogBodyLimit)
+		if reqBodyErr != nil {
+			logger.WarnContext(r.Context(), "service request log capture request body failed", "error", reqBodyErr)
+		}
+
 		start := time.Now()
-		cw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
+		cw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK, limit: serviceRequestLogBodyLimit}
 		next.ServeHTTP(cw, r)
 		latency := time.Since(start).Milliseconds()
 		status := cw.status
@@ -87,15 +196,20 @@ func ServiceRequestLogMiddleware(next http.Handler) http.Handler {
 			}
 		}
 
+		respCT := strings.ToLower(cw.Header().Get("Content-Type"))
+		respBody := sanitizeCapturedBody(cw.body.Bytes(), serviceRequestLogBodyLimit, respCT)
+
 		rec := &model.ServiceRequestLog{
-			Method:     r.Method,
-			Route:      route,
-			Resource:   resource,
-			CallerIP:   ip,
-			RequestID:  rid,
-			HttpStatus: status,
-			LatencyMs:  latency,
-			CreatedAt:  time.Now().UTC(),
+			Method:       r.Method,
+			Route:        route,
+			Resource:     resource,
+			CallerIP:     ip,
+			RequestID:    rid,
+			HttpStatus:   status,
+			LatencyMs:    latency,
+			RequestBody:  reqBody,
+			ResponseBody: respBody,
+			CreatedAt:    time.Now().UTC(),
 		}
 		// 响应已发出：用独立 ctx + 短超时入库，入库失败不影响主流程。
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -117,15 +231,17 @@ func RegisterServiceRequestLogRoutes(r chi.Router) {
 }
 
 type serviceRequestLogItem struct {
-	ID         int64   `json:"id"`
-	Method     string  `json:"method"`
-	Route      string  `json:"route"`
-	Resource   *string `json:"resource,omitempty"`
-	CallerIP   string  `json:"caller_ip"`
-	RequestID  *string `json:"request_id,omitempty"`
-	HttpStatus int     `json:"http_status"`
-	LatencyMs  int64   `json:"latency_ms"`
-	CreatedAt  string  `json:"created_at"`
+	ID           int64   `json:"id"`
+	Method       string  `json:"method"`
+	Route        string  `json:"route"`
+	Resource     *string `json:"resource,omitempty"`
+	CallerIP     string  `json:"caller_ip"`
+	RequestID    *string `json:"request_id,omitempty"`
+	HttpStatus   int     `json:"http_status"`
+	LatencyMs    int64   `json:"latency_ms"`
+	RequestBody  *string `json:"request_body,omitempty"`
+	ResponseBody *string `json:"response_body,omitempty"`
+	CreatedAt    string  `json:"created_at"`
 }
 
 // ListServiceRequestLogs GET /api/admin/service-request-logs
@@ -232,6 +348,7 @@ func ListServiceRequestLogs(w http.ResponseWriter, r *http.Request) {
 			ID: row.ID, Method: row.Method, Route: row.Route, Resource: row.Resource,
 			CallerIP: row.CallerIP, RequestID: row.RequestID,
 			HttpStatus: row.HttpStatus, LatencyMs: row.LatencyMs,
+			RequestBody: row.RequestBody, ResponseBody: row.ResponseBody,
 			CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339),
 		})
 	}
@@ -239,7 +356,7 @@ func ListServiceRequestLogs(w http.ResponseWriter, r *http.Request) {
 	if limit > 0 {
 		totalPages = (total + limit - 1) / limit
 	}
-	RespondServiceSuccess(w, map[string]interface{}{
+	RespondServiceSuccess(w, map[string]any{
 		"items": items, "total": total, "page": page, "limit": limit, "total_pages": totalPages,
 	})
 }
@@ -262,7 +379,7 @@ func GetServiceRequestLogStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	count := func(extra string, args ...interface{}) int {
+	count := func(extra string, args ...any) int {
 		sel := db.DB.NewSelect().Model((*model.ServiceRequestLog)(nil)).Column("id")
 		if since != nil {
 			sel = sel.Where("service_request_log.created_at >= ?", *since)
@@ -280,7 +397,7 @@ func GetServiceRequestLogStats(w http.ResponseWriter, r *http.Request) {
 		return n
 	}
 	total := count("")
-	RespondServiceSuccess(w, map[string]interface{}{
+	RespondServiceSuccess(w, map[string]any{
 		"total":       total,
 		"success_2xx": count("service_request_log.http_status >= ? AND service_request_log.http_status < ?", 200, 300),
 		"client_4xx":  count("service_request_log.http_status >= ? AND service_request_log.http_status < ?", 400, 500),
