@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import type { DistFile, Node, User, UserDownload } from '../types'
 import UserFormModal from '../components/UserFormModal.vue'
+import UserCredentialsModal from '../components/UserCredentialsModal.vue'
 import TemplateBranchModal from '../components/TemplateBranchModal.vue'
 import ContextMenu from '../components/ContextMenu.vue'
 import UserDownloadHistoryModal from '../components/UserDownloadHistoryModal.vue'
@@ -31,6 +32,7 @@ const downloadHistoryUser = ref<User | null>(null)
 const downloadHistory = ref<UserDownload[]>([])
 const loadingDownloadHistory = ref(false)
 const showTemplateBranchModal = ref(false)
+const credentialsUser = ref<User | null>(null)
 
 // 右键菜单：复制订阅链接
 function onRowContextMenu(e: MouseEvent, user: User) {
@@ -102,6 +104,10 @@ function openCreate() {
 function openEdit(u: User) {
   editingUser.value = u
   showModal.value = true
+}
+
+function openCredentials(u: User) {
+  credentialsUser.value = u
 }
 
 async function removeUser(id: number) {
@@ -206,7 +212,7 @@ onMounted(() => fetchData())
   <section class="tab-content users-tab">
     <div class="section-header">
       <div class="section-title">{{ t('users.headerTitle') }}</div>
-      <div class="section-actions">
+      <div class="flex gap-3 items-center flex-wrap">
         <SearchInput
           v-model="searchQuery"
           :placeholder="t('users.searchPlaceholder')"
@@ -218,7 +224,7 @@ onMounted(() => fetchData())
           🗑️ {{ t('users.bulkDelete', { count: selected.size }) }}
         </button>
         <button class="btn btn-primary" @click="openCreate">
-          <span class="plus-mark">+</span> {{ t('users.addUser') }}
+          <span class="text-[1.1rem] leading-none">+</span> {{ t('users.addUser') }}
         </button>
       </div>
     </div>
@@ -236,6 +242,7 @@ onMounted(() => fetchData())
       @copy-value="copyValue"
       @show-downloads="showDownloadHistory"
       @edit="openEdit"
+      @credentials="openCredentials"
       @delete-request="requestDeleteUser"
       @row-contextmenu="onRowContextMenu"
       @clear-search="clearSearch"
@@ -244,6 +251,9 @@ onMounted(() => fetchData())
 
   <UserFormModal :open="showModal" :editing="editingUser" :nodes="nodes" @close="showModal = false"
     @saved="() => fetchData(true)" />
+
+  <UserCredentialsModal :open="!!credentialsUser" :user="credentialsUser" :nodes="nodes"
+    @close="credentialsUser = null" @updated="() => fetchData(true)" />
 
   <TemplateBranchModal :open="showTemplateBranchModal" @close="showTemplateBranchModal = false" />
 
@@ -263,27 +273,7 @@ onMounted(() => fetchData())
     <div class="waiting-box">
       <div class="waiting-spinner"></div>
       <div class="waiting-text">{{ downloading }}</div>
-      <div class="waiting-hint">配置渲染需要一点时间，请稍候</div>
+      <div class="text-xs text-muted">配置渲染需要一点时间，请稍候</div>
     </div>
   </div>
 </template>
-
-<style scoped>
-.users-tab {
-  display: block;
-}
-.section-actions {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.plus-mark {
-  font-size: 1.1rem;
-  line-height: 1;
-}
-.waiting-hint {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-</style>

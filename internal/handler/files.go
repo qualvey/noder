@@ -403,7 +403,7 @@ func UpdateFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body map[string]interface{}
+	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return

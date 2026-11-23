@@ -18,7 +18,7 @@ var NodeProxyTypes = map[string]bool{
 	"ssh": true, "shadowtls": true,
 }
 
-func BuildMihomoEndpointProxy(ep *model.Endpoint) (map[string]interface{}, error) {
+func BuildMihomoEndpointProxy(ep *model.Endpoint) (map[string]any, error) {
 	if ep == nil || ep.Node == nil {
 		return nil, errors.New("endpoint and node are required")
 	}
@@ -53,7 +53,7 @@ func BuildMihomoEndpointProxy(ep *model.Endpoint) (map[string]interface{}, error
 		userPassword = *ep.Password
 	}
 
-	merged := map[string]interface{}{
+	merged := map[string]any{
 		"tag":            tag,
 		"node_name":      node.NodeName,
 		"protocol":       proto,
@@ -86,7 +86,7 @@ func BuildMihomoEndpointProxy(ep *model.Endpoint) (map[string]interface{}, error
 		return nil, err
 	}
 
-	proxy := map[string]interface{}{
+	proxy := map[string]any{
 		"name":   tag,
 		"type":   proto,
 		"server": node.ServerAddress,
@@ -120,7 +120,7 @@ func BuildMihomoEndpointProxy(ep *model.Endpoint) (map[string]interface{}, error
 			if node.ShortID != nil {
 				sid = *node.ShortID
 			}
-			proxy["reality-opts"] = map[string]interface{}{
+			proxy["reality-opts"] = map[string]any{
 				"public-key": pk,
 				"short-id":   sid,
 			}
@@ -150,7 +150,7 @@ func BuildMihomoEndpointProxy(ep *model.Endpoint) (map[string]interface{}, error
 	return proxy, nil
 }
 
-func BuildMihomoProxy(node *model.Node, user *model.User) (map[string]interface{}, error) {
+func BuildMihomoProxy(node *model.Node, user *model.User) (map[string]any, error) {
 	tag := node.Tag
 	if tag == "" {
 		tag = node.NodeName
@@ -171,40 +171,40 @@ func BuildMihomoProxy(node *model.Node, user *model.User) (map[string]interface{
 	})
 }
 
-func LoadMihomoTemplate() map[string]interface{} {
+func LoadMihomoTemplate() map[string]any {
 	if data, err := os.ReadFile(config.MihomoTemplatePath); err == nil && len(data) > 0 {
-		var res map[string]interface{}
+		var res map[string]any
 		if err := yaml.Unmarshal(data, &res); err == nil {
 			return res
 		}
 	}
-	return map[string]interface{}{
+	return map[string]any{
 		"mixed-port": 7890,
 		"log-level":  "info",
 		"mode":       "rule",
-		"proxies":    []interface{}{},
-		"proxy-groups": []interface{}{
-			map[string]interface{}{"name": "Proxy", "type": "select", "proxies": []interface{}{"auto"}},
-			map[string]interface{}{
-				"name": "auto", "type": "url-test", "proxies": []interface{}{},
+		"proxies":    []any{},
+		"proxy-groups": []any{
+			map[string]any{"name": "Proxy", "type": "select", "proxies": []any{"auto"}},
+			map[string]any{
+				"name": "auto", "type": "url-test", "proxies": []any{},
 				"url": "http://www.gstatic.com/generate_204", "interval": 300,
 			},
 		},
-		"rules": []interface{}{"MATCH,Proxy"},
+		"rules": []any{"MATCH,Proxy"},
 	}
 }
 
-func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.User) (map[string]interface{}, error) {
+func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
 	cfg := LoadMihomoTemplate()
 
-	var tplProxies []interface{}
-	if raw, ok := cfg["proxies"].([]interface{}); ok {
+	var tplProxies []any
+	if raw, ok := cfg["proxies"].([]any); ok {
 		tplProxies = raw
 	}
 
-	var specialProxies []map[string]interface{}
+	var specialProxies []map[string]any
 	for _, raw := range tplProxies {
-		if p, ok := raw.(map[string]interface{}); ok {
+		if p, ok := raw.(map[string]any); ok {
 			pType, _ := p["type"].(string)
 			if !NodeProxyTypes[pType] {
 				specialProxies = append(specialProxies, p)
@@ -212,7 +212,7 @@ func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.
 		}
 	}
 
-	var realProxies []map[string]interface{}
+	var realProxies []map[string]any
 	var proxyNames []string
 	for _, ep := range endpoints {
 		if ep.IsActive && ep.Node != nil && ep.Node.IsActive {
@@ -227,7 +227,7 @@ func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.
 	}
 
 	// 1. proxies: specialProxies + realProxies
-	var mergedProxies []interface{}
+	var mergedProxies []any
 	for _, p := range specialProxies {
 		mergedProxies = append(mergedProxies, p)
 	}
@@ -237,10 +237,10 @@ func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.
 	cfg["proxies"] = mergedProxies
 
 	// 2. proxy-groups
-	if groups, ok := cfg["proxy-groups"].([]interface{}); ok {
+	if groups, ok := cfg["proxy-groups"].([]any); ok {
 		groupNames := make(map[string]bool)
 		for _, raw := range groups {
-			if g, ok := raw.(map[string]interface{}); ok {
+			if g, ok := raw.(map[string]any); ok {
 				name, _ := g["name"].(string)
 				groupNames[name] = true
 			}
@@ -252,12 +252,12 @@ func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.
 		}
 
 		for _, raw := range groups {
-			if g, ok := raw.(map[string]interface{}); ok {
+			if g, ok := raw.(map[string]any); ok {
 				gname, _ := g["name"].(string)
 				gtype, _ := g["type"].(string)
 
 				var members []string
-				if rawMembers, ok := g["proxies"].([]interface{}); ok {
+				if rawMembers, ok := g["proxies"].([]any); ok {
 					for _, m := range rawMembers {
 						if str, ok := m.(string); ok {
 							if groupNames[str] || realNameSet[str] {
@@ -282,7 +282,7 @@ func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.
 					members = append([]string(nil), proxyNames...)
 				}
 
-				var memberInterfaces []interface{}
+				var memberInterfaces []any
 				for _, m := range members {
 					memberInterfaces = append(memberInterfaces, m)
 				}
@@ -294,7 +294,7 @@ func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.
 	return cfg, nil
 }
 
-func GenerateMihomoConfig(nodes []*model.Node, user *model.User) (map[string]interface{}, error) {
+func GenerateMihomoConfig(nodes []*model.Node, user *model.User) (map[string]any, error) {
 	var endpoints []*model.Endpoint
 	userUUID := user.Token
 	if user.UUID != nil && *user.UUID != "" {

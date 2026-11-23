@@ -2,7 +2,7 @@
 import { inject, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
-import type { Agent, AgentBinding, Node } from '../types'
+import type { Agent, AgentBinding, AgentDeploymentView, Node } from '../types'
 import { useFuzzySearch } from '../composables'
 import { copyText } from '../utils'
 import { ToastKey, PopoverKey } from '../injectionKeys'
@@ -26,6 +26,12 @@ const bindings = ref<AgentBinding[]>([])
 const bindingLoading = ref(false)
 const showBindingModal = ref(false)
 const selectedNodes = ref<Set<number>>(new Set())
+
+// deployments
+const deploymentAgent = ref<Agent | null>(null)
+const deployments = ref<AgentDeploymentView[]>([])
+const deploymentLoading = ref(false)
+const showDeploymentModal = ref(false)
 
 const { searchQuery, filteredItems: filteredAgents, clear: clearSearch } = useFuzzySearch(agents, (a) => [
   a.id, a.name, a.status, a.state ?? '', a.xray_status ?? '',
@@ -175,6 +181,20 @@ async function saveBindings() {
   } catch (e) { toast?.((e as Error).message, 'error') }
 }
 
+async function openDeployments(a: Agent) {
+  deploymentAgent.value = a
+  showDeploymentModal.value = true
+  deploymentLoading.value = true
+  try {
+    deployments.value = await api.agents.deployments(a.id)
+  } catch (e) {
+    toast?.((e as Error).message, 'error')
+    deployments.value = []
+  } finally {
+    deploymentLoading.value = false
+  }
+}
+
 async function copyToken(token: string) {
   const ok = await copyText(token)
   toast?.(ok ? t('agents.copied') : t('agents.copyFailed'), ok ? 'info' : 'error')
@@ -184,12 +204,12 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
 </script>
 
 <template>
-  <section class="tab-content agents-tab">
+  <section class="tab-content block">
     <div class="section-header">
       <div class="section-title">{{ t('agents.title') }}</div>
-      <div class="section-actions">
-        <div class="search-row">
-          <input v-model="searchQuery" :placeholder="t('agents.searchPlaceholder')" class="form-control search-input" />
+      <div class="flex gap-2.5 items-center flex-wrap">
+        <div class="flex gap-2 items-center flex-wrap">
+          <input v-model="searchQuery" :placeholder="t('agents.searchPlaceholder')" class="form-control w-[220px]" />
           <button v-if="searchQuery" class="btn btn-secondary btn-sm" @click="clearSearch">{{ t('agents.clear') }}</button>
         </div>
         <button class="btn btn-primary" @click="openCreate">{{ t('agents.add') }}</button>
@@ -200,9 +220,10 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
       <svg class="spinner" viewBox="0 0 24 24" fill="none"><circle class="spinner-track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="spinner-head" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"/></svg>
       <span class="loading-text">{{ t('agents.loading') }}</span>
     </div>
-    <div v-else-if="!agents.length" class="empty-state">{{ t('agents.empty') }}</div>
-    <div v-else-if="!filteredAgents.length" class="empty-state">
-      <div class="empty-icon">🔍</div><div class="empty-text">{{ t('agents.noMatch') }}</div>
+    <div v-else-if="!agents.length" class="text-center py-10 text-muted">{{ t('agents.empty') }}</div>
+    <div v-else-if="!filteredAgents.length" class="text-center py-10 text-muted">
+      <div class="text-[1.6rem] mb-2">🔍</div>
+      <div class="mb-3">{{ t('agents.noMatch') }}</div>
       <button class="btn btn-secondary btn-sm" @click="clearSearch">{{ t('agents.clearSearch') }}</button>
     </div>
 
@@ -210,35 +231,30 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
       <table class="data-table">
         <thead>
           <tr>
-            <th class="col-id">{{ t('agents.colId') }}</th>
+            <th class="min-w-40">{{ t('agents.colId') }}</th>
             <th>{{ t('agents.colName') }}</th>
-            <th class="col-narrow col-center">{{ t('agents.colStatus') }}</th>
-            <th class="col-narrow col-center">{{ t('agents.colOnline') }}</th>
-            <th class="col-heartbeat">{{ t('agents.colHeartbeat') }}</th>
-            <th class="col-narrow col-center">{{ t('agents.colBindings') }}</th>
-            <th class="col-actions col-center">{{ t('agents.colActions') }}</th>
+            <th class="w-[90px] text-center">{{ t('agents.colStatus') }}</th>
+            <th class="min-w-[150px]">{{ t('agents.colHeartbeat') }}</th>
+            <th class="w-[90px] text-center">{{ t('agents.colBindings') }}</th>
+            <th class="w-60 text-center">{{ t('agents.colActions') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="a in filteredAgents" :key="a.id">
-            <td><code class="mono-sm">{{ a.id }}</code></td>
-            <td class="cell-name">{{ a.name }}</td>
-            <td class="col-center">
-              <span class="status-badge" :class="a.status==='online'?'active':a.status==='disabled'?'inactive':''">
-                <span class="status-dot"></span>{{ a.status }}
-              </span>
+            <td><code class="text-[0.78rem]">{{ a.id }}</code></td>
+            <td class="font-semibold">{{ a.name }}</td>
+            <td class="text-center" :title="stateTitle(a)">
+              <span v-if="displayState(a) === 'online'" class="text-[var(--accent-emerald)]">{{ t('agents.online') }}</span>
+              <span v-else-if="displayState(a) === 'xray_offline'" class="text-[var(--accent-amber)] font-semibold">{{ t('agents.xrayOffline') }}</span>
+              <span v-else-if="displayState(a) === 'disabled'" class="text-muted">{{ t('agents.disabled') }}</span>
+              <span v-else class="text-muted">{{ t('agents.offline') }}</span>
             </td>
-            <td class="col-center" :title="stateTitle(a)">
-              <span v-if="displayState(a) === 'online'" class="online-text">{{ t('agents.online') }}</span>
-              <span v-else-if="displayState(a) === 'xray_offline'" class="xray-offline-text">{{ t('agents.xrayOffline') }}</span>
-              <span v-else-if="displayState(a) === 'disabled'" class="muted-text">{{ t('agents.disabled') }}</span>
-              <span v-else class="muted-text">{{ t('agents.offline') }}</span>
-            </td>
-            <td class="muted-text text-sm">{{ formatTime(a.last_heartbeat_at) }}</td>
-            <td class="col-center"><span class="badge-count">{{ a.binding_count }}</span></td>
-            <td class="col-center">
-              <div class="row-actions">
+            <td class="text-muted text-[0.78rem]">{{ formatTime(a.last_heartbeat_at) }}</td>
+            <td class="text-center"><span class="bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded-[10px] text-xs">{{ a.binding_count }}</span></td>
+            <td class="text-center">
+              <div class="flex gap-1.5 justify-center flex-wrap">
                 <button class="btn btn-secondary btn-sm" @click="openBindings(a)">{{ t('agents.bind') }}</button>
+                <button class="btn btn-secondary btn-sm" @click="openDeployments(a)">{{ t('agents.deployments') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="openEdit(a)">{{ t('agents.edit') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="rotateToken(a, $event.currentTarget as Element)">{{ t('agents.rotateToken') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="toggleStatus(a)">{{ a.status==='disabled'?t('agents.enable'):t('agents.disable') }}</button>
@@ -253,16 +269,16 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
 
   <!-- 创建/编辑 -->
   <div class="modal-overlay" :class="{active: showModal}" @mousedown.self="showModal=false">
-    <div class="modal modal-sm">
+    <div class="modal max-w-[420px]">
       <div class="modal-header">
         <div class="modal-title">{{ editingAgent ? t('agents.editTitle') : t('agents.createTitle') }}</div>
         <button class="modal-close" @click="showModal=false">&times;</button>
       </div>
-      <form @submit.prevent="submitModal" class="modal-form modal-form-padded">
+      <form @submit.prevent="submitModal" class="modal-form p-4 px-5">
         <div v-if="!editingAgent" class="form-group">
           <label>{{ t('agents.idOptionalLabel') }}</label>
           <input v-model="form.id" class="form-control" :placeholder="t('agents.idPlaceholder')" />
-          <div class="field-hint">{{ t('agents.idHint') }}</div>
+          <div class="text-[0.72rem] text-muted mt-1">{{ t('agents.idHint') }}</div>
         </div>
         <div v-else class="form-group">
           <label>{{ t('agents.idLabel') }}</label>
@@ -272,7 +288,7 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
           <label>{{ t('agents.nameLabel') }}</label>
           <input v-model="form.name" class="form-control" :placeholder="t('agents.namePlaceholder')" required maxlength="64" />
         </div>
-        <div class="modal-form-actions">
+        <div class="flex justify-end gap-2 mt-4">
           <button type="button" class="btn btn-secondary" @click="showModal=false">{{ t('agents.cancel') }}</button>
           <button type="submit" class="btn btn-primary" :disabled="creating">{{ creating ? t('agents.submitting') : t('agents.save') }}</button>
         </div>
@@ -282,16 +298,16 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
 
   <!-- Token 一次性展示 -->
   <div class="modal-overlay" :class="{active: !!tokenModal}" @mousedown.self="tokenModal=null">
-    <div class="modal modal-md">
+    <div class="modal max-w-[520px]">
       <div class="modal-header">
         <div class="modal-title">{{ t('agents.tokenOnceTitle') }}</div>
         <button class="modal-close" @click="tokenModal=null">&times;</button>
       </div>
-      <div class="modal-body-padded">
-        <div class="token-desc">{{ t('agents.tokenFor', { id: tokenModal?.id }) }}</div>
-        <code class="token-code">{{ tokenModal?.token }}</code>
-        <div class="token-hint">{{ t('agents.tokenHint') }}</div>
-        <div class="modal-form-actions">
+      <div class="p-4 px-5">
+        <div class="text-[0.85rem] mb-2">{{ t('agents.tokenFor', { id: tokenModal?.id }) }}</div>
+        <code class="block p-2.5 bg-[var(--bg-input)] rounded-lg break-all text-[0.85rem] font-mono">{{ tokenModal?.token }}</code>
+        <div class="text-xs text-muted mt-2">{{ t('agents.tokenHint') }}</div>
+        <div class="flex justify-end gap-2 mt-4">
           <button class="btn btn-secondary" @click="tokenModal=null">{{ t('agents.close') }}</button>
           <button class="btn btn-primary" @click="tokenModal && copyToken(tokenModal.token)">{{ t('agents.copyToken') }}</button>
         </div>
@@ -301,26 +317,31 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
 
   <!-- 绑定管理 -->
   <div class="modal-overlay" :class="{active: showBindingModal}" @mousedown.self="showBindingModal=false">
-    <div class="modal modal-lg-scroll">
+    <div class="modal max-w-[640px] max-h-[80vh] overflow-auto">
       <div class="modal-header">
         <div class="modal-title">{{ t('agents.bindTitle', { id: bindingAgent?.id, name: bindingAgent?.name }) }}</div>
         <button class="modal-close" @click="showBindingModal=false">&times;</button>
       </div>
-      <div class="modal-body-padded">
-        <div v-if="bindingLoading" class="loading-inline">{{ t('agents.bindLoading') }}</div>
+      <div class="p-4 px-5">
+        <div v-if="bindingLoading" class="text-center p-5 text-muted">{{ t('agents.bindLoading') }}</div>
         <div v-else>
-          <div v-if="!nodes.length" class="muted-text text-sm">{{ t('agents.bindEmpty') }}</div>
-          <div v-else class="binding-list">
-            <label v-for="n in nodes" :key="n.id" class="binding-item" :class="{ selected: selectedNodes.has(n.id) }">
+          <div v-if="!nodes.length" class="text-muted text-[0.78rem]">{{ t('agents.bindEmpty') }}</div>
+          <div v-else class="flex flex-col gap-2 max-h-[380px] overflow-auto border border-glass rounded-lg p-2.5">
+            <label
+              v-for="n in nodes"
+              :key="n.id"
+              class="flex items-center gap-2.5 p-2 rounded-md cursor-pointer"
+              :class="selectedNodes.has(n.id) ? 'bg-primary/12' : ''"
+            >
               <input type="checkbox" :checked="selectedNodes.has(n.id)" @change="toggleNodeSelect(n.id)" />
-              <div class="binding-main">
-                <div class="binding-title">{{ n.tag || n.node_name }} <span class="proto-tag">{{ n.protocol }}</span></div>
-                <div class="muted-text text-sm">{{ n.server_address }}:{{ n.server_port }} <span v-if="n.is_agentless" class="agentless-text">{{ t('agents.agentless') }}</span></div>
+              <div class="flex-1">
+                <div class="font-semibold text-[0.85rem]">{{ n.tag || n.node_name }} <span class="text-[0.7rem] px-1.5 py-px rounded bg-primary/15 text-blue-300">{{ n.protocol }}</span></div>
+                <div class="text-muted text-[0.78rem]">{{ n.server_address }}:{{ n.server_port }} <span v-if="n.is_agentless" class="text-amber-500">{{ t('agents.agentless') }}</span></div>
               </div>
-              <span v-if="selectedNodes.has(n.id)" class="bound-text">{{ t('agents.bound') }}</span>
+              <span v-if="selectedNodes.has(n.id)" class="text-primary text-[0.8rem]">{{ t('agents.bound') }}</span>
             </label>
           </div>
-          <div class="modal-form-actions">
+          <div class="flex justify-end gap-2 mt-4">
             <button class="btn btn-secondary" @click="showBindingModal=false">{{ t('agents.cancel') }}</button>
             <button class="btn btn-primary" @click="saveBindings">{{ t('agents.saveBindings') }}</button>
           </div>
@@ -328,56 +349,56 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
       </div>
     </div>
   </div>
+
+  <!-- 凭证部署观测 -->
+  <div class="modal-overlay" :class="{active: showDeploymentModal}" @mousedown.self="showDeploymentModal=false">
+    <div class="modal max-w-[980px] max-h-[80vh] overflow-auto">
+      <div class="modal-header">
+        <div class="modal-title">{{ t('agents.deploymentsTitle', { id: deploymentAgent?.id, name: deploymentAgent?.name }) }}</div>
+        <button class="modal-close" @click="showDeploymentModal=false">&times;</button>
+      </div>
+      <div class="p-4 px-5">
+        <div v-if="deploymentLoading" class="text-center p-5 text-muted">{{ t('agents.deploymentsLoading') }}</div>
+        <div v-else-if="!deployments.length" class="text-center p-5 text-muted">{{ t('agents.deploymentsEmpty') }}</div>
+        <div v-else class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>{{ t('agents.colCredential') }}</th>
+                <th>{{ t('agents.colEndpoint') }}</th>
+                <th>{{ t('agents.colDesired') }}</th>
+                <th>{{ t('agents.colApplied') }}</th>
+                <th>{{ t('agents.colStatus') }}</th>
+                <th>{{ t('agents.colSync') }}</th>
+                <th>{{ t('agents.colError') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="d in deployments" :key="`${d.credential_id}:${d.endpoint_id}:${d.agent_node_id}`">
+                <td>
+                  <div class="font-semibold text-[0.82rem]">{{ d.credential_name || d.username || d.credential_id.slice(0, 8) }}</div>
+                  <div class="text-muted text-[0.72rem] font-mono">{{ d.credential_id.slice(0, 8) }} · {{ d.credential_status }}</div>
+                </td>
+                <td>
+                  <div class="text-[0.82rem]">{{ d.endpoint_tag || ('#' + d.endpoint_id) }}</div>
+                  <div class="text-muted text-[0.72rem]">#{{ d.endpoint_id }}</div>
+                </td>
+                <td><code class="text-[0.75rem]">{{ d.desired_state }}</code></td>
+                <td><code class="text-[0.75rem]">{{ d.applied_state }}</code></td>
+                <td>
+                  <span v-if="d.online" class="text-[var(--accent-emerald)]">{{ t('agents.deploymentOnline') }}</span>
+                  <span v-else class="text-muted">{{ t('agents.deploymentOffline') }}</span>
+                  <div v-if="d.credential_status === 'revoked' && d.applied_state === 'active'" class="text-amber-500 text-[0.72rem]">revoked but active</div>
+                </td>
+                <td class="text-muted text-[0.75rem]">{{ formatTime(d.last_sync_at) }}</td>
+                <td class="text-[0.72rem] text-muted max-w-[220px] truncate" :title="d.last_error || ''">{{ d.last_error || '-' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
 
-<style scoped>
-.agents-tab { display: block; }
-.search-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.search-input { width: 220px; }
-.empty-state { text-align: center; padding: 40px; color: var(--text-muted); }
-.empty-icon { font-size: 1.6rem; margin-bottom: 8px; }
-.empty-text { margin-bottom: 12px; }
-.col-id { min-width: 160px; }
-.col-narrow { width: 90px; }
-.col-center { text-align: center; }
-.col-heartbeat { min-width: 150px; }
-.col-actions { width: 240px; }
-.mono-sm { font-size: 0.78rem; }
-.cell-name { font-weight: 600; }
-.online-text { color: var(--accent-emerald); }
-.xray-offline-text { color: var(--accent-amber); font-weight: 600; }
-.muted-text { color: var(--text-muted); }
-.text-sm { font-size: 0.78rem; }
-.badge-count { background: rgba(99,102,241,0.15); color: #a5b4fc; border: 1px solid rgba(99,102,241,0.3); padding: 2px 8px; border-radius: 10px; }
-.row-actions { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
-.modal-sm { max-width: 420px; }
-.modal-md { max-width: 520px; }
-.modal-lg-scroll { max-width: 640px; max-height: 80vh; overflow: auto; }
-.modal-form-padded { padding: 16px 20px; }
-.modal-body-padded { padding: 16px 20px; }
-.modal-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.field-hint { font-size: 0.72rem; color: var(--text-muted); margin-top: 4px; }
-.token-desc { font-size: 0.85rem; margin-bottom: 8px; }
-.token-code { display: block; padding: 10px; background: var(--bg-input); border-radius: 8px; word-break: break-all; font-size: 0.85rem; }
-.token-hint { font-size: 0.75rem; color: var(--text-muted); margin-top: 8px; }
-.loading-inline { text-align: center; padding: 20px; color: var(--text-muted); }
-.binding-list { display: flex; flex-direction: column; gap: 8px; max-height: 380px; overflow: auto; border: 1px solid var(--border-glass); border-radius: 8px; padding: 10px; }
-.binding-item { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 6px; cursor: pointer; }
-.binding-item.selected { background: rgba(59,130,246,0.12); }
-.binding-main { flex: 1; }
-.binding-title { font-weight: 600; font-size: 0.85rem; }
-.proto-tag { font-size: 0.7rem; padding: 1px 6px; border-radius: 4px; background: rgba(59,130,246,0.15); color: #93c5fd; }
-.agentless-text { color: #f59e0b; }
-.bound-text { color: var(--primary); font-size: 0.8rem; }
-.section-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:12px;flex-wrap:wrap}
-.section-title{font-weight:700;font-size:1.1rem}
-.section-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.table-container{overflow:auto;border:1px solid var(--border-glass);border-radius:12px}
-.data-table{width:100%;border-collapse:collapse;font-size:0.85rem}
-.data-table th{padding:10px 12px;text-align:left;color:var(--text-muted);font-weight:600;border-bottom:1px solid var(--border-glass);white-space:nowrap}
-.data-table td{padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.04)}
-.loading-container{display:flex;align-items:center;gap:10px;justify-content:center;padding:32px;color:var(--text-muted)}
-.spinner{width:20px;height:20px;animation:spin 0.8s linear infinite}
-.spinner-track{opacity:0.2}
-@keyframes spin{to{transform:rotate(360deg)}}
-</style>
+

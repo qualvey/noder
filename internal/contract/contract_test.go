@@ -1,9 +1,11 @@
 package contract
 
+import "maps"
+
 import "testing"
 
 func TestXHTTPRequiresVlessTLSAndSNI(t *testing.T) {
-	valid := map[string]interface{}{
+	valid := map[string]any{
 		"tag": "xhttp", "server_address": "example.com", "server_port": 443,
 		"security": "tls", "sni": "proxy.example.com", "transport_type": "xhttp",
 	}
@@ -11,13 +13,13 @@ func TestXHTTPRequiresVlessTLSAndSNI(t *testing.T) {
 		t.Fatalf("valid xhttp node rejected: %v", err)
 	}
 
-	for name, values := range map[string]map[string]interface{}{
-		"reality": func() map[string]interface{} {
+	for name, values := range map[string]map[string]any{
+		"reality": func() map[string]any {
 			copy := cloneValues(valid)
 			copy["security"] = "reality"
 			return copy
 		}(),
-		"missing sni": func() map[string]interface{} {
+		"missing sni": func() map[string]any {
 			copy := cloneValues(valid)
 			delete(copy, "sni")
 			return copy
@@ -31,10 +33,8 @@ func TestXHTTPRequiresVlessTLSAndSNI(t *testing.T) {
 	}
 }
 
-func cloneValues(values map[string]interface{}) map[string]interface{} {
-	copy := make(map[string]interface{}, len(values))
-	for key, value := range values {
-		copy[key] = value
-	}
+func cloneValues(values map[string]any) map[string]any {
+	copy := make(map[string]any, len(values))
+	maps.Copy(copy, values)
 	return copy
 }

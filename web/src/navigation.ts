@@ -1,4 +1,4 @@
-export type TabKey = 'nodes' | 'agents' | 'users' | 'files' | 'pending' | 'release-logs' | 'webhooks' | 'settings' | 'help' | 'tools'
+export type TabKey = 'nodes' | 'agents' | 'users' | 'files' | 'pending' | 'release-logs' | 'request-logs' | 'webhooks' | 'settings' | 'help' | 'tools'
 
 export const mainNavItems = [
   {
@@ -36,6 +36,12 @@ export const mainNavItems = [
     to: '/release-logs',
     labelKey: 'nav.releaseLogs',
     icon: 'release-logs',
+  },
+  {
+    key: 'request-logs',
+    to: '/request-logs',
+    labelKey: 'nav.requestLogs',
+    icon: 'request-logs',
   },
   {
     key: 'settings',

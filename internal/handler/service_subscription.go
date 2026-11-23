@@ -5,11 +5,14 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -118,6 +121,23 @@ func loadGrantByIDOrRef(ctx context.Context, id string) (*model.AccessGrant, err
 	return nil, fmt.Errorf("subscription not found")
 }
 
+var (
+	lastRevMu sync.Mutex
+	lastRevMs int64
+)
+
+func nextRevision() string {
+	lastRevMu.Lock()
+	defer lastRevMu.Unlock()
+	now := time.Now().UnixMilli()
+	if now <= lastRevMs {
+		lastRevMs++
+	} else {
+		lastRevMs = now
+	}
+	return strconv.FormatInt(lastRevMs, 10)
+}
+
 func createDesiredDeployments(ctx context.Context, credentialID string, endpointID int64, desired string) int {
 	var bindings []*model.EndpointAgentBinding
 	if err := db.DB.NewSelect().Model(&bindings).
@@ -131,7 +151,7 @@ func createDesiredDeployments(ctx context.Context, credentialID string, endpoint
 			"endpoint_id", endpointID, "desired", desired, "credential_id", credentialID)
 		return 0
 	}
-	rev := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	rev := nextRevision()
 	agentIDs := make([]string, 0, len(bindings))
 	for _, b := range bindings {
 		agentIDs = append(agentIDs, b.AgentNodeID)
@@ -217,9 +237,9 @@ func ExtendSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		// 幂等重放：返回当前快照。
-		RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+		RespondServiceJSON(w, http.StatusOK, map[string]any{
 			"code": 200, "message": "extended",
-			"data": map[string]interface{}{
+			"data": map[string]any{
 				"subscriptionId": grant.ID,
 				"newExpiresAt":   timePtrStr(grant.ExpiresAt),
 			},
@@ -249,9 +269,9 @@ func ExtendSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code": 200, "message": "extended",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"subscriptionId": grant.ID,
 			"newExpiresAt":   newExp.UTC().Format(time.RFC3339),
 		},
@@ -304,9 +324,9 @@ func QuotaSubscription(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
-			RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+			RespondServiceJSON(w, http.StatusOK, map[string]any{
 				"code": 200, "message": "quota_added",
-				"data": map[string]interface{}{
+				"data": map[string]any{
 					"subscriptionId":  grant.ID,
 					"totalQuotaBytes": grant.TrafficQuotaBytes,
 					"status":          effectiveGrantStatus(grant, now),
@@ -338,9 +358,9 @@ func QuotaSubscription(w http.ResponseWriter, r *http.Request) {
 		createDesiredDeployments(r.Context(), grant.CredentialID, grant.EndpointID, model.CredentialStatusActive)
 	}
 
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code": 200, "message": "quota_added",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"subscriptionId":  grant.ID,
 			"totalQuotaBytes": grant.TrafficQuotaBytes,
 			"status":          effectiveGrantStatus(grant, now),
@@ -365,9 +385,9 @@ func RevokeSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	if grant.Status == model.AccessGrantStatusRevoked {
-		RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+		RespondServiceJSON(w, http.StatusOK, map[string]any{
 			"code": 200, "message": "revoked",
-			"data": map[string]interface{}{
+			"data": map[string]any{
 				"subscriptionId": grant.ID,
 				"releasedAt":     now.UTC().Format(time.RFC3339),
 			},
@@ -407,11 +427,122 @@ func RevokeSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	logger.InfoContext(r.Context(), "subscription revoked", "subscription_id", grant.ID, "external_order_no", orderRef, "reason", reason, "operator", op)
 
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code": 200, "message": "revoked",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"subscriptionId": grant.ID,
 			"releasedAt":     now.UTC().Format(time.RFC3339),
+		},
+	})
+}
+
+// cancelByExternalOrderNoReq POST /api/service/subscriptions/cancel-by-external-order-no
+type cancelByExternalOrderNoReq struct {
+	ExternalOrderNo *string `json:"externalOrderNo"`
+	Reason          *string `json:"reason"`
+}
+
+// CancelByExternalOrderNo 按 Mall 业务单号撤销订阅（幂等）。
+// Mall 退款链路在尚未拿到 subscriptionId 时使用：通过 externalOrderNo 反查
+// access_grants.external_ref（provision 已落库并建唯一索引），将待采购/未交付
+// 订阅标记 revoked，撤销凭证并下发撤销期望部署，释放占用的凭证与 Agent 出口资源。
+// 相同 externalOrderNo 重复调用返回原撤销快照，不二次释放、不报 400/500；
+// 找不到该业务单（从未存在或已被清理）返回 200 + not_found，Mall 可忽略。
+func CancelByExternalOrderNo(w http.ResponseWriter, r *http.Request) {
+	var req cancelByExternalOrderNoReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		RespondServiceError(w, http.StatusBadRequest, "Invalid JSON body")
+		return
+	}
+	externalOrderNo := strings.TrimSpace(strVal(req.ExternalOrderNo))
+	if externalOrderNo == "" {
+		RespondServiceCodedError(w, http.StatusBadRequest, 40001, "INVALID_ARGUMENT", "externalOrderNo is required")
+		return
+	}
+	if len(externalOrderNo) > 128 {
+		RespondServiceCodedError(w, http.StatusBadRequest, 40001, "INVALID_ARGUMENT", "externalOrderNo/max128")
+		return
+	}
+
+	var grant model.AccessGrant
+	if err := db.DB.NewSelect().Model(&grant).
+		Where("access_grant.external_ref = ?", externalOrderNo).Scan(r.Context()); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// 未找到：从未存在或已被清理，Mall 可忽略，不视为错误。
+			RespondServiceJSON(w, http.StatusOK, map[string]any{
+				"code": 200, "message": "not_found",
+				"data": map[string]any{
+					"externalOrderNo": externalOrderNo,
+					"subscriptionId":  "",
+					"status":          "not_found",
+					"releasedAt":      "",
+				},
+			})
+			return
+		}
+		logger.ErrorContext(r.Context(), "cancel by external order no: lookup failed",
+			"external_order_no", externalOrderNo, "error", err)
+		RespondServiceError(w, http.StatusInternalServerError, "failed to query subscription")
+		return
+	}
+
+	now := time.Now().UTC()
+	if grant.Status == model.AccessGrantStatusRevoked {
+		// 幂等重放：返回原撤销快照，不二次释放资源、不报错。
+		RespondServiceJSON(w, http.StatusOK, map[string]any{
+			"code": 200, "message": "already_cancelled",
+			"data": map[string]any{
+				"externalOrderNo": externalOrderNo,
+				"subscriptionId":  grant.ID,
+				"status":          "cancelled",
+				"releasedAt":      grant.UpdatedAt.UTC().Format(time.RFC3339),
+			},
+		})
+		return
+	}
+
+	reason := ""
+	if req.Reason != nil {
+		reason = strings.TrimSpace(*req.Reason)
+	}
+
+	// 标记订阅撤销（DB 规范态为 revoked，对外语义为 cancelled）。
+	if _, err := db.DB.NewUpdate().Model(&grant).
+		Set("status = ?", model.AccessGrantStatusRevoked).
+		Set("updated_at = ?", now).
+		WherePK().Exec(r.Context()); err != nil {
+		logger.ErrorContext(r.Context(), "cancel by external order no: revoke grant failed",
+			"external_order_no", externalOrderNo, "subscription_id", grant.ID, "error", err)
+		RespondServiceError(w, http.StatusInternalServerError, "failed to cancel subscription")
+		return
+	}
+	// 撤销凭证，释放凭证层面的占用资源。
+	if _, err := db.DB.NewUpdate().Model((*model.Credential)(nil)).
+		Set("status = ?", model.CredentialStatusRevoked).
+		Set("revoked_at = ?", now).
+		Set("updated_at = ?", now).
+		Where("id = ?", grant.CredentialID).Exec(r.Context()); err != nil {
+		logger.ErrorContext(r.Context(), "cancel by external order no: revoke credential failed",
+			"external_order_no", externalOrderNo, "subscription_id", grant.ID,
+			"credential_id", grant.CredentialID, "error", err)
+		RespondServiceError(w, http.StatusInternalServerError, "failed to revoke credential")
+		return
+	}
+	// 下发撤销期望部署，让已连接 Agent 从出口移除用户（互斥资源释放）。
+	createDesiredDeployments(r.Context(), grant.CredentialID, grant.EndpointID, model.CredentialStatusRevoked)
+	orderRef := strVal(grant.ExternalRef)
+	logger.InfoContext(r.Context(), "subscription cancelled by external order no",
+		"external_order_no", externalOrderNo, "subscription_id", grant.ID,
+		"external_ref", orderRef, "credential_id", grant.CredentialID,
+		"endpoint_id", grant.EndpointID, "reason", reason)
+
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
+		"code": 200, "message": "cancelled",
+		"data": map[string]any{
+			"externalOrderNo": externalOrderNo,
+			"subscriptionId":  grant.ID,
+			"status":          "cancelled",
+			"releasedAt":      now.UTC().Format(time.RFC3339),
 		},
 	})
 }

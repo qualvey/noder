@@ -22,7 +22,7 @@ func TestSpec_V3_Provision_ZeroBinding_FailedEvent(t *testing.T) {
 	if _, err := db.DB.NewInsert().Model(node).Exec(t.Context()); err != nil {
 		t.Fatalf("insert node: %v", err)
 	}
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"externalUserId": "spec_u_zero", "externalOrderNo": "spec_ord_zero",
 		"endpointId": code, "planType": "exclusive", "durationDays": 30, "trafficLimitBytes": 1073741824,
 	})

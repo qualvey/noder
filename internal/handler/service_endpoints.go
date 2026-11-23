@@ -92,7 +92,7 @@ func ListServiceEndpoints(w http.ResponseWriter, r *http.Request) {
 
 	// This endpoint's contract uses code=200 in the JSON envelope, matching
 	// the published Mall-facing response example.
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code": 200,
 		"data": endpoints,
 	})

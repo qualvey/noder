@@ -43,7 +43,7 @@ func pipelineForType(templateType string) templatePipeline {
 	return singboxPipeline()
 }
 
-func yamlDump(value interface{}) string {
+func yamlDump(value any) string {
 	data, err := yaml.Marshal(value)
 	if err != nil {
 		return ""
@@ -51,7 +51,7 @@ func yamlDump(value interface{}) string {
 	return strings.TrimRight(string(data), "\n")
 }
 
-func jsonIndent(value interface{}) string {
+func jsonIndent(value any) string {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return ""
@@ -93,9 +93,9 @@ func commonTemplateContext(user *model.User, activeEndpoints []*model.Endpoint, 
 		pwdStr = *activeEndpoints[0].Password
 	}
 
-	nodeMeta := make([]map[string]interface{}, 0, len(activeEndpoints))
+	nodeMeta := make([]map[string]any, 0, len(activeEndpoints))
 	for _, ep := range activeEndpoints {
-		nodeMeta = append(nodeMeta, map[string]interface{}{
+		nodeMeta = append(nodeMeta, map[string]any{
 			"tag":         ep.Tag,
 			"node_name":   ep.Node.NodeName,
 			"protocol":    ep.Node.Protocol,
@@ -115,7 +115,7 @@ func commonTemplateContext(user *model.User, activeEndpoints []*model.Endpoint, 
 	}
 	if includeMihomo {
 		if mhBytes, err := mihomo.BuildMihomoConfigYAMLFromEndpoints(activeEndpoints, user); err == nil {
-			var mhObj map[string]interface{}
+			var mhObj map[string]any
 			_ = yaml.Unmarshal(mhBytes, &mhObj)
 			if proxies, ok := mhObj["proxies"]; ok {
 				ctx["mihomo_proxies_yaml"] = yamlDump(proxies)
@@ -136,7 +136,7 @@ func buildSingboxTemplateContext(user *model.User, endpoints []*model.Endpoint, 
 	activeEndpoints := activeEndpointsForSingbox(endpoints)
 	ctx := commonTemplateContext(user, activeEndpoints, includeMihomo)
 
-	var outbounds []map[string]interface{}
+	var outbounds []map[string]any
 	for _, ep := range activeEndpoints {
 		if outbound, err := singbox.BuildSingboxEndpointOutbound(ep); err == nil {
 			outbounds = append(outbounds, outbound)
@@ -157,7 +157,7 @@ func buildXrayTemplateContext(user *model.User, endpoints []*model.Endpoint, inc
 	activeEndpoints := activeEndpointsForXray(endpoints)
 	ctx := commonTemplateContext(user, activeEndpoints, includeMihomo)
 
-	var outbounds []map[string]interface{}
+	var outbounds []map[string]any
 	for _, ep := range activeEndpoints {
 		if outbound, err := xray.BuildXrayEndpointOutbound(ep); err == nil {
 			outbounds = append(outbounds, outbound)

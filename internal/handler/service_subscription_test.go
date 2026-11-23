@@ -18,7 +18,7 @@ import (
 	"noder/internal/model"
 )
 
-func doService(t *testing.T, r *chi.Mux, method, path string, body interface{}) *httptest.ResponseRecorder {
+func doService(t *testing.T, r *chi.Mux, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
@@ -34,7 +34,7 @@ func doService(t *testing.T, r *chi.Mux, method, path string, body interface{}) 
 
 // doAdmin 调用 Noder 控制台运维接口（X-Admin-Token）。交付动作已从
 // /api/service 契约移除，只应通过这里触发。
-func doAdmin(t *testing.T, r *chi.Mux, method, path string, body interface{}) *httptest.ResponseRecorder {
+func doAdmin(t *testing.T, r *chi.Mux, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
@@ -48,14 +48,14 @@ func doAdmin(t *testing.T, r *chi.Mux, method, path string, body interface{}) *h
 	return w
 }
 
-func decodeData(t *testing.T, w *httptest.ResponseRecorder) map[string]interface{} {
+func decodeData(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
-	var resp map[string]interface{}
+	var resp map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("invalid JSON response %d: %s", w.Code, w.Body.String())
 	}
-	data, _ := resp["data"].(map[string]interface{})
-	return map[string]interface{}{"code": resp["code"], "message": resp["message"], "data": data, "error": resp["error"]}
+	data, _ := resp["data"].(map[string]any)
+	return map[string]any{"code": resp["code"], "message": resp["message"], "data": data, "error": resp["error"]}
 }
 
 func seedV3Node(t *testing.T, tag, code, protocol string) *model.Node {
@@ -79,8 +79,8 @@ func seedV3Binding(t *testing.T, nodeID int64) {
 	_, _ = db.DB.NewInsert().Model(&model.EndpointAgentBinding{EndpointID: nodeID, AgentNodeID: agent.ID, Status: "active"}).Exec(context.Background())
 }
 
-func provisionBody(orderNo, code string) map[string]interface{} {
-	return map[string]interface{}{
+func provisionBody(orderNo, code string) map[string]any {
+	return map[string]any{
 		"externalUserId":    "mall_u_v3",
 		"externalOrderNo":   orderNo,
 		"endpointId":        code,
@@ -120,7 +120,7 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	if got["code"] != float64(202) || got["message"] != "provisioning_accepted" {
 		t.Fatalf("bad provision envelope: %s", w.Body.String())
 	}
-	data := got["data"].(map[string]interface{})
+	data := got["data"].(map[string]any)
 	subID := data["subscriptionId"].(string)
 	if data["status"] != "pending" || data["externalOrderNo"] != "ORD-v3-001" {
 		t.Fatalf("bad provision data: %v", data)
@@ -150,7 +150,7 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 		t.Fatalf("replay status=%d body=%s", w.Code, w.Body.String())
 	}
 	got = decodeData(t, w)
-	if got["message"] != "already_provisioned" || got["data"].(map[string]interface{})["subscriptionId"] != subID {
+	if got["message"] != "already_provisioned" || got["data"].(map[string]any)["subscriptionId"] != subID {
 		t.Fatalf("bad replay: %s", w.Body.String())
 	}
 	n, _ := db.DB.NewSelect().Model((*model.AccessGrant)(nil)).Where("external_ref = ?", "ORD-v3-001").Count(ctx)
@@ -163,7 +163,7 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision #2 status=%d %s", w.Code, w.Body.String())
 	}
-	subID2 := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID2 := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	var g2 model.AccessGrant
 	_ = db.DB.NewSelect().Model(&g2).Where("id = ?", subID2).Scan(ctx)
 	if g2.TagOverride == nil || *g2.TagOverride != "US-LA-Vless-01 #2" {
@@ -171,7 +171,7 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	}
 
 	// 4. deliver → 200，grant/credential active，startsAt 落库，delivered 事件入队
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]interface{}{})
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("deliver status=%d %s", w.Code, w.Body.String())
 	}
@@ -187,7 +187,7 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("expected 1 delivered event, got %d", len(evs))
 	}
-	var payload map[string]interface{}
+	var payload map[string]any
 	_ = json.Unmarshal([]byte(evs[0].Payload), &payload)
 	if payload["externalOrderNo"] != "ORD-v3-001" || payload["nodeTitle"] != "US-LA-Vless-01" {
 		t.Fatalf("bad delivered payload: %s", evs[0].Payload)
@@ -202,7 +202,7 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 		t.Fatalf("delivered payload missing subUrlLegacy compat: %s", evs[0].Payload)
 	}
 	// 重复 deliver 幂等
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]interface{}{})
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("repeat deliver status=%d", w.Code)
 	}
@@ -210,7 +210,7 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	// 5. extend → newExpiresAt = old + 10d；重放同单号返回同一快照
 	oldExp := *g.ExpiresAt
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
-		map[string]interface{}{"durationDays": 10, "externalOrderNo": "ORD-v3-renew-01"})
+		map[string]any{"durationDays": 10, "externalOrderNo": "ORD-v3-renew-01"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("extend status=%d %s", w.Code, w.Body.String())
 	}
@@ -218,14 +218,14 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	if got["message"] != "extended" {
 		t.Fatalf("bad extend: %s", w.Body.String())
 	}
-	newExpStr := got["data"].(map[string]interface{})["newExpiresAt"].(string)
+	newExpStr := got["data"].(map[string]any)["newExpiresAt"].(string)
 	newExp, _ := time.Parse(time.RFC3339, newExpStr)
 	if newExp.Sub(oldExp) < 10*24*time.Hour-time.Minute || newExp.Sub(oldExp) > 10*24*time.Hour+time.Minute {
 		t.Fatalf("expected +10d, old=%v new=%v", oldExp, newExp)
 	}
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
-		map[string]interface{}{"durationDays": 10, "externalOrderNo": "ORD-v3-renew-01"})
-	if v := decodeData(t, w)["data"].(map[string]interface{})["newExpiresAt"]; v != newExpStr {
+		map[string]any{"durationDays": 10, "externalOrderNo": "ORD-v3-renew-01"})
+	if v := decodeData(t, w)["data"].(map[string]any)["newExpiresAt"]; v != newExpStr {
 		t.Fatalf("extend replay changed expires: %v vs %v", v, newExpStr)
 	}
 
@@ -234,7 +234,7 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	_, _ = db.DB.NewUpdate().Model((*model.AccessGrant)(nil)).
 		Set("expires_at = ?", past).Set("traffic_used_bytes = ?", 5000).Where("id = ?", subID).Exec(ctx)
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
-		map[string]interface{}{"durationDays": 30, "externalOrderNo": "ORD-v3-renew-02"})
+		map[string]any{"durationDays": 30, "externalOrderNo": "ORD-v3-renew-02"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("extend expired status=%d %s", w.Code, w.Body.String())
 	}
@@ -247,14 +247,14 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	_, _ = db.DB.NewUpdate().Model((*model.AccessGrant)(nil)).
 		Set("traffic_used_bytes = traffic_quota_bytes").Where("id = ?", subID).Exec(ctx)
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
-		map[string]interface{}{"durationDays": 30, "externalOrderNo": "ORD-v3-renew-03"})
+		map[string]any{"durationDays": 30, "externalOrderNo": "ORD-v3-renew-03"})
 	if w.Code != http.StatusConflict {
 		t.Fatalf("extend exhausted should 409, got %d %s", w.Code, w.Body.String())
 	}
 	// quota 解封
 	before := g.TrafficQuotaBytes
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/quota",
-		map[string]interface{}{"addTrafficBytes": 10737418240, "resetExhaustedStatus": true, "externalOrderNo": "ORD-v3-topup-01"})
+		map[string]any{"addTrafficBytes": 10737418240, "resetExhaustedStatus": true, "externalOrderNo": "ORD-v3-topup-01"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("quota status=%d %s", w.Code, w.Body.String())
 	}
@@ -262,43 +262,43 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	if got["message"] != "quota_added" {
 		t.Fatalf("bad quota: %s", w.Body.String())
 	}
-	if total := got["data"].(map[string]interface{})["totalQuotaBytes"].(float64); int64(total) != before+10737418240 {
+	if total := got["data"].(map[string]any)["totalQuotaBytes"].(float64); int64(total) != before+10737418240 {
 		t.Fatalf("quota not accumulated: %v", got["data"])
 	}
 	// quota 重放不二次累加
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/quota",
-		map[string]interface{}{"addTrafficBytes": 10737418240, "resetExhaustedStatus": true, "externalOrderNo": "ORD-v3-topup-01"})
-	if v := decodeData(t, w)["data"].(map[string]interface{})["totalQuotaBytes"].(float64); int64(v) != before+10737418240 {
+		map[string]any{"addTrafficBytes": 10737418240, "resetExhaustedStatus": true, "externalOrderNo": "ORD-v3-topup-01"})
+	if v := decodeData(t, w)["data"].(map[string]any)["totalQuotaBytes"].(float64); int64(v) != before+10737418240 {
 		t.Fatalf("quota replay double-added: %v", v)
 	}
 
 	// 8. revoke → 200 releasedAt；重放 200；revoke 后 extend/quota 均 40901
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/revoke",
-		map[string]interface{}{"reason": "user_self_refund", "operator": "system_auto"})
+		map[string]any{"reason": "user_self_refund", "operator": "system_auto"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("revoke status=%d %s", w.Code, w.Body.String())
 	}
 	got = decodeData(t, w)
-	if got["message"] != "revoked" || got["data"].(map[string]interface{})["releasedAt"] == "" {
+	if got["message"] != "revoked" || got["data"].(map[string]any)["releasedAt"] == "" {
 		t.Fatalf("bad revoke: %s", w.Body.String())
 	}
-	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/revoke", map[string]interface{}{})
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/revoke", map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("repeat revoke status=%d", w.Code)
 	}
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/extend",
-		map[string]interface{}{"durationDays": 1, "externalOrderNo": "ORD-v3-renew-99"})
+		map[string]any{"durationDays": 1, "externalOrderNo": "ORD-v3-renew-99"})
 	if w.Code != http.StatusConflict {
 		t.Fatalf("extend revoked should 409, got %d", w.Code)
 	}
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/quota",
-		map[string]interface{}{"addTrafficBytes": 1, "resetExhaustedStatus": false})
+		map[string]any{"addTrafficBytes": 1, "resetExhaustedStatus": false})
 	if w.Code != http.StatusConflict {
 		t.Fatalf("quota revoked should 409, got %d", w.Code)
 	}
 
 	// 9. 错误码
-	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{"externalUserId": "x"})
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]any{"externalUserId": "x"})
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("provision missing fields should 400, got %d", w.Code)
 	}
@@ -313,17 +313,17 @@ func TestV3ProvisionDeliverExtendQuotaRevoke(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("provision bad planType should 400, got %d", w.Code)
 	}
-	w = doService(t, r, "POST", "/api/service/subscriptions/no-such-id/revoke", map[string]interface{}{})
+	w = doService(t, r, "POST", "/api/service/subscriptions/no-such-id/revoke", map[string]any{})
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("revoke unknown should 404, got %d", w.Code)
 	}
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID2+"/quota",
-		map[string]interface{}{"addTrafficBytes": 0, "resetExhaustedStatus": false})
+		map[string]any{"addTrafficBytes": 0, "resetExhaustedStatus": false})
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("quota delta 0 should 400, got %d", w.Code)
 	}
 	// 按 externalOrderNo 回查式调用（双键兼容）
-	w = doService(t, r, "POST", "/api/service/subscriptions/ORD-v3-002/revoke", map[string]interface{}{"reason": "t"})
+	w = doService(t, r, "POST", "/api/service/subscriptions/ORD-v3-002/revoke", map[string]any{"reason": "t"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("revoke by orderNo should 200, got %d %s", w.Code, w.Body.String())
 	}
@@ -335,7 +335,7 @@ func TestV3ProvisionOnDemandPendingProcurement(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. 吃空单：endpointId:"" + onDemand:true → 202 pending_procurement，不部署、无事件。
-	w := doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]any{
 		"externalUserId": "mall_u_od", "externalOrderNo": "ORD-od-001",
 		"endpointId": "", "onDemand": true,
 		"planType": "exclusive", "durationDays": 30, "trafficLimitBytes": 107374182400,
@@ -345,7 +345,7 @@ func TestV3ProvisionOnDemandPendingProcurement(t *testing.T) {
 		t.Fatalf("ondemand provision status=%d body=%s", w.Code, w.Body.String())
 	}
 	got := decodeData(t, w)
-	data := got["data"].(map[string]interface{})
+	data := got["data"].(map[string]any)
 	if data["status"] != model.AccessGrantStatusPendingProcurement {
 		t.Fatalf("want pending_procurement, got %v", data)
 	}
@@ -374,7 +374,7 @@ func TestV3ProvisionOnDemandPendingProcurement(t *testing.T) {
 	}
 
 	// 2. 幂等重放 → 200 already_provisioned，同 ID。
-	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]any{
 		"externalUserId": "mall_u_od", "externalOrderNo": "ORD-od-001",
 		"endpointId": "", "onDemand": true,
 		"planType": "exclusive", "durationDays": 30, "trafficLimitBytes": 107374182400,
@@ -382,12 +382,12 @@ func TestV3ProvisionOnDemandPendingProcurement(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("ondemand replay status=%d %s", w.Code, w.Body.String())
 	}
-	if v := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"]; v != subID {
+	if v := decodeData(t, w)["data"].(map[string]any)["subscriptionId"]; v != subID {
 		t.Fatalf("replay changed sub: %v vs %v", v, subID)
 	}
 
 	// 3. 空 endpoint 不带 onDemand → 仍 400（去人肉桥只认 onDemand）。
-	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]any{
 		"externalUserId": "mall_u_od", "externalOrderNo": "ORD-od-002",
 		"planType": "exclusive", "durationDays": 30, "trafficLimitBytes": 0,
 	})
@@ -396,7 +396,7 @@ func TestV3ProvisionOnDemandPendingProcurement(t *testing.T) {
 	}
 
 	// 4. 空单直接放行 → 409（必须先内转交付绑定端点）。
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]interface{}{})
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]any{})
 	if w.Code != http.StatusConflict {
 		t.Fatalf("deliver pending_procurement should 409, got %d %s", w.Code, w.Body.String())
 	}
@@ -404,7 +404,7 @@ func TestV3ProvisionOnDemandPendingProcurement(t *testing.T) {
 	// 5. 内转交付：deliver-to-order 绑定端点后 active + delivered 事件。
 	node := seedV3Node(t, "OD-UK-01", "ep-od-uk-01", "vless")
 	seedV3Binding(t, node.ID)
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 		"externalOrderNo": "ORD-od-001", "externalUserId": "mall_u_od",
 		"endpointId": "ep-od-uk-01",
 	})
@@ -419,7 +419,7 @@ func TestV3ProvisionOnDemandPendingProcurement(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("expected 1 delivered event after bind, got %d", len(evs))
 	}
-	var payload map[string]interface{}
+	var payload map[string]any
 	_ = json.Unmarshal([]byte(evs[0].Payload), &payload)
 	if payload["subscriptionId"] != subID || payload["externalOrderNo"] != "ORD-od-001" {
 		t.Fatalf("bad delivered payload: %s", evs[0].Payload)
@@ -444,13 +444,13 @@ func TestV3ProvisionSocksInstantDeliver(t *testing.T) {
 	s5 := &model.Node{
 		Tag: "US-Socks-01", NodeName: "US-Socks-01", Protocol: "socks5",
 		ServerAddress: "198.51.100.99", ServerPort: 1080, Country: &country,
-		EndpointCode: strPtr("ep-socks-us-01"), IsActive: true, Status: "active",
+		EndpointCode: new("ep-socks-us-01"), IsActive: true, Status: "active",
 	}
 	if _, err := db.DB.NewInsert().Model(s5).Exec(ctx); err != nil {
 		t.Fatalf("insert socks node: %v", err)
 	}
 
-	w := doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]any{
 		"externalUserId": "mall_u_socks", "externalOrderNo": "ORD-socks-001",
 		"endpointId": "ep-socks-us-01", "planType": "light_share",
 		"durationDays": 30, "trafficLimitBytes": 0,
@@ -458,7 +458,7 @@ func TestV3ProvisionSocksInstantDeliver(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision socks status=%d %s", w.Code, w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	var g model.AccessGrant
 	_ = db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx)
 	if g.Status != "active" || g.StartsAt == nil {
@@ -489,7 +489,7 @@ func TestV3ProvisionNoBindingFailedEvent(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision status=%d %s", w.Code, w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	evs := webhookEvents(t, subID, WebhookProvisionFailed)
 	if len(evs) != 1 {
 		t.Fatalf("expected provision_failed event, got %d", len(evs))
@@ -511,7 +511,7 @@ func TestV3AgentAppliedTriggersDelivered(t *testing.T) {
 	_, _ = db.DB.NewInsert().Model(&model.EndpointAgentBinding{EndpointID: node.ID, AgentNodeID: "ag_ap_01", Status: "active"}).Exec(ctx)
 
 	w := doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-ap-001", "ep-hk-ap-01"))
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	var g model.AccessGrant
 	_ = db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx)
 	var dep model.CredentialDeployment
@@ -520,7 +520,7 @@ func TestV3AgentAppliedTriggersDelivered(t *testing.T) {
 	}
 
 	// Agent 上报 applied=active（同 revision）
-	reportBody := map[string]interface{}{"items": []map[string]interface{}{
+	reportBody := map[string]any{"items": []map[string]any{
 		{"credential_id": g.CredentialID, "endpoint_id": node.ID, "applied_state": "active", "revision": dep.Revision},
 	}}
 	body, _ := json.Marshal(reportBody)
@@ -538,5 +538,104 @@ func TestV3AgentAppliedTriggersDelivered(t *testing.T) {
 	}
 	if len(webhookEvents(t, subID, WebhookDelivered)) != 1 {
 		t.Fatalf("expected delivered event after applied")
+	}
+}
+
+func TestV3CancelByExternalOrderNo(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	node := seedV3Node(t, "US-CA-01", "ep-us-ca-01", "vless")
+	seedV3Binding(t, node.ID)
+
+	// 1. provision → pending，externalOrderNo 已关联（item 2：provision 须落库业务单号）。
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-cancel-001", "ep-us-ca-01"))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("provision status=%d %s", w.Code, w.Body.String())
+	}
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
+	var g model.AccessGrant
+	if err := db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx); err != nil {
+		t.Fatalf("grant not found: %v", err)
+	}
+	if strVal(g.ExternalRef) != "ORD-cancel-001" {
+		t.Fatalf("external_ref should be provision orderNo, got %v", g.ExternalRef)
+	}
+
+	// 2. 首次撤销 → 200 cancelled，凭证与部署期望均被撤销。
+	w = doService(t, r, "POST", "/api/service/subscriptions/cancel-by-external-order-no", map[string]any{
+		"externalOrderNo": "ORD-cancel-001",
+		"reason":          "buyer_refund",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("cancel status=%d %s", w.Code, w.Body.String())
+	}
+	got := decodeData(t, w)
+	if got["code"] != float64(200) || got["message"] != "cancelled" {
+		t.Fatalf("bad cancel envelope: %s", w.Body.String())
+	}
+	data := got["data"].(map[string]any)
+	if data["externalOrderNo"] != "ORD-cancel-001" || data["subscriptionId"] != subID ||
+		data["status"] != "cancelled" || data["releasedAt"] == "" {
+		t.Fatalf("bad cancel data: %v", data)
+	}
+	if err := db.DB.NewSelect().Model(&g).Where("id = ?", subID).Scan(ctx); err != nil {
+		t.Fatalf("grant not found after cancel: %v", err)
+	}
+	if g.Status != model.AccessGrantStatusRevoked {
+		t.Fatalf("grant should be revoked after cancel, got %s", g.Status)
+	}
+	var cred model.Credential
+	if err := db.DB.NewSelect().Model(&cred).Where("id = ?", g.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("credential not found: %v", err)
+	}
+	if cred.Status != model.CredentialStatusRevoked {
+		t.Fatalf("credential should be revoked, got %s", cred.Status)
+	}
+	var dep model.CredentialDeployment
+	if err := db.DB.NewSelect().Model(&dep).Where("credential_id = ? AND endpoint_id = ?", g.CredentialID, g.EndpointID).Scan(ctx); err != nil {
+		t.Fatalf("revoked deployment not created: %v", err)
+	}
+	if dep.DesiredState != model.CredentialStatusRevoked {
+		t.Fatalf("deployment desired_state should be revoked, got %s", dep.DesiredState)
+	}
+
+	// 3. 幂等重放 → 200 already_cancelled，同一 subscriptionId，不二次释放、不报错。
+	w = doService(t, r, "POST", "/api/service/subscriptions/cancel-by-external-order-no", map[string]any{
+		"externalOrderNo": "ORD-cancel-001",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("replay cancel status=%d %s", w.Code, w.Body.String())
+	}
+	got = decodeData(t, w)
+	if got["code"] != float64(200) || got["message"] != "already_cancelled" {
+		t.Fatalf("bad replay envelope: %s", w.Body.String())
+	}
+	data = got["data"].(map[string]any)
+	if data["subscriptionId"] != subID || data["status"] != "cancelled" || data["releasedAt"] == "" {
+		t.Fatalf("bad replay data: %v", data)
+	}
+
+	// 4. 找不到业务单 → 200 not_found，Mall 可忽略。
+	w = doService(t, r, "POST", "/api/service/subscriptions/cancel-by-external-order-no", map[string]any{
+		"externalOrderNo": "ORD-never-exists",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("missing cancel status=%d %s", w.Code, w.Body.String())
+	}
+	got = decodeData(t, w)
+	if got["code"] != float64(200) || got["message"] != "not_found" {
+		t.Fatalf("bad not_found envelope: %s", w.Body.String())
+	}
+	data = got["data"].(map[string]any)
+	if data["subscriptionId"] != "" || data["status"] != "not_found" {
+		t.Fatalf("bad not_found data: %v", data)
+	}
+
+	// 5. 缺 externalOrderNo → 400。
+	w = doService(t, r, "POST", "/api/service/subscriptions/cancel-by-external-order-no", map[string]any{"reason": "x"})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("missing externalOrderNo should 400, got %d %s", w.Code, w.Body.String())
 	}
 }

@@ -180,7 +180,7 @@ func TestAgentBindingFlow(t *testing.T) {
 	}
 
 	// bind via agent perspective
-	bindBody, _ := json.Marshal(map[string]interface{}{"endpoint_id": node.ID})
+	bindBody, _ := json.Marshal(map[string]any{"endpoint_id": node.ID})
 	reqBind := httptest.NewRequest("POST", "/api/agents/ag_test_01/bindings", bytes.NewReader(bindBody))
 	reqBind.Header.Set("X-Admin-Token", "admin-secret")
 	reqBind.Header.Set("Content-Type", "application/json")
@@ -259,7 +259,7 @@ func TestAgentBindingFlow(t *testing.T) {
 	if _, err := db.DB.NewInsert().Model(node2).Exec(t.Context()); err != nil {
 		t.Fatalf("insert node2 %v", err)
 	}
-	batchBind, _ := json.Marshal(map[string]interface{}{"endpoint_ids": []int64{node.ID, node2.ID}})
+	batchBind, _ := json.Marshal(map[string]any{"endpoint_ids": []int64{node.ID, node2.ID}})
 	reqBatch := httptest.NewRequest("POST", "/api/agents/ag_test_02/bindings", bytes.NewReader(batchBind))
 	reqBatch.Header.Set("X-Admin-Token", "admin-secret")
 	reqBatch.Header.Set("Content-Type", "application/json")
@@ -283,12 +283,12 @@ func TestAgentTopologyConfigRevision(t *testing.T) {
 	defer cleanup()
 
 	// 1. Create agent with topology_config
-	topo := map[string]interface{}{
-		"inbounds": []map[string]interface{}{
+	topo := map[string]any{
+		"inbounds": []map[string]any{
 			{"tag": "in-443", "protocol": "vless", "port": 443},
 		},
 	}
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"name":            "TopoAgent",
 		"topology_config": topo,
 	})
@@ -326,12 +326,12 @@ func TestAgentTopologyConfigRevision(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	// 2. Update agent with modified topology_config
-	topo2 := map[string]interface{}{
-		"inbounds": []map[string]interface{}{
+	topo2 := map[string]any{
+		"inbounds": []map[string]any{
 			{"tag": "in-8443", "protocol": "trojan", "port": 8443},
 		},
 	}
-	updBody, _ := json.Marshal(map[string]interface{}{
+	updBody, _ := json.Marshal(map[string]any{
 		"topology_config": topo2,
 	})
 	reqUpd := httptest.NewRequest("PUT", "/api/agents/"+agentID, bytes.NewReader(updBody))
@@ -433,4 +433,3 @@ func TestEndpointMultiAgentGate(t *testing.T) {
 		t.Fatalf("second bind after enable expected 200 got %d", code)
 	}
 }
-

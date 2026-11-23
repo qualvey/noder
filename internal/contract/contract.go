@@ -3,6 +3,7 @@ package contract
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -53,10 +54,8 @@ func NormalizeTransportType(value string) string {
 	if value == "direct" {
 		return value
 	}
-	for _, supported := range TransportTypes {
-		if value == supported {
-			return value
-		}
+	if slices.Contains(TransportTypes, value) {
+		return value
 	}
 	return "direct"
 }
@@ -113,7 +112,7 @@ func GetContract(protocol string) (*NodeContract, error) {
 	return contract, nil
 }
 
-func isEmpty(v interface{}) bool {
+func isEmpty(v any) bool {
 	if v == nil {
 		return true
 	}
@@ -127,7 +126,7 @@ func isEmpty(v interface{}) bool {
 	}
 }
 
-func getString(values map[string]interface{}, key string) (string, bool) {
+func getString(values map[string]any, key string) (string, bool) {
 	v, ok := values[key]
 	if !ok || v == nil {
 		return "", false
@@ -145,7 +144,7 @@ func getString(values map[string]interface{}, key string) (string, bool) {
 	}
 }
 
-func ValidateNodeContract(values map[string]interface{}, protocol string, nodeLevel bool) error {
+func ValidateNodeContract(values map[string]any, protocol string, nodeLevel bool) error {
 	contract, err := GetContract(protocol)
 	if err != nil {
 		return err
@@ -187,7 +186,7 @@ func ValidateNodeContract(values map[string]interface{}, protocol string, nodeLe
 	for field, mustBe := range contract.Fixed {
 		valStr, exists := getString(values, field)
 		if !exists || strings.ToLower(valStr) != mustBe {
-			var currVal interface{}
+			var currVal any
 			if exists {
 				currVal = valStr
 			}

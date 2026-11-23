@@ -130,9 +130,9 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 	var existing model.AccessGrant
 	if err := db.DB.NewSelect().Model(&existing).
 		Where("access_grant.external_ref = ?", externalOrderNo).Scan(r.Context()); err == nil {
-		RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+		RespondServiceJSON(w, http.StatusOK, map[string]any{
 			"code": 200, "message": "already_provisioned",
-			"data": map[string]interface{}{
+			"data": map[string]any{
 				"subscriptionId": existing.ID,
 				"status":         effectiveGrantStatus(&existing, time.Now().UTC()),
 			},
@@ -209,9 +209,9 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 			// 幂等竞态：DB 唯一约束兜底，重放返回现 grant。
 			if err2 := db.DB.NewSelect().Model(&existing).
 				Where("access_grant.external_ref = ?", externalOrderNo).Scan(r.Context()); err2 == nil {
-				RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+				RespondServiceJSON(w, http.StatusOK, map[string]any{
 					"code": 200, "message": "already_provisioned",
-					"data": map[string]interface{}{
+					"data": map[string]any{
 						"subscriptionId": existing.ID,
 						"status":         effectiveGrantStatus(&existing, time.Now().UTC()),
 					},
@@ -219,6 +219,9 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			logger.ErrorContext(r.Context(), "provision ondemand: create grant failed", "external_order_no", externalOrderNo, "error", err)
+			if _, delErr := db.DB.NewDelete().Model((*model.Credential)(nil)).Where("id = ?", credID).Exec(r.Context()); delErr != nil {
+				logger.WarnContext(r.Context(), "provision ondemand: rollback credential failed", "credential_id", credID, "error", delErr)
+			}
 			RespondServiceError(w, http.StatusInternalServerError, "failed to create subscription")
 			return
 		}
@@ -227,14 +230,14 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 			"external_order_no", externalOrderNo, "subscription_id", grant.ID,
 			"credential_id", credID, "user_id", user.ID,
 			"branch", "on_demand_pending", "plan_type", planType, "country", country)
-		RespondServiceJSON(w, http.StatusAccepted, map[string]interface{}{
+		RespondServiceJSON(w, http.StatusAccepted, map[string]any{
 			"code": 202, "message": "provisioning_accepted",
-			"data": map[string]interface{}{
+			"data": map[string]any{
 				"subscriptionId":  grant.ID,
 				"externalOrderNo": externalOrderNo,
 				"externalUserId":  externalUserID,
 				"status":          model.AccessGrantStatusPendingProcurement,
-				"dispatch": map[string]interface{}{
+				"dispatch": map[string]any{
 					"state":          DispatchStateProcurement,
 					"agentOnline":    false,
 					"waitingSeconds": 0,
@@ -364,9 +367,9 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 		// 幂等竞态：DB 唯一约束兜底，重放返回现 grant。
 		if err2 := db.DB.NewSelect().Model(&existing).
 			Where("access_grant.external_ref = ?", externalOrderNo).Scan(r.Context()); err2 == nil {
-			RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+			RespondServiceJSON(w, http.StatusOK, map[string]any{
 				"code": 200, "message": "already_provisioned",
-				"data": map[string]interface{}{
+				"data": map[string]any{
 					"subscriptionId": existing.ID,
 					"status":         effectiveGrantStatus(&existing, time.Now().UTC()),
 				},
@@ -374,6 +377,10 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		logger.ErrorContext(r.Context(), "provision: create grant failed", "external_order_no", externalOrderNo, "error", err)
+		// 避免幽灵凭证：grant 创建失败时回滚刚创建的 credential。
+		if _, delErr := db.DB.NewDelete().Model((*model.Credential)(nil)).Where("id = ?", credID).Exec(r.Context()); delErr != nil {
+			logger.WarnContext(r.Context(), "provision: rollback credential failed", "credential_id", credID, "error", delErr)
+		}
 		RespondServiceError(w, http.StatusInternalServerError, "failed to create subscription")
 		return
 	}
@@ -382,7 +389,7 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 	// P0 可观测：每个分支都打一条 provision_accepted，grep external_order_no 即可回答“然后呢”。
 	// dispatch 透出派发快照：Mall 下单瞬间即知道目标 agent 是否在线。
 	branch := ""
-	dispatch := map[string]interface{}{"waitingSeconds": 0}
+	dispatch := map[string]any{"waitingSeconds": 0}
 	if isSocks || endpoint.IsAgentless {
 		branch = "instant"
 		dispatch["state"] = DispatchStateDelivered
@@ -417,6 +424,11 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 			agentOnline := isAgentOnlineForEndpoint(r.Context(), grant.EndpointID)
 			dispatch["state"] = DispatchStateWaitingAgent
 			dispatch["agentOnline"] = agentOnline
+			if !agentOnline {
+				enqueueProvisionFailed(r.Context(), grant, "AGENT_OFFLINE",
+					"专线网络正在建立安全隧道，请稍候",
+					fmt.Sprintf("endpoint %d (%s) agent is offline", endpoint.ID, endpointCode))
+			}
 			logger.InfoContext(r.Context(), "provision accepted",
 				"external_order_no", externalOrderNo, "subscription_id", grant.ID,
 				"endpoint_id", endpoint.ID, "credential_id", credID,
@@ -428,9 +440,9 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	RespondServiceJSON(w, http.StatusAccepted, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusAccepted, map[string]any{
 		"code": 202, "message": "provisioning_accepted",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"subscriptionId":           grant.ID,
 			"externalOrderNo":          externalOrderNo,
 			"status":                   model.AccessGrantStatusPending,
@@ -469,9 +481,9 @@ func DeliverSubscription(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	if grant.Status == model.AccessGrantStatusActive {
 		logReleaseAttempt(r, start, grant, grant.EndpointID, http.StatusOK, 0, "", "delivered", true)
-		RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+		RespondServiceJSON(w, http.StatusOK, map[string]any{
 			"code": 200, "message": "delivered",
-			"data": map[string]interface{}{
+			"data": map[string]any{
 				"subscriptionId": grant.ID,
 				"status":         "active",
 			},
@@ -503,9 +515,9 @@ func DeliverSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = delivered
 	logReleaseAttempt(r, start, grant, grant.EndpointID, http.StatusOK, 0, "", "delivered", true)
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code": 200, "message": "delivered",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"subscriptionId": grant.ID,
 			"status":         "active",
 			"startsAt":       timePtrStr(grant.StartsAt),
@@ -740,9 +752,9 @@ func DeliverToOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		markMallOrderDelivered(r.Context(), externalOrderNo, existing.ID, endpointCode)
 		logReleaseAttempt(r, start, existing, existing.EndpointID, http.StatusOK, 0, "", "delivered_and_webhook_queued", true)
-		RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+		RespondServiceJSON(w, http.StatusOK, map[string]any{
 			"code": 200, "message": "delivered_and_webhook_queued",
-			"data": map[string]interface{}{
+			"data": map[string]any{
 				"subscriptionId":  existing.ID,
 				"externalOrderNo": externalOrderNo,
 				"status":          "active",
@@ -862,9 +874,9 @@ func DeliverToOrder(w http.ResponseWriter, r *http.Request) {
 		if existing, err2 := loadGrantByIDOrRef(r.Context(), externalOrderNo); err2 == nil {
 			markMallOrderDelivered(r.Context(), externalOrderNo, existing.ID, endpointCode)
 			logReleaseAttempt(r, start, existing, existing.EndpointID, http.StatusOK, 0, "", "delivered_and_webhook_queued", true)
-			RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+			RespondServiceJSON(w, http.StatusOK, map[string]any{
 				"code": 200, "message": "delivered_and_webhook_queued",
-				"data": map[string]interface{}{
+				"data": map[string]any{
 					"subscriptionId":  existing.ID,
 					"externalOrderNo": externalOrderNo,
 					"status":          "active",
@@ -873,6 +885,9 @@ func DeliverToOrder(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		logger.ErrorContext(r.Context(), "deliver-to-order: create grant failed", "external_order_no", externalOrderNo, "error", err)
+		if _, delErr := db.DB.NewDelete().Model((*model.Credential)(nil)).Where("id = ?", credID).Exec(r.Context()); delErr != nil {
+			logger.WarnContext(r.Context(), "deliver-to-order: rollback credential failed", "credential_id", credID, "error", delErr)
+		}
 		RespondServiceError(w, http.StatusInternalServerError, "failed to create subscription")
 		return
 	}
@@ -906,9 +921,9 @@ func DeliverToOrder(w http.ResponseWriter, r *http.Request) {
 
 	markMallOrderDelivered(r.Context(), externalOrderNo, grant.ID, endpointCode)
 	logReleaseAttempt(r, start, grant, endpoint.ID, http.StatusOK, 0, "", "delivered_and_webhook_queued", true)
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code": 200, "message": "delivered_and_webhook_queued",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"subscriptionId":  grant.ID,
 			"externalOrderNo": externalOrderNo,
 			"status":          "active",

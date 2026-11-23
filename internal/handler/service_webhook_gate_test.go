@@ -55,7 +55,7 @@ func TestDeliver_WebhookNotConfigured_Rejects(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("setup provision expected 202, got %d: %s", w.Code, w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 
 	// 断掉回调配置后再调 deliver，必须 503 且订阅状态不动。
 	clearWebhookConfig(t)

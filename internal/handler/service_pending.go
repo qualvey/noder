@@ -88,6 +88,7 @@ func ListPendingSubscriptions(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	country := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("country")))
 	landingGroup := strings.TrimSpace(r.URL.Query().Get("landingGroup"))
+	externalOrderNo := strings.TrimSpace(r.URL.Query().Get("externalOrderNo"))
 
 	var grants []model.AccessGrant
 	qry := db.DB.NewSelect().Model(&grants).
@@ -95,6 +96,9 @@ func ListPendingSubscriptions(w http.ResponseWriter, r *http.Request) {
 	if q != "" {
 		like := "%" + q + "%"
 		qry = qry.Where("(external_ref LIKE ? OR country LIKE ? OR plan_type LIKE ? OR landing_group LIKE ? OR node_ref LIKE ? OR product_title LIKE ?)", like, like, like, like, like, like)
+	}
+	if externalOrderNo != "" {
+		qry = qry.Where("external_ref = ?", externalOrderNo)
 	}
 	if country != "" {
 		qry = qry.Where("country = ?", country)
@@ -112,7 +116,7 @@ func ListPendingSubscriptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	items := make([]map[string]interface{}, 0, len(grants))
+	items := make([]map[string]any, 0, len(grants))
 	for i := range grants {
 		g := &grants[i]
 		var userID string
@@ -120,12 +124,9 @@ func ListPendingSubscriptions(w http.ResponseWriter, r *http.Request) {
 		if err := db.DB.NewSelect().Model(&u).Where("id = ?", g.UserID).Scan(ctx); err == nil && u.ExternalID != nil {
 			userID = *u.ExternalID
 		}
-		waiting := now.Sub(g.CreatedAt.UTC())
-		if waiting < 0 {
-			waiting = 0
-		}
+		waiting := max(now.Sub(g.CreatedAt.UTC()), 0)
 		durationDays := g.CycleSeconds / 86400
-		items = append(items, map[string]interface{}{
+		items = append(items, map[string]any{
 			"subscriptionId":    g.ID,
 			"externalOrderNo":   strVal(g.ExternalRef),
 			"externalUserId":    userID,
@@ -145,13 +146,14 @@ func ListPendingSubscriptions(w http.ResponseWriter, r *http.Request) {
 	if limit > 0 {
 		totalPages = (total + limit - 1) / limit
 	}
-	RespondServiceSuccess(w, map[string]interface{}{
+	RespondServiceSuccess(w, map[string]any{
 		"items": items, "total": total, "page": page, "limit": limit, "total_pages": totalPages,
 	})
 }
 
 type assignReq struct {
-	EndpointId *string `json:"endpointId"`
+	EndpointId   *string `json:"endpointId"`
+	WaitForAgent *bool   `json:"waitForAgent,omitempty"`
 }
 
 // AssignSubscriptionEndpoint POST /api/admin/subscriptions/{id}/assign（X-Admin-Token）
@@ -210,9 +212,9 @@ func AssignSubscriptionEndpoint(w http.ResponseWriter, r *http.Request) {
 		if grant.EndpointID == endpoint.ID {
 			markMallOrderDelivered(r.Context(), strVal(grant.ExternalRef), grant.ID, endpointCode)
 			logReleaseAttempt(r, start, grant, endpoint.ID, http.StatusOK, 0, "", "assigned", true)
-			RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+			RespondServiceJSON(w, http.StatusOK, map[string]any{
 				"code": 200, "message": "assigned",
-				"data": map[string]interface{}{
+				"data": map[string]any{
 					"subscriptionId":  grant.ID,
 					"externalOrderNo": strVal(grant.ExternalRef),
 					"status":          "active",
@@ -225,7 +227,7 @@ func AssignSubscriptionEndpoint(w http.ResponseWriter, r *http.Request) {
 		RespondServiceCodedError(w, http.StatusConflict, 40902, "INVALID_SUBSCRIPTION_STATE", "subscription already assigned to another endpoint")
 		return
 	}
-	if grant.Status != model.AccessGrantStatusPendingProcurement {
+	if grant.Status != model.AccessGrantStatusPendingProcurement && grant.Status != model.AccessGrantStatusPending {
 		logReleaseAttempt(r, start, grant, endpoint.ID, http.StatusConflict, 40902, "INVALID_SUBSCRIPTION_STATE", fmt.Sprintf("cannot assign subscription in state %s", grant.Status), false)
 		RespondServiceCodedError(w, http.StatusConflict, 40902, "INVALID_SUBSCRIPTION_STATE", fmt.Sprintf("cannot assign subscription in state %s", grant.Status))
 		return
@@ -246,33 +248,123 @@ func AssignSubscriptionEndpoint(w http.ResponseWriter, r *http.Request) {
 			"mall webhook callback not configured (mall_webhook_url / noder_webhook_secret); configure delivery callback before assigning mall orders")
 		return
 	}
-	// 内转交付：socks/免 Agent 秒开；需 Agent 的下发期望部署，无绑定时仍交付 + provision_failed。
+
 	isSocks := strings.EqualFold(endpoint.Protocol, "socks5")
-	agentBound := true
-	if !isSocks && !endpoint.IsAgentless {
-		n := createDesiredDeployments(r.Context(), grant.CredentialID, grant.EndpointID, model.CredentialStatusActive)
-		if n == 0 {
-			agentBound = false
+	isStatic := isSocks || endpoint.IsAgentless
+
+	// 出路二：绑定手动静态端点 (Agentless/Socks5) -> 直接激活 (instant deliver)
+	if isStatic {
+		if _, err := deliverGrant(r.Context(), r, grant); err != nil {
+			logger.ErrorContext(r.Context(), "assign: deliver failed", "subscription_id", grant.ID, "error", err)
+			logReleaseAttempt(r, start, grant, endpoint.ID, http.StatusInternalServerError, 500, "DELIVER_FAILED", "failed to deliver subscription", false)
+			RespondServiceError(w, http.StatusInternalServerError, "failed to deliver subscription")
+			return
 		}
+		markMallOrderDelivered(r.Context(), strVal(grant.ExternalRef), grant.ID, endpointCode)
+		logger.InfoContext(r.Context(), "subscription assigned (instant deliver static endpoint)",
+			"subscription_id", grant.ID, "external_order_no", orderNoOf(grant),
+			"endpoint_id", endpoint.ID, "endpoint_code", endpointCode)
+		logReleaseAttempt(r, start, grant, endpoint.ID, http.StatusOK, 0, "", "assigned", true)
+		RespondServiceJSON(w, http.StatusOK, map[string]any{
+			"code": 200, "message": "assigned",
+			"data": map[string]any{
+				"subscriptionId":  grant.ID,
+				"externalOrderNo": strVal(grant.ExternalRef),
+				"status":          "active",
+				"endpointId":      endpointCode,
+				"agentBound":      false,
+			},
+		})
+		return
 	}
+
+	// 出路一：绑定有 Agent 端点
+	n := createDesiredDeployments(r.Context(), grant.CredentialID, grant.EndpointID, model.CredentialStatusActive)
+	agentOnline := isAgentOnlineForEndpoint(r.Context(), grant.EndpointID)
+	agentBound := n > 0
+
+	// 严防幽灵交付：无可用在线 Agent 时，不可直接激活，必须进入卡单池并通知 Mall
+	if !agentBound || !agentOnline {
+		if grant.Status != model.AccessGrantStatusPending {
+			grant.Status = model.AccessGrantStatusPending
+			grant.UpdatedAt = time.Now().UTC()
+			_, _ = db.DB.NewUpdate().Model(grant).Column("status", "updated_at").WherePK().Exec(r.Context())
+		}
+		code := "NO_AGENT_BINDING"
+		if agentBound {
+			code = "AGENT_OFFLINE"
+		}
+		enqueueProvisionFailed(r.Context(), grant, code,
+			"专线网络正在建立安全隧道，请稍候",
+			fmt.Sprintf("endpoint %d (%s) has no active online agent", endpoint.ID, endpointCode))
+		logger.WarnContext(r.Context(), "subscription assigned with offline/unbound agent",
+			"subscription_id", grant.ID, "external_order_no", orderNoOf(grant),
+			"endpoint_id", endpoint.ID, "endpoint_code", endpointCode,
+			"agent_bound", agentBound, "agent_online", agentOnline)
+		resp := map[string]any{
+			"code":    200,
+			"message": "assigned_provision_pending",
+			"data": map[string]any{
+				"subscriptionId":  grant.ID,
+				"externalOrderNo": strVal(grant.ExternalRef),
+				"status":          "pending",
+				"endpointId":      endpointCode,
+				"agentBound":      agentBound,
+				"agentOnline":     agentOnline,
+				"warning":         code,
+			},
+		}
+		logReleaseAttempt(r, start, grant, endpoint.ID, http.StatusOK, 0, "", "assigned", true)
+		RespondServiceJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	// 若来自 awaiting-dispatch 卡单池重试，或显式要求 waitForAgent：进入 Agent 派发调度，等待 Agent 同步
+	waitForAgent := grant.Status == model.AccessGrantStatusPending
+	if req.WaitForAgent != nil {
+		waitForAgent = *req.WaitForAgent
+	}
+
+	if waitForAgent {
+		if grant.Status != model.AccessGrantStatusPending {
+			grant.Status = model.AccessGrantStatusPending
+			grant.UpdatedAt = time.Now().UTC()
+			_, _ = db.DB.NewUpdate().Model(grant).Column("status", "updated_at").WherePK().Exec(r.Context())
+		}
+		logger.InfoContext(r.Context(), "subscription assigned (re-dispatched to agent)",
+			"subscription_id", grant.ID, "external_order_no", orderNoOf(grant),
+			"endpoint_id", endpoint.ID, "endpoint_code", endpointCode,
+			"agent_bound", agentBound, "agent_online", agentOnline)
+		resp := map[string]any{
+			"code": 200, "message": "assigned",
+			"data": map[string]any{
+				"subscriptionId":  grant.ID,
+				"externalOrderNo": strVal(grant.ExternalRef),
+				"status":          "pending",
+				"endpointId":      endpointCode,
+				"agentBound":      agentBound,
+				"agentOnline":     agentOnline,
+			},
+		}
+		logReleaseAttempt(r, start, grant, endpoint.ID, http.StatusOK, 0, "", "assigned", true)
+		RespondServiceJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	// 存量兼容：来自 pending_procurement 且未指定 waitForAgent 且 Agent 在线时直接 deliver
 	if _, err := deliverGrant(r.Context(), r, grant); err != nil {
 		logger.ErrorContext(r.Context(), "assign: deliver failed", "subscription_id", grant.ID, "error", err)
 		logReleaseAttempt(r, start, grant, endpoint.ID, http.StatusInternalServerError, 500, "DELIVER_FAILED", "failed to deliver subscription", false)
 		RespondServiceError(w, http.StatusInternalServerError, "failed to deliver subscription")
 		return
 	}
-	if !agentBound {
-		enqueueProvisionFailed(r.Context(), grant, "NO_AGENT_BINDING",
-			"专线网络正在建立安全隧道，请稍候",
-			fmt.Sprintf("endpoint %d (%s) has no active agent binding", endpoint.ID, endpointCode))
-	}
 	markMallOrderDelivered(r.Context(), strVal(grant.ExternalRef), grant.ID, endpointCode)
-	logger.InfoContext(r.Context(), "subscription assigned",
+	logger.InfoContext(r.Context(), "subscription assigned (instant delivered)",
 		"subscription_id", grant.ID, "external_order_no", orderNoOf(grant),
 		"endpoint_id", endpoint.ID, "endpoint_code", endpointCode, "agent_bound", agentBound)
-	resp := map[string]interface{}{
+	resp := map[string]any{
 		"code": 200, "message": "assigned",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"subscriptionId":  grant.ID,
 			"externalOrderNo": strVal(grant.ExternalRef),
 			"status":          "active",
@@ -280,17 +372,13 @@ func AssignSubscriptionEndpoint(w http.ResponseWriter, r *http.Request) {
 			"agentBound":      agentBound,
 		},
 	}
-	if !agentBound {
-		resp["message"] = "assigned_provision_pending"
-		resp["data"].(map[string]interface{})["warning"] = "NO_AGENT_BINDING"
-	}
 	logReleaseAttempt(r, start, grant, endpoint.ID, http.StatusOK, 0, "", "assigned", true)
 	RespondServiceJSON(w, http.StatusOK, resp)
 }
 
 // timeStrOrNil nil-safe 时间别名：nil → JSON null（老 Mall *time.Time 可解析），
 // 非 nil → RFC3339 字符串。区别于 timePtrStr（nil → ""，time.Time 值类型解析会炸）。
-func timeStrOrNil(t *time.Time) interface{} {
+func timeStrOrNil(t *time.Time) any {
 	if t == nil {
 		return nil
 	}
@@ -320,9 +408,9 @@ func GetServiceSubscription(w http.ResponseWriter, r *http.Request) {
 			endpointCode = *ep.EndpointCode
 		}
 	}
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code": 200, "message": "ok",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"subscriptionId":    grant.ID,
 			"externalOrderNo":   strVal(grant.ExternalRef),
 			"status":            grant.Status,
@@ -340,11 +428,11 @@ func GetServiceSubscription(w http.ResponseWriter, r *http.Request) {
 			"deliveredAt":       timePtrStr(grant.DeliveredAt),
 			"startsAt":          timePtrStr(grant.StartsAt),
 			// 派发快照：Mall 轮询可知“为什么还是 pending”（agent 是否在线、等了多久）。
-			"dispatch":          buildDispatchInfo(r.Context(), grant),
+			"dispatch": buildDispatchInfo(r.Context(), grant),
 			// 向后兼容：老 Mall 按 snake_case + 嵌套 traffic 解析，补无害别名
 			//（token/subUrl 等敏感字段仍不下发，以 Webhook delivered 为准）。
 			"expires_at": timeStrOrNil(grant.ExpiresAt),
-			"traffic": map[string]interface{}{
+			"traffic": map[string]any{
 				"quota_bytes": grant.TrafficQuotaBytes,
 				"used_bytes":  grant.TrafficUsedBytes,
 				"updated_at":  timeStrOrNil(grant.TrafficUpdatedAt),

@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 	"noder/internal/config"
 	"noder/internal/db"
 	"noder/internal/model"
@@ -82,6 +83,7 @@ func RegisterAgentAdminRoutes(r chi.Router) {
 		r.Get("/{id}/bindings", ListAgentBindings)
 		r.Post("/{id}/bindings", AddAgentBindings)
 		r.Delete("/{id}/bindings/{endpointId}", RemoveAgentBinding)
+		r.Get("/{id}/deployments", ListAgentDeployments)
 	})
 	r.Route("/api/endpoints", func(r chi.Router) {
 		r.Use(AdminAuth)
@@ -207,10 +209,10 @@ func ListAgents(w http.ResponseWriter, r *http.Request) {
 			end = total
 		}
 		items := buildItems(filtered[offset:end], loadBindingCounts())
-		RespondJSON(w, http.StatusOK, map[string]interface{}{
+		RespondJSON(w, http.StatusOK, map[string]any{
 			"code":    0,
 			"message": "success",
-			"data": map[string]interface{}{
+			"data": map[string]any{
 				"total": total,
 				"items": items,
 				"page":  page,
@@ -239,10 +241,10 @@ func ListAgents(w http.ResponseWriter, r *http.Request) {
 	// binding counts per agent
 	bindingCounts := loadBindingCounts()
 	items := buildItems(agents, bindingCounts)
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"total": total,
 			"items": items,
 			"page":  page,
@@ -282,7 +284,7 @@ func CreateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		exists, _ := db.DB.NewSelect().Model((*model.AgentNode)(nil)).Where("id = ?", id).Exists(r.Context())
 		if exists {
-			RespondJSON(w, http.StatusConflict, map[string]interface{}{"code": 40901, "error": "AGENT_ID_CONFLICT", "message": fmt.Sprintf("agent id '%s' already exists", id)})
+			RespondJSON(w, http.StatusConflict, map[string]any{"code": 40901, "error": "AGENT_ID_CONFLICT", "message": fmt.Sprintf("agent id '%s' already exists", id)})
 			return
 		}
 	} else {
@@ -295,14 +297,14 @@ func CreateAgent(w http.ResponseWriter, r *http.Request) {
 		raw := *req.TopologyConfig
 		var rawStr string
 		if err := json.Unmarshal(raw, &rawStr); err == nil {
-			var test interface{}
+			var test any
 			if err := json.Unmarshal([]byte(rawStr), &test); err != nil {
 				RespondError(w, http.StatusBadRequest, "invalid topology_config JSON")
 				return
 			}
 			topoCfgStr = rawStr
 		} else {
-			var test interface{}
+			var test any
 			if err := json.Unmarshal(raw, &test); err != nil {
 				RespondError(w, http.StatusBadRequest, "invalid topology_config JSON")
 				return
@@ -334,10 +336,10 @@ func CreateAgent(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"id":                agent.ID,
 			"name":              agent.Name,
 			"status":            agent.Status,
@@ -360,14 +362,14 @@ func GetAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	var agent model.AgentNode
 	if err := db.DB.NewSelect().Model(&agent).Where("id = ?", id).Scan(r.Context()); err != nil {
-		RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
 		return
 	}
 	bindingCount, _ := db.DB.NewSelect().Model((*model.EndpointAgentBinding)(nil)).Where("agent_node_id = ? AND status = ?", id, "active").Count(r.Context())
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"id":                agent.ID,
 			"name":              agent.Name,
 			"status":            agent.Status,
@@ -393,7 +395,7 @@ func UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var agent model.AgentNode
 	if err := db.DB.NewSelect().Model(&agent).Where("id = ?", id).Scan(r.Context()); err != nil {
-		RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
 		return
 	}
 	var req struct {
@@ -433,14 +435,14 @@ func UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		var topoCfgStr string
 		var rawStr string
 		if err := json.Unmarshal(raw, &rawStr); err == nil {
-			var test interface{}
+			var test any
 			if err := json.Unmarshal([]byte(rawStr), &test); err != nil {
 				RespondError(w, http.StatusBadRequest, "invalid topology_config JSON")
 				return
 			}
 			topoCfgStr = rawStr
 		} else {
-			var test interface{}
+			var test any
 			if err := json.Unmarshal(raw, &test); err != nil {
 				RespondError(w, http.StatusBadRequest, "invalid topology_config JSON")
 				return
@@ -464,10 +466,10 @@ func UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"id":                agent.ID,
 			"name":              agent.Name,
 			"status":            agent.Status,
@@ -492,13 +494,13 @@ func DeleteAgent(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var agent model.AgentNode
 	if err := db.DB.NewSelect().Model(&agent).Where("id = ?", id).Scan(r.Context()); err != nil {
-		RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
 		return
 	}
 	force := r.URL.Query().Get("force") == "true"
 	count, _ := db.DB.NewSelect().Model((*model.EndpointAgentBinding)(nil)).Where("agent_node_id = ? AND status = ?", id, "active").Count(r.Context())
 	if count > 0 && !force {
-		RespondJSON(w, http.StatusConflict, map[string]interface{}{"code": 40903, "error": "BINDING_NOT_EMPTY", "message": fmt.Sprintf("agent has %d active bindings, use ?force=true to remove", count)})
+		RespondJSON(w, http.StatusConflict, map[string]any{"code": 40903, "error": "BINDING_NOT_EMPTY", "message": fmt.Sprintf("agent has %d active bindings, use ?force=true to remove", count)})
 		return
 	}
 	if force && count > 0 {
@@ -510,14 +512,14 @@ func DeleteAgent(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{"code": 0, "message": "success"})
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success"})
 }
 
 func RotateAgentToken(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var agent model.AgentNode
 	if err := db.DB.NewSelect().Model(&agent).Where("id = ?", id).Scan(r.Context()); err != nil {
-		RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
 		return
 	}
 	newToken := "agt_live_" + agentRandomHex(16)
@@ -528,10 +530,10 @@ func RotateAgentToken(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"id":            agent.ID,
 			"control_token": newToken,
 			"updated_at":    now,
@@ -564,7 +566,7 @@ func ListAgentBindings(w http.ResponseWriter, r *http.Request) {
 	agentID := chi.URLParam(r, "id")
 	exists, _ := db.DB.NewSelect().Model((*model.AgentNode)(nil)).Where("id = ?", agentID).Exists(r.Context())
 	if !exists {
-		RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
 		return
 	}
 	type row struct {
@@ -590,9 +592,9 @@ func ListAgentBindings(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	items := make([]map[string]interface{}, 0, len(rows))
+	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, map[string]interface{}{
+		items = append(items, map[string]any{
 			"endpoint_id":   row.EndpointID,
 			"endpoint_tag":  row.Tag,
 			"endpoint_name": row.NodeName,
@@ -603,14 +605,14 @@ func ListAgentBindings(w http.ResponseWriter, r *http.Request) {
 			"last_error":    row.LastError,
 		})
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{"code": 0, "message": "success", "data": items})
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": items})
 }
 
 func AddAgentBindings(w http.ResponseWriter, r *http.Request) {
 	agentID := chi.URLParam(r, "id")
 	exists, _ := db.DB.NewSelect().Model((*model.AgentNode)(nil)).Where("id = ?", agentID).Exists(r.Context())
 	if !exists {
-		RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
 		return
 	}
 	var req struct {
@@ -646,7 +648,7 @@ func AddAgentBindings(w http.ResponseWriter, r *http.Request) {
 				Where("endpoint_id = ? AND status = ? AND agent_node_id != ?", eid, "active", agentID).
 				Exists(r.Context())
 			if conflict {
-				RespondJSON(w, http.StatusConflict, map[string]interface{}{"code": 40904, "error": "MULTI_AGENT_NOT_ALLOWED", "message": eidConflictMessage(eid)})
+				RespondJSON(w, http.StatusConflict, map[string]any{"code": 40904, "error": "MULTI_AGENT_NOT_ALLOWED", "message": eidConflictMessage(eid)})
 				return
 			}
 		}
@@ -654,7 +656,7 @@ func AddAgentBindings(w http.ResponseWriter, r *http.Request) {
 	for _, eid := range uniq {
 		exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("id = ?", eid).Exists(r.Context())
 		if !exists {
-			RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": fmt.Sprintf("endpoint %d not found", eid)})
+			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": fmt.Sprintf("endpoint %d not found", eid)})
 			return
 		}
 		binding := &model.EndpointAgentBinding{
@@ -680,7 +682,7 @@ func RemoveAgentBinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = db.DB.NewDelete().Model((*model.EndpointAgentBinding)(nil)).Where("endpoint_id = ? AND agent_node_id = ?", eid, agentID).Exec(r.Context())
-	RespondJSON(w, http.StatusOK, map[string]interface{}{"code": 0, "message": "success"})
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success"})
 }
 
 // endpoint perspective
@@ -694,7 +696,7 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 	}
 	exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("id = ?", eid).Exists(r.Context())
 	if !exists {
-		RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
 		return
 	}
 	type row struct {
@@ -721,7 +723,7 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	items := make([]map[string]interface{}, 0, len(rows))
+	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		tmp := &model.AgentNode{
 			Status:          row.AgentStatus,
@@ -729,7 +731,7 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 			XrayUpdatedAt:   row.XrayUpdatedAt,
 			LastHeartbeatAt: row.LastHeartbeatAt,
 		}
-		items = append(items, map[string]interface{}{
+		items = append(items, map[string]any{
 			"agent_id":          row.AgentID,
 			"agent_name":        row.AgentName,
 			"agent_status":      row.AgentStatus,
@@ -744,7 +746,7 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 			"last_error":        row.LastError,
 		})
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{"code": 0, "message": "success", "data": items})
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": items})
 }
 
 func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
@@ -756,7 +758,7 @@ func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
 	}
 	exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("id = ?", eid).Exists(r.Context())
 	if !exists {
-		RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
 		return
 	}
 	var req struct {
@@ -807,14 +809,14 @@ func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
 			union[id] = true
 		}
 		if len(union) > 1 {
-			RespondJSON(w, http.StatusConflict, map[string]interface{}{"code": 40904, "error": "MULTI_AGENT_NOT_ALLOWED", "message": eidConflictMessage(eid)})
+			RespondJSON(w, http.StatusConflict, map[string]any{"code": 40904, "error": "MULTI_AGENT_NOT_ALLOWED", "message": eidConflictMessage(eid)})
 			return
 		}
 	}
 	for _, aid := range uniq {
 		exists, _ := db.DB.NewSelect().Model((*model.AgentNode)(nil)).Where("id = ?", aid).Exists(r.Context())
 		if !exists {
-			RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "AGENT_NOT_FOUND", "message": fmt.Sprintf("agent %s not found", aid)})
+			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "AGENT_NOT_FOUND", "message": fmt.Sprintf("agent %s not found", aid)})
 			return
 		}
 		binding := &model.EndpointAgentBinding{
@@ -843,5 +845,148 @@ func RemoveEndpointBinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = db.DB.NewDelete().Model((*model.EndpointAgentBinding)(nil)).Where("endpoint_id = ? AND agent_node_id = ?", eid, agentID).Exec(r.Context())
-	RespondJSON(w, http.StatusOK, map[string]interface{}{"code": 0, "message": "success"})
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success"})
+}
+
+type AgentDeploymentView struct {
+	CredentialID   string     `json:"credential_id"`
+	CredentialName *string    `json:"credential_name,omitempty"`
+	Username       *string    `json:"username,omitempty"`
+	CredentialStat string     `json:"credential_status"`
+	EndpointID     int64      `json:"endpoint_id"`
+	EndpointTag    string     `json:"endpoint_tag,omitempty"`
+	AgentNodeID    string     `json:"agent_node_id"`
+	DesiredState   string     `json:"desired_state"`
+	AppliedState   string     `json:"applied_state"`
+	Revision       string     `json:"revision"`
+	LastSyncAt     *time.Time `json:"last_sync_at,omitempty"`
+	LastError      *string    `json:"last_error,omitempty"`
+	GrantID        *string    `json:"grant_id,omitempty"`
+	GrantStatus    *string    `json:"grant_status,omitempty"`
+	GrantExpiresAt *time.Time `json:"grant_expires_at,omitempty"`
+	AgentOnline    bool       `json:"agent_online"`
+	XrayOnline     bool       `json:"xray_online"`
+	AgentState     string     `json:"agent_state"`
+	Online         bool       `json:"online"`
+}
+
+func ListAgentDeployments(w http.ResponseWriter, r *http.Request) {
+	agentID := chi.URLParam(r, "id")
+	var agent model.AgentNode
+	if err := db.DB.NewSelect().Model(&agent).Where("id = ?", agentID).Scan(r.Context()); err != nil {
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "AGENT_NOT_FOUND", "message": "agent not found"})
+		return
+	}
+
+	var deps []*model.CredentialDeployment
+	if err := db.DB.NewSelect().Model(&deps).
+		Where("agent_node_id = ?", agentID).
+		Order("endpoint_id ASC", "credential_id ASC").
+		Scan(r.Context()); err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(deps) == 0 {
+		RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": []AgentDeploymentView{}})
+		return
+	}
+
+	credIDs := make([]string, 0, len(deps))
+	endpointIDs := make([]int64, 0, len(deps))
+	credSeen := map[string]struct{}{}
+	epSeen := map[int64]struct{}{}
+	for _, d := range deps {
+		if _, ok := credSeen[d.CredentialID]; !ok {
+			credSeen[d.CredentialID] = struct{}{}
+			credIDs = append(credIDs, d.CredentialID)
+		}
+		if _, ok := epSeen[d.EndpointID]; !ok {
+			epSeen[d.EndpointID] = struct{}{}
+			endpointIDs = append(endpointIDs, d.EndpointID)
+		}
+	}
+
+	credByID := map[string]*model.Credential{}
+	if len(credIDs) > 0 {
+		var creds []*model.Credential
+		if err := db.DB.NewSelect().Model(&creds).Where("id IN (?)", bun.In(credIDs)).Scan(r.Context()); err == nil {
+			for _, c := range creds {
+				credByID[c.ID] = c
+			}
+		}
+	}
+
+	nodeByID := map[int64]*model.Node{}
+	if len(endpointIDs) > 0 {
+		var nodes []*model.Node
+		if err := db.DB.NewSelect().Model(&nodes).Where("id IN (?)", bun.In(endpointIDs)).Scan(r.Context()); err == nil {
+			for _, n := range nodes {
+				nodeByID[n.ID] = n
+			}
+		}
+	}
+
+	grantByKey := map[string]*model.AccessGrant{}
+	if len(credIDs) > 0 && len(endpointIDs) > 0 {
+		var grants []*model.AccessGrant
+		if err := db.DB.NewSelect().Model(&grants).
+			Where("credential_id IN (?)", bun.In(credIDs)).
+			Where("endpoint_id IN (?)", bun.In(endpointIDs)).
+			Order("id DESC").
+			Scan(r.Context()); err == nil {
+			for _, g := range grants {
+				k := fmt.Sprintf("%s:%d", g.CredentialID, g.EndpointID)
+				if _, exists := grantByKey[k]; !exists {
+					grantByKey[k] = g
+				}
+			}
+		}
+	}
+
+	agentOnline := isAgentOnline(&agent)
+	xrayOnline := isXrayOnline(&agent)
+	agentState := agentDisplayState(&agent)
+	items := make([]AgentDeploymentView, 0, len(deps))
+	for _, d := range deps {
+		cred := credByID[d.CredentialID]
+		node := nodeByID[d.EndpointID]
+		grant := grantByKey[fmt.Sprintf("%s:%d", d.CredentialID, d.EndpointID)]
+
+		desired := normalizeDesiredState(d.DesiredState)
+		applied := normalizeAppliedState(d.AppliedState)
+		online := desired == "active" && applied == "active" && agentOnline
+
+		item := AgentDeploymentView{
+			CredentialID: d.CredentialID,
+			EndpointID:   d.EndpointID,
+			AgentNodeID:  d.AgentNodeID,
+			DesiredState: desired,
+			AppliedState: applied,
+			Revision:     d.Revision,
+			LastSyncAt:   d.LastSyncAt,
+			LastError:    d.LastError,
+			AgentOnline:  agentOnline,
+			XrayOnline:   xrayOnline,
+			AgentState:   agentState,
+			Online:       online,
+		}
+		if cred != nil {
+			item.CredentialName = cred.DisplayName
+			item.Username = cred.Username
+			item.CredentialStat = cred.Status
+		}
+		if node != nil {
+			item.EndpointTag = node.Tag
+		}
+		if grant != nil {
+			gid := grant.ID
+			gs := grant.Status
+			item.GrantID = &gid
+			item.GrantStatus = &gs
+			item.GrantExpiresAt = grant.ExpiresAt
+		}
+		items = append(items, item)
+	}
+
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": items})
 }

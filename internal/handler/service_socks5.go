@@ -189,7 +189,7 @@ func AllocateUserSocks5(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	RespondServiceSuccess(w, map[string]interface{}{
+	RespondServiceSuccess(w, map[string]any{
 		"allocated_count": len(items),
 		"items":           items,
 	})
@@ -377,7 +377,7 @@ func GetUserSocks5List(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	RespondServiceSuccess(w, map[string]interface{}{
+	RespondServiceSuccess(w, map[string]any{
 		"total": len(items),
 		"items": items,
 	})
@@ -497,6 +497,8 @@ func RegisterServiceRoutes(r chi.Router) {
 			// 交付动作（deliver / deliver-to-order）是 Noder 侧运维事实，只在
 			// /api/admin/subscriptions 下暴露（X-Admin-Token），不对 Mall 开放。
 			r.Post("/subscriptions/provision", ProvisionSubscription)
+			// 按 Mall 业务单号幂等撤销（退款链路用，无需 subscriptionId）。
+			r.Post("/subscriptions/cancel-by-external-order-no", CancelByExternalOrderNo)
 			r.Get("/subscriptions/{id}", GetServiceSubscription)
 			r.Post("/subscriptions/{id}/extend", ExtendSubscription)
 			r.Post("/subscriptions/{id}/quota", QuotaSubscription)

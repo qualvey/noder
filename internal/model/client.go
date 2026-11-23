@@ -26,7 +26,7 @@ type ClientDevice struct {
 	RefreshExpiresAt time.Time `bun:"refresh_expires_at,nullzero" json:"-"`
 	Kicked           bool      `bun:"kicked,notnull,default:false" json:"-"`
 	LastSeenAt       time.Time `bun:"last_seen_at,nullzero,notnull,default:current_timestamp" json:"-"`
-	LastHeartbeatAt  time.Time `bun:"last_heartbeat_at,nullzero" json:"last_heartbeat_at,omitempty"`
+	LastHeartbeatAt  time.Time `bun:"last_heartbeat_at,nullzero" json:"last_heartbeat_at"`
 	CreatedAt        time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"-"`
 	UpdatedAt        time.Time `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"-"`
 }

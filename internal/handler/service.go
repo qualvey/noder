@@ -163,6 +163,10 @@ func AddUserServiceCredential(w http.ResponseWriter, r *http.Request) {
 		RespondServiceError(w, http.StatusBadRequest, "添加凭证失败：uuid 不能为空")
 		return
 	}
+	if _, err := uuid.Parse(credUUID); err != nil {
+		RespondServiceError(w, http.StatusBadRequest, "添加凭证失败：uuid 必须是合法 UUID")
+		return
+	}
 	// Keep the legacy display-name uniqueness rule before creating the
 	// canonical row, otherwise a rejected compatibility stub would leave an
 	// orphan Credential.
@@ -336,13 +340,13 @@ func RenderConfigStateless(w http.ResponseWriter, r *http.Request) {
 		endpoints = append(endpoints, ep)
 	}
 
-	var renderedConfig map[string]interface{}
+	var renderedConfig map[string]any
 	var err error
 
 	switch platform {
 	case "sing-box":
 		if customTemplateContent != "" {
-			var tplMap map[string]interface{}
+			var tplMap map[string]any
 			if err := jsonutil.Unmarshal([]byte(customTemplateContent), &tplMap); err != nil {
 				RespondServiceError(w, http.StatusBadRequest, fmt.Sprintf("解析自定义模板 JSON 失败: %v", err))
 				return
@@ -353,7 +357,7 @@ func RenderConfigStateless(w http.ResponseWriter, r *http.Request) {
 		}
 	case "xray":
 		if customTemplateContent != "" {
-			var tplMap map[string]interface{}
+			var tplMap map[string]any
 			if err := jsonutil.Unmarshal([]byte(customTemplateContent), &tplMap); err != nil {
 				RespondServiceError(w, http.StatusBadRequest, fmt.Sprintf("解析自定义模板 JSON 失败: %v", err))
 				return
@@ -371,7 +375,7 @@ func RenderConfigStateless(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"code":     0,
 		"platform": platform,
 		"config":   renderedConfig,

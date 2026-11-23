@@ -50,10 +50,10 @@ func ServiceAuth(next http.Handler) http.Handler {
 }
 
 // RespondServiceSuccess 返回微服务统一规范成功响应
-func RespondServiceSuccess(w http.ResponseWriter, data interface{}) {
+func RespondServiceSuccess(w http.ResponseWriter, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	resp := map[string]interface{}{
+	resp := map[string]any{
 		"code":    0,
 		"message": "success",
 	}
@@ -65,7 +65,7 @@ func RespondServiceSuccess(w http.ResponseWriter, data interface{}) {
 
 // RespondServiceJSON writes a service response envelope with an explicit HTTP
 // status and arbitrary top-level body fields merged into {code,message,...}.
-func RespondServiceJSON(w http.ResponseWriter, httpStatus int, body map[string]interface{}) {
+func RespondServiceJSON(w http.ResponseWriter, httpStatus int, body map[string]any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(httpStatus)
 	_ = json.NewEncoder(w).Encode(body)
@@ -75,7 +75,7 @@ func RespondServiceJSON(w http.ResponseWriter, httpStatus int, body map[string]i
 func RespondServiceError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"code":    status,
 		"message": msg,
 	})
@@ -86,7 +86,7 @@ func RespondServiceError(w http.ResponseWriter, status int, msg string) {
 func RespondServiceCodedError(w http.ResponseWriter, httpStatus, code int, errCode, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(httpStatus)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"code":    code,
 		"message": msg,
 		"error":   errCode,

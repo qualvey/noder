@@ -1,5 +1,5 @@
 # Noder ↔ Mall 代理订阅自动交付 —— 实施 Spec（Noder 侧）
-
+> depcrated 
 > ⚠️ **本文已被 Mall ↔ Noder 通信契约 v3.0（对称解耦架构，2026-11-20）替代**：
 > 以 `docs/api.md` §5 为准（`provision` 统一 `202` + Webhook 结案，无 `activate`/`release`）。
 > 状态收口（2026-11-21）：`pending_activation→pending`、`traffic_exhausted→exhausted`

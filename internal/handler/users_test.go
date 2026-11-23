@@ -10,18 +10,27 @@ import (
 )
 
 func TestResolveEndpointUUIDUsesUserUUIDByDefault(t *testing.T) {
-	if got := resolveEndpointUUID(nil, "user-uuid"); got != "user-uuid" {
+	validDefault := "8fe41f3f-7bae-47d2-85d5-29d8a06613fc"
+	if got := resolveEndpointUUID(nil, validDefault); got != validDefault {
 		t.Fatalf("resolveEndpointUUID(nil, ...) = %q, want user UUID", got)
 	}
 
 	blank := "  "
-	if got := resolveEndpointUUID(&blank, "user-uuid"); got != "user-uuid" {
+	if got := resolveEndpointUUID(&blank, validDefault); got != validDefault {
 		t.Fatalf("resolveEndpointUUID(blank, ...) = %q, want user UUID", got)
 	}
 
-	custom := "  endpoint-uuid  "
-	if got := resolveEndpointUUID(&custom, "user-uuid"); got != "endpoint-uuid" {
+	custom := "  c0f58e45-1aad-4241-9994-e6d4351a426b  "
+	if got := resolveEndpointUUID(&custom, validDefault); got != "c0f58e45-1aad-4241-9994-e6d4351a426b" {
 		t.Fatalf("resolveEndpointUUID(custom, ...) = %q, want trimmed custom UUID", got)
+	}
+
+	// 非法 default（比如 64 hex token）绝不能透传，必须生成新 UUID。
+	if got := resolveEndpointUUID(nil, "601142a211c51b9c0cb0bd29199417ae102ee7537cf98cefe527da0596055418"); !isValidUUID(got) {
+		t.Fatalf("resolveEndpointUUID(nil, invalid) = %q, want generated UUID", got)
+	}
+	if got := resolveEndpointUUID(nil, "user-uuid"); !isValidUUID(got) {
+		t.Fatalf("resolveEndpointUUID(nil, non-uuid) = %q, want generated UUID", got)
 	}
 }
 
@@ -30,9 +39,9 @@ func TestCreateUserRejectsTuicEndpointWithoutPassword(t *testing.T) {
 	defer cleanup()
 	RegisterUserRoutes(r)
 
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"name": "tuic-without-password",
-		"endpoints": []map[string]interface{}{
+		"endpoints": []map[string]any{
 			{"node_id": 1, "tag": "invalid-tuic"},
 		},
 	})
@@ -50,10 +59,10 @@ func TestUserEndpointsDefaultToUserUUID(t *testing.T) {
 	defer cleanup()
 	RegisterUserRoutes(r)
 
-	createBody, _ := json.Marshal(map[string]interface{}{
+	createBody, _ := json.Marshal(map[string]any{
 		"name": "endpoint-uuid-default-test",
-		"uuid": "user-uuid-default",
-		"endpoints": []map[string]interface{}{
+		"uuid": "11111111-1111-4111-8111-111111111111",
+		"endpoints": []map[string]any{
 			{"node_id": 1, "tag": "default-endpoint", "password": "tuic-password", "is_active": false, "is_urltest": false, "sort_order": 0},
 			{"node_id": 1, "tag": "urltest-endpoint", "password": "tuic-password", "is_active": true, "is_urltest": true, "sort_order": 1},
 		},
@@ -70,7 +79,7 @@ func TestUserEndpointsDefaultToUserUUID(t *testing.T) {
 	if err := json.Unmarshal(createResp.Body.Bytes(), &created); err != nil {
 		t.Fatalf("decode created user: %v", err)
 	}
-	if len(created.Endpoints) != 2 || created.Endpoints[0].UUID != "user-uuid-default" || created.Endpoints[1].UUID != "user-uuid-default" {
+	if len(created.Endpoints) != 2 || created.Endpoints[0].UUID != "11111111-1111-4111-8111-111111111111" || created.Endpoints[1].UUID != "11111111-1111-4111-8111-111111111111" {
 		t.Fatalf("created endpoint did not inherit user UUID: %#v", created.Endpoints)
 	}
 	if created.Endpoints[0].IsURLTest || !created.Endpoints[1].IsURLTest {
@@ -83,8 +92,8 @@ func TestUserEndpointsDefaultToUserUUID(t *testing.T) {
 		t.Fatalf("endpoint sort order was not preserved: %#v", created.Endpoints)
 	}
 
-	updateBody, _ := json.Marshal(map[string]interface{}{
-		"endpoints": []map[string]interface{}{
+	updateBody, _ := json.Marshal(map[string]any{
+		"endpoints": []map[string]any{
 			{"node_id": 1, "tag": "default-endpoint", "password": "tuic-password", "is_active": false, "is_urltest": false, "sort_order": 0},
 			{"node_id": 2, "tag": "enabled-endpoint", "is_active": true, "is_urltest": true, "sort_order": 1},
 		},
@@ -107,7 +116,7 @@ func TestUserEndpointsDefaultToUserUUID(t *testing.T) {
 		t.Fatalf("updated endpoint sort order was not preserved: %#v", updated.Endpoints)
 	}
 
-	addBody, _ := json.Marshal(map[string]interface{}{"node_id": 2, "tag": "added-endpoint"})
+	addBody, _ := json.Marshal(map[string]any{"node_id": 2, "tag": "added-endpoint"})
 	addReq := httptest.NewRequest(http.MethodPost, "/api/users/"+userTestFormatID(created.ID)+"/endpoints", bytes.NewReader(addBody))
 	addReq.Header.Set("X-Admin-Token", "admin-secret")
 	addResp := httptest.NewRecorder()
@@ -120,7 +129,7 @@ func TestUserEndpointsDefaultToUserUUID(t *testing.T) {
 	if err := json.Unmarshal(addResp.Body.Bytes(), &added); err != nil {
 		t.Fatalf("decode added endpoint: %v", err)
 	}
-	if added.UUID != "user-uuid-default" {
+	if added.UUID != "11111111-1111-4111-8111-111111111111" {
 		t.Fatalf("added endpoint UUID = %q, want user UUID", added.UUID)
 	}
 	if !added.IsURLTest {

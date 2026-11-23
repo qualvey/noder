@@ -15,14 +15,14 @@ import (
 
 const DefaultXrayTemplateJSON = `{"outbounds": []}`
 
-func LoadXrayTemplate() (map[string]interface{}, error) {
+func LoadXrayTemplate() (map[string]any, error) {
 	data, err := os.ReadFile(config.XrayTemplatePath)
 	if err != nil || len(data) == 0 {
-		var cfg map[string]interface{}
+		var cfg map[string]any
 		_ = jsonutil.Unmarshal([]byte(DefaultXrayTemplateJSON), &cfg)
 		return cfg, nil
 	}
-	var cfg map[string]interface{}
+	var cfg map[string]any
 	if err := jsonutil.Unmarshal(data, &cfg); err != nil {
 		log.Printf("Failed to unmarshal xray template: %v", err)
 		return nil, err
@@ -30,7 +30,7 @@ func LoadXrayTemplate() (map[string]interface{}, error) {
 	return cfg, nil
 }
 
-func BuildXrayEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, error) {
+func BuildXrayEndpointOutbound(ep *model.Endpoint) (map[string]any, error) {
 	if ep == nil || ep.Node == nil {
 		return nil, errors.New("endpoint and node are required")
 	}
@@ -71,34 +71,34 @@ func BuildXrayEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, erro
 		if node.Path != nil && *node.Path != "" {
 			path = *node.Path
 		}
-		return map[string]interface{}{
+		return map[string]any{
 			"tag":      tag,
 			"protocol": "vless",
-			"settings": map[string]interface{}{
-				"vnext": []interface{}{map[string]interface{}{
+			"settings": map[string]any{
+				"vnext": []any{map[string]any{
 					"address": node.ServerAddress,
 					"port":    node.ServerPort,
-					"users": []interface{}{map[string]interface{}{
+					"users": []any{map[string]any{
 						"id":         ep.UUID,
 						"encryption": "none",
 						"flow":       flow,
 					}},
 				}},
 			},
-			"streamSettings": map[string]interface{}{
+			"streamSettings": map[string]any{
 				"network":  "xhttp",
 				"security": "tls",
-				"sockopt": map[string]interface{}{
+				"sockopt": map[string]any{
 					"mark": 1024,
 				},
-				"tlsSettings": map[string]interface{}{
+				"tlsSettings": map[string]any{
 					"serverName":    *node.SNI,
 					"allowInsecure": false,
 				},
-				"xhttpSettings": map[string]interface{}{
+				"xhttpSettings": map[string]any{
 					"path": path,
 					"mode": "auto",
-					"extra": map[string]interface{}{
+					"extra": map[string]any{
 						"xPaddingBytes": "100-1000",
 					},
 				},
@@ -110,7 +110,7 @@ func BuildXrayEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, erro
 		return nil, contract.NewBadRequest("Xray VLESS outbound requires TLS or Reality security")
 	}
 
-	settings := map[string]interface{}{
+	settings := map[string]any{
 		"address":    node.ServerAddress,
 		"port":       node.ServerPort,
 		"id":         ep.UUID,
@@ -121,17 +121,17 @@ func BuildXrayEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, erro
 	}
 
 	if node.Security == "tls" {
-		stream := map[string]interface{}{
+		stream := map[string]any{
 			"method":   "raw",
 			"security": "tls",
-			"tlsSettings": map[string]interface{}{
+			"tlsSettings": map[string]any{
 				"allowInsecure": false,
 			},
 		}
 		if node.SNI != nil && *node.SNI != "" {
-			stream["tlsSettings"].(map[string]interface{})["serverName"] = *node.SNI
+			stream["tlsSettings"].(map[string]any)["serverName"] = *node.SNI
 		}
-		return map[string]interface{}{
+		return map[string]any{
 			"protocol":       "vless",
 			"tag":            tag,
 			"settings":       settings,
@@ -144,14 +144,14 @@ func BuildXrayEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, erro
 		return nil, contract.NewBadRequest("Xray VLESS Reality outbound requires sni, public_key, short_id and fingerprint")
 	}
 
-	return map[string]interface{}{
+	return map[string]any{
 		"protocol": "vless",
 		"tag":      tag,
 		"settings": settings,
-		"streamSettings": map[string]interface{}{
+		"streamSettings": map[string]any{
 			"method":   "raw",
 			"security": "reality",
-			"realitySettings": map[string]interface{}{
+			"realitySettings": map[string]any{
 				"serverName":  *node.SNI,
 				"fingerprint": *node.Fingerprint,
 				"password":    *node.PublicKey,
@@ -161,7 +161,7 @@ func BuildXrayEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, erro
 	}, nil
 }
 
-func BuildXrayOutbound(node *model.Node, user *model.User) (map[string]interface{}, error) {
+func BuildXrayOutbound(node *model.Node, user *model.User) (map[string]any, error) {
 	tag := node.Tag
 	if tag == "" {
 		tag = node.NodeName
@@ -177,13 +177,13 @@ func BuildXrayOutbound(node *model.Node, user *model.User) (map[string]interface
 	})
 }
 
-func GenerateXrayConfigFromTemplate(cfg map[string]interface{}, endpoints []*model.Endpoint, user *model.User) (map[string]interface{}, error) {
+func GenerateXrayConfigFromTemplate(cfg map[string]any, endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
 	seenTags := make(map[string]bool)
-	var templateOutbounds []interface{}
-	if raw, ok := cfg["outbounds"].([]interface{}); ok {
+	var templateOutbounds []any
+	if raw, ok := cfg["outbounds"].([]any); ok {
 		templateOutbounds = append(templateOutbounds, raw...)
 		for _, rawOutbound := range raw {
-			if outbound, ok := rawOutbound.(map[string]interface{}); ok {
+			if outbound, ok := rawOutbound.(map[string]any); ok {
 				if tag, ok := outbound["tag"].(string); ok && tag != "" {
 					seenTags[tag] = true
 				}
@@ -191,7 +191,7 @@ func GenerateXrayConfigFromTemplate(cfg map[string]interface{}, endpoints []*mod
 		}
 	}
 
-	var generatedOutbounds []interface{}
+	var generatedOutbounds []any
 	for _, ep := range endpoints {
 		if !ep.IsActive || ep.Node == nil || !ep.Node.IsActive || !strings.EqualFold(ep.Node.Protocol, "vless") {
 			continue
@@ -209,13 +209,13 @@ func GenerateXrayConfigFromTemplate(cfg map[string]interface{}, endpoints []*mod
 	}
 
 	// Render user nodes at the front, preserving project priority order (as passed in).
-	outbounds := make([]interface{}, 0, len(generatedOutbounds)+len(templateOutbounds))
+	outbounds := make([]any, 0, len(generatedOutbounds)+len(templateOutbounds))
 	outbounds = append(outbounds, generatedOutbounds...)
 	outbounds = append(outbounds, templateOutbounds...)
 	cfg["outbounds"] = outbounds
 
 	if len(generatedOutbounds) > 0 {
-		if first, ok := generatedOutbounds[0].(map[string]interface{}); ok {
+		if first, ok := generatedOutbounds[0].(map[string]any); ok {
 			if tag, ok := first["tag"].(string); ok && tag != "" {
 				reconcileXrayRoutingRules(cfg, tag)
 			}
@@ -225,14 +225,14 @@ func GenerateXrayConfigFromTemplate(cfg map[string]interface{}, endpoints []*mod
 	return cfg, nil
 }
 
-func collectValidOutboundTags(cfg map[string]interface{}) map[string]bool {
+func collectValidOutboundTags(cfg map[string]any) map[string]bool {
 	validTags := make(map[string]bool)
-	outbounds, ok := cfg["outbounds"].([]interface{})
+	outbounds, ok := cfg["outbounds"].([]any)
 	if !ok {
 		return validTags
 	}
 	for _, raw := range outbounds {
-		if outbound, ok := raw.(map[string]interface{}); ok {
+		if outbound, ok := raw.(map[string]any); ok {
 			if tag, ok := outbound["tag"].(string); ok {
 				trimmed := strings.TrimSpace(tag)
 				if trimmed != "" {
@@ -244,15 +244,15 @@ func collectValidOutboundTags(cfg map[string]interface{}) map[string]bool {
 	return validTags
 }
 
-func reconcileXrayRoutingRules(cfg map[string]interface{}, primaryOutboundTag string) {
+func reconcileXrayRoutingRules(cfg map[string]any, primaryOutboundTag string) {
 	if primaryOutboundTag == "" {
 		return
 	}
-	routing, ok := cfg["routing"].(map[string]interface{})
+	routing, ok := cfg["routing"].(map[string]any)
 	if !ok {
 		return
 	}
-	rules, ok := routing["rules"].([]interface{})
+	rules, ok := routing["rules"].([]any)
 	if !ok {
 		return
 	}
@@ -260,7 +260,7 @@ func reconcileXrayRoutingRules(cfg map[string]interface{}, primaryOutboundTag st
 	validTags := collectValidOutboundTags(cfg)
 
 	for _, raw := range rules {
-		rule, ok := raw.(map[string]interface{})
+		rule, ok := raw.(map[string]any)
 		if !ok {
 			continue
 		}
@@ -287,11 +287,11 @@ func reconcileXrayRoutingRules(cfg map[string]interface{}, primaryOutboundTag st
 	}
 }
 
-func xrayRuleHasInboundTag(rule map[string]interface{}, want string) bool {
+func xrayRuleHasInboundTag(rule map[string]any, want string) bool {
 	switch v := rule["inboundTag"].(type) {
 	case string:
 		return strings.TrimSpace(v) == want
-	case []interface{}:
+	case []any:
 		for _, item := range v {
 			if s, ok := item.(string); ok && strings.TrimSpace(s) == want {
 				return true
@@ -307,7 +307,7 @@ func xrayRuleHasInboundTag(rule map[string]interface{}, want string) bool {
 	return false
 }
 
-func GenerateXrayConfigFromEndpoints(endpoints []*model.Endpoint, user *model.User) (map[string]interface{}, error) {
+func GenerateXrayConfigFromEndpoints(endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
 	cfg, err := LoadXrayTemplate()
 	if err != nil {
 		return nil, err
@@ -315,7 +315,7 @@ func GenerateXrayConfigFromEndpoints(endpoints []*model.Endpoint, user *model.Us
 	return GenerateXrayConfigFromTemplate(cfg, endpoints, user)
 }
 
-func GenerateXrayConfig(nodes []*model.Node, user *model.User) (map[string]interface{}, error) {
+func GenerateXrayConfig(nodes []*model.Node, user *model.User) (map[string]any, error) {
 	var endpoints []*model.Endpoint
 	userUUID := user.Token
 	if user.UUID != nil && *user.UUID != "" {

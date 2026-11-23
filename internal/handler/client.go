@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	clientAccessTTL  = 15 * time.Minute
-	clientRefreshTTL = 30 * 24 * time.Hour
+	clientAccessTTL    = 15 * time.Minute
+	clientRefreshTTL   = 30 * 24 * time.Hour
 	clientHeartbeatTTL = 300
 	clientOnlineWindow = 5 * time.Minute
 )
@@ -42,7 +42,7 @@ func RegisterClientRoutes(r chi.Router) {
 func respondClientError(w http.ResponseWriter, httpStatus, code int, msg, detail string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(httpStatus)
-	body := map[string]interface{}{"code": code, "msg": msg}
+	body := map[string]any{"code": code, "msg": msg}
 	if detail != "" {
 		body["detail"] = detail
 	}
@@ -94,7 +94,7 @@ func b64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 func signClientJWT(userID int64, username, deviceID string, ttl time.Duration) string {
 	header := b64url([]byte(`{"alg":"HS256","typ":"JWT"}`))
 	now := time.Now().UTC()
-	payload, _ := json.Marshal(map[string]interface{}{
+	payload, _ := json.Marshal(map[string]any{
 		"sub":       userID,
 		"username":  username,
 		"device_id": deviceID,
@@ -322,7 +322,7 @@ func ClientLogin(w http.ResponseWriter, r *http.Request) {
 		respondClientError(w, http.StatusBadRequest, 40001, "INVALID_ARGUMENT", "username, password and device_id are required")
 		return
 	}
-	if clientLoginRateLimited(clientIP(r)+"|"+req.Username) {
+	if clientLoginRateLimited(clientIP(r) + "|" + req.Username) {
 		respondClientError(w, http.StatusTooManyRequests, 42901, "RATE_LIMITED", "too many login attempts, try later")
 		return
 	}
@@ -360,7 +360,7 @@ func ClientLogin(w http.ResponseWriter, r *http.Request) {
 		if cnt >= limit {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 40901, "msg": "DEVICE_LIMIT_EXCEEDED", "detail": "已达设备上限，请先踢掉其他设备",
 			})
 			return
@@ -406,12 +406,12 @@ func ClientLogin(w http.ResponseWriter, r *http.Request) {
 	access := signClientJWT(user.ID, user.Name, req.DeviceID, clientAccessTTL)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"access_token":  access,
 		"refresh_token": refresh,
 		"expires_in":    int(clientAccessTTL.Seconds()),
-		"user":          map[string]interface{}{"id": user.ID, "username": user.Name},
-		"device":        map[string]interface{}{"id": req.DeviceID, "limit": limit, "current_count": count},
+		"user":          map[string]any{"id": user.ID, "username": user.Name},
+		"device":        map[string]any{"id": req.DeviceID, "limit": limit, "current_count": count},
 	})
 }
 
@@ -465,7 +465,7 @@ func ClientRefresh(w http.ResponseWriter, r *http.Request) {
 	access := signClientJWT(user.ID, user.Name, dev.DeviceUUID, clientAccessTTL)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"access_token": access, "refresh_token": refresh, "expires_in": int(clientAccessTTL.Seconds()),
 	})
 }
@@ -536,7 +536,7 @@ func ClientHeartbeat(w http.ResponseWriter, r *http.Request) {
 		WherePK().Exec(r.Context())
 
 	allowed, reason := evaluateClientAllowed(r.Context(), auth.User, dev)
-	resp := map[string]interface{}{
+	resp := map[string]any{
 		"allowed": allowed, "reason": reason, "reason_msg": heartbeatReasonMsg(reason),
 		"server_time": now.Format(time.RFC3339),
 	}
@@ -613,7 +613,7 @@ func ClientNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	endpoints := getUserActiveEndpoints(auth.User)
-	nodes := make([]map[string]interface{}, 0, len(endpoints))
+	nodes := make([]map[string]any, 0, len(endpoints))
 	for _, ep := range endpoints {
 		if ep == nil || ep.Node == nil {
 			continue
@@ -630,7 +630,7 @@ func ClientNodes(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		item := map[string]interface{}{
+		item := map[string]any{
 			"id": n.ID, "tag": ep.Tag, "protocol": n.Protocol,
 			"server_address": n.ServerAddress, "server_port": n.ServerPort,
 			"transport": transport, "security": n.Security,
@@ -674,7 +674,7 @@ func ClientNodes(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"template_version": templateVersion, "nodes": nodes})
+	_ = json.NewEncoder(w).Encode(map[string]any{"template_version": templateVersion, "nodes": nodes})
 }
 
 // ---------- 5/6. devices ----------
@@ -689,13 +689,13 @@ func ClientListDevices(w http.ResponseWriter, r *http.Request) {
 	var devs []*model.ClientDevice
 	_ = db.DB.NewSelect().Model(&devs).Where("user_id = ? AND kicked = false", auth.User.ID).Order("last_seen_at DESC").Scan(r.Context())
 	now := time.Now().UTC()
-	items := make([]map[string]interface{}, 0, len(devs))
+	items := make([]map[string]any, 0, len(devs))
 	for _, d := range devs {
 		online := false
 		if !d.LastHeartbeatAt.IsZero() && now.Sub(d.LastHeartbeatAt) <= clientOnlineWindow {
 			online = true
 		}
-		items = append(items, map[string]interface{}{
+		items = append(items, map[string]any{
 			"id": d.DeviceUUID, "device_name": d.DeviceName, "platform": d.Platform, "ip": d.IP,
 			"last_heartbeat_at": d.LastHeartbeatAt.UTC().Format(time.RFC3339),
 			"is_current":        d.DeviceUUID == auth.Device.DeviceUUID,
@@ -704,7 +704,7 @@ func ClientListDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"limit": limit, "devices": items})
+	_ = json.NewEncoder(w).Encode(map[string]any{"limit": limit, "devices": items})
 }
 
 func ClientKickDevice(w http.ResponseWriter, r *http.Request) {

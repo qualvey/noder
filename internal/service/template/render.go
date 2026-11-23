@@ -37,13 +37,13 @@ func NormalizeTemplateType(value string) string {
 }
 
 func DetectTemplateType(data []byte) string {
-	var value interface{}
+	var value any
 	if jsonutil.Unmarshal(data, &value) == nil {
 		if detected := detectTemplateTypeValue(value); detected != "" {
 			return detected
 		}
 	}
-	var yamlValue interface{}
+	var yamlValue any
 	if yaml.Unmarshal(data, &yamlValue) == nil {
 		if detected := detectTemplateTypeValue(yamlValue); detected != "" {
 			return detected
@@ -125,18 +125,18 @@ func DetectTemplateTypeFromZip(zipData []byte, templateName string) (string, err
 	return "", nil
 }
 
-func detectTemplateTypeValue(value interface{}) string {
-	root, ok := value.(map[string]interface{})
+func detectTemplateTypeValue(value any) string {
+	root, ok := value.(map[string]any)
 	if !ok {
 		return ""
 	}
 	for _, section := range []string{"outbounds", "inbounds"} {
-		items, ok := root[section].([]interface{})
+		items, ok := root[section].([]any)
 		if !ok {
 			continue
 		}
 		for _, item := range items {
-			object, ok := item.(map[string]interface{})
+			object, ok := item.(map[string]any)
 			if !ok {
 				continue
 			}
@@ -353,10 +353,7 @@ func renderZipForUserWithProgress(zipData []byte, templateName *string, user *mo
 			}
 			reader := &progressReader{reader: raw, onRead: func(read uint64) {
 				if onProgress != nil {
-					progress := processedWeight + read
-					if progress > totalWeight {
-						progress = totalWeight
-					}
+					progress := min(processedWeight+read, totalWeight)
 					onProgress(progress, totalWeight)
 				}
 			}}
@@ -372,10 +369,7 @@ func renderZipForUserWithProgress(zipData []byte, templateName *string, user *mo
 				if onProgress == nil {
 					return
 				}
-				processed := processedWeight + read
-				if processed > totalWeight {
-					processed = totalWeight
-				}
+				processed := min(processedWeight+read, totalWeight)
 				onProgress(processed, totalWeight)
 			})
 			_ = rc.Close()

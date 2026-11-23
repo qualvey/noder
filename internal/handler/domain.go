@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 	"noder/internal/db"
 	"noder/internal/model"
 )
@@ -54,6 +55,9 @@ func ListCredentials(w http.ResponseWriter, r *http.Request) {
 type CredentialUpdate struct {
 	Status    *string    `json:"status"`
 	ExpiresAt *time.Time `json:"expires_at"`
+	UUIDValue *string    `json:"uuid_value"`
+	Username  *string    `json:"username"`
+	Password  *string    `json:"password"`
 }
 
 func UpdateCredential(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +71,116 @@ func UpdateCredential(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return
+	}
+	materialChange := req.UUIDValue != nil || req.Username != nil || req.Password != nil
+	if materialChange && req.Status != nil && *req.Status == model.CredentialStatusRevoked {
+		RespondError(w, http.StatusConflict, "cannot rotate credential material and revoke in one call: restore status first")
+		return
+	}
+	if materialChange && credential.Status == model.CredentialStatusRevoked {
+		RespondError(w, http.StatusConflict, "credential is revoked: restore status before rotating material")
+		return
+	}
+	if materialChange {
+		// 方案 B 隔离线：被 legacy 兼容表链住的 credential 一律拒绝，
+		// 指去 /api/users 兼容口改，避免正表改完又被 SyncLegacyUserCredentials 盖回去。
+		exists, _ := db.DB.NewSelect().Model((*model.LegacyMigrationMap)(nil)).
+			Where("credential_id = ?", credential.ID).Exists(r.Context())
+		if exists {
+			RespondError(w, http.StatusConflict, "credential is legacy-mapped: edit via PUT /api/users/:id or PUT /api/users/:uid/endpoints/:epId instead")
+			return
+		}
+		var grants []*model.AccessGrant
+		_ = db.DB.NewSelect().Model(&grants).Where("credential_id = ?", credential.ID).Scan(r.Context())
+		endpointIDs := make([]int64, 0, len(grants))
+		seenEp := make(map[int64]bool)
+		for _, g := range grants {
+			if g == nil || g.EndpointID <= 0 || seenEp[g.EndpointID] {
+				continue
+			}
+			seenEp[g.EndpointID] = true
+			endpointIDs = append(endpointIDs, g.EndpointID)
+		}
+		needUUID := false
+		needPassword := false
+		needUsername := false
+		scheme := strings.ToLower(strings.TrimSpace(credential.Scheme))
+		if scheme == "vless" || scheme == "tuic" {
+			needUUID = true
+		}
+		if scheme == "tuic" {
+			needPassword = true
+		}
+		if scheme == "socks" {
+			needUsername = true
+			needPassword = true
+		}
+		if len(endpointIDs) > 0 {
+			var endpoints []*model.Node
+			_ = db.DB.NewSelect().Model(&endpoints).Where("id IN (?)", bun.In(endpointIDs)).Scan(r.Context())
+			for _, ep := range endpoints {
+				if ep == nil {
+					continue
+				}
+				proto := strings.ToLower(strings.TrimSpace(ep.Protocol))
+				if proto == "vless" || proto == "tuic" {
+					needUUID = true
+				}
+				if proto == "tuic" {
+					needPassword = true
+				}
+				if proto == "socks5" || proto == "socks" {
+					needUsername = true
+					needPassword = true
+				}
+			}
+		}
+		newUUID := credential.UUIDValue
+		if req.UUIDValue != nil {
+			if trimmed := strings.TrimSpace(*req.UUIDValue); trimmed == "" {
+				newUUID = nil
+			} else {
+				if _, err := uuid.Parse(trimmed); err != nil {
+					RespondError(w, http.StatusBadRequest, "invalid uuid_value: must be a UUID")
+					return
+				}
+				newUUID = &trimmed
+			}
+		}
+		newUsername := credential.Username
+		if req.Username != nil {
+			if trimmed := strings.TrimSpace(*req.Username); trimmed == "" {
+				newUsername = nil
+			} else {
+				newUsername = &trimmed
+			}
+		}
+		newPassword := credential.PasswordCiphertext
+		if req.Password != nil {
+			if trimmed := strings.TrimSpace(*req.Password); trimmed == "" {
+				newPassword = nil
+			} else {
+				newPassword = &trimmed
+			}
+		}
+		if needUUID && (newUUID == nil || strings.TrimSpace(*newUUID) == "") {
+			RespondError(w, http.StatusBadRequest, "uuid_value is required for vless/tuic credential")
+			return
+		}
+		if needPassword && (newPassword == nil || strings.TrimSpace(*newPassword) == "") {
+			RespondError(w, http.StatusBadRequest, "password is required for tuic/socks credential")
+			return
+		}
+		if needUsername && (newUsername == nil || strings.TrimSpace(*newUsername) == "") {
+			RespondError(w, http.StatusBadRequest, "username is required for socks credential")
+			return
+		}
+		credential.UUIDValue = newUUID
+		credential.Username = newUsername
+		credential.PasswordCiphertext = newPassword
+		if credential.Status == model.CredentialStatusPendingBinding {
+			credential.Status = model.CredentialStatusActive
+		}
 	}
 	if req.Status != nil {
 		switch *req.Status {
@@ -88,6 +202,58 @@ func UpdateCredential(w http.ResponseWriter, r *http.Request) {
 		_ = db.DB.NewSelect().Model(&credential).Where("id = ?", credential.ID).Scan(r.Context())
 	} else if _, err := db.DB.NewUpdate().Model(&credential).WherePK().Exec(r.Context()); err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if materialChange && credential.Status != model.CredentialStatusRevoked {
+		var grants []*model.AccessGrant
+		_ = db.DB.NewSelect().Model(&grants).Where("credential_id = ?", credential.ID).Scan(r.Context())
+		grantIDs := make([]string, 0, len(grants))
+		epSet := make(map[int64]bool)
+		var epIDs []int64
+		for _, g := range grants {
+			if g == nil {
+				continue
+			}
+			grantIDs = append(grantIDs, g.ID)
+			if g.EndpointID > 0 && !epSet[g.EndpointID] {
+				epSet[g.EndpointID] = true
+				epIDs = append(epIDs, g.EndpointID)
+			}
+		}
+		if len(epIDs) > 0 {
+			var endpoints []*model.Node
+			_ = db.DB.NewSelect().Model(&endpoints).Where("id IN (?)", bun.In(epIDs)).Scan(r.Context())
+			epByID := make(map[int64]*model.Node, len(endpoints))
+			for _, ep := range endpoints {
+				if ep != nil {
+					epByID[ep.ID] = ep
+				}
+			}
+			desired := model.CredentialStatusActive
+			if credential.Status == model.CredentialStatusDisabled {
+				desired = model.CredentialStatusDisabled
+			}
+			for _, epID := range epIDs {
+				if ep := epByID[epID]; ep != nil {
+					if strings.EqualFold(strings.TrimSpace(ep.Protocol), "socks5") || ep.IsAgentless {
+						continue
+					}
+				}
+				createDesiredDeployments(r.Context(), credential.ID, epID, desired)
+			}
+		}
+		raw, _ := json.Marshal(credential)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		out["affected_grant_ids"] = grantIDs
+		out["affected_endpoint_ids"] = epIDs
+		if out["affected_grant_ids"] == nil {
+			out["affected_grant_ids"] = []string{}
+		}
+		if out["affected_endpoint_ids"] == nil {
+			out["affected_endpoint_ids"] = []int64{}
+		}
+		RespondJSON(w, http.StatusOK, out)
 		return
 	}
 	RespondJSON(w, http.StatusOK, credential)

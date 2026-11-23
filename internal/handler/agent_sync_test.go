@@ -108,13 +108,13 @@ func TestAgentHeartbeat(t *testing.T) {
 	}
 
 	// 3. Valid Heartbeat (xray running) -> 200, state online
-	hbBody := map[string]interface{}{
+	hbBody := map[string]any{
 		"agent_version": "1.0.0",
 		"xray_version":  "1.8.24",
 		"hostname":      "line-hk-01",
 		"capabilities":  []string{"xray.vless", "traffic"},
 		"xray_running":  true,
-		"endpoints": []map[string]interface{}{
+		"endpoints": []map[string]any{
 			{
 				"endpoint_id": node.ID,
 				"inbound_tag": "in-443",
@@ -166,7 +166,7 @@ func TestAgentHeartbeat(t *testing.T) {
 	}
 
 	// 4. Heartbeat with xray down -> 200, state xray_offline, 派发门禁 false
-	hbDown := map[string]interface{}{
+	hbDown := map[string]any{
 		"agent_version": "1.0.0",
 		"xray_version":  "1.8.24",
 		"hostname":      "line-hk-01",
@@ -196,7 +196,7 @@ func TestAgentHeartbeat(t *testing.T) {
 
 	// 5. Heartbeat without xray fields (old agent) -> 不覆盖 xray 列；
 	// 全新 unknown agent 按离线处理
-	hbLegacy := map[string]interface{}{"agent_version": "1.0.0"}
+	hbLegacy := map[string]any{"agent_version": "1.0.0"}
 	legacyBytes, _ := json.Marshal(hbLegacy)
 	req = httptest.NewRequest("POST", "/api/agent/v1/heartbeat", bytes.NewReader(legacyBytes))
 	req.Header.Set("X-Agent-Token", *agent.ControlTokenCiphertext)
@@ -320,8 +320,8 @@ func TestAgentDeploymentsAndReport(t *testing.T) {
 	}
 
 	// 3. Report Deployments: Stale Revision Conflict
-	staleReport := map[string]interface{}{
-		"items": []map[string]interface{}{
+	staleReport := map[string]any{
+		"items": []map[string]any{
 			{
 				"credential_id": cred.ID,
 				"endpoint_id":   node.ID,
@@ -360,8 +360,8 @@ func TestAgentDeploymentsAndReport(t *testing.T) {
 	}
 
 	// 4. Report Deployments: Successful Current Revision
-	okReport := map[string]interface{}{
-		"items": []map[string]interface{}{
+	okReport := map[string]any{
+		"items": []map[string]any{
 			{
 				"credential_id": cred.ID,
 				"endpoint_id":   node.ID,
@@ -419,15 +419,15 @@ func TestAgentTrafficReportIdempotency(t *testing.T) {
 	}
 	_, _ = db.DB.NewInsert().Model(grant).Exec(ctx)
 
-	trafficReport := map[string]interface{}{
+	trafficReport := map[string]any{
 		"report_id":   "rep-uuid-0001",
 		"endpoint_id": node.ID,
 		"observed_at": time.Now().UTC().Format(time.RFC3339),
-		"items": []map[string]interface{}{
+		"items": []map[string]any{
 			{
-				"credential_id": cred.ID,
-				"grant_id":      grant.ID,
-				"uplink_bytes":  500,
+				"credential_id":  cred.ID,
+				"grant_id":       grant.ID,
+				"uplink_bytes":   500,
 				"downlink_bytes": 1500,
 			},
 		},
@@ -495,8 +495,8 @@ func TestAgentStateSyncFullySynced(t *testing.T) {
 	}
 
 	present := true
-	body := map[string]interface{}{
-		"items": []map[string]interface{}{
+	body := map[string]any{
+		"items": []map[string]any{
 			{"credential_id": credID, "endpoint_id": node.ID, "applied_state": "active", "revision": "100", "present": present},
 		},
 	}
@@ -511,10 +511,10 @@ func TestAgentStateSyncFullySynced(t *testing.T) {
 	var resp struct {
 		Code int `json:"code"`
 		Data struct {
-			Drift       []map[string]interface{} `json:"drift"`
-			Conflicts   []map[string]interface{} `json:"conflicts"`
-			NextSyncSec int                      `json:"next_sync_sec"`
-			ServerTime  string                   `json:"server_time"`
+			Drift       []map[string]any `json:"drift"`
+			Conflicts   []map[string]any `json:"conflicts"`
+			NextSyncSec int              `json:"next_sync_sec"`
+			ServerTime  string           `json:"server_time"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
@@ -568,8 +568,8 @@ func TestAgentStateSyncDrift(t *testing.T) {
 		}
 	}
 
-	body := map[string]interface{}{
-		"items": []map[string]interface{}{
+	body := map[string]any{
+		"items": []map[string]any{
 			// credAdd: present=false -> should trigger add
 			{"credential_id": credAdd, "endpoint_id": node.ID, "applied_state": "active", "revision": "200", "present": false},
 			// credUpd: wrong revision -> update
@@ -591,10 +591,10 @@ func TestAgentStateSyncDrift(t *testing.T) {
 	var resp struct {
 		Code int `json:"code"`
 		Data struct {
-			Drift       []map[string]interface{} `json:"drift"`
-			Conflicts   []map[string]interface{} `json:"conflicts"`
-			NextSyncSec int                      `json:"next_sync_sec"`
-			ServerTime  string                   `json:"server_time"`
+			Drift       []map[string]any `json:"drift"`
+			Conflicts   []map[string]any `json:"conflicts"`
+			NextSyncSec int              `json:"next_sync_sec"`
+			ServerTime  string           `json:"server_time"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
@@ -647,8 +647,8 @@ func TestAgentStateSyncNotBound(t *testing.T) {
 	_ = node // keep bound node exists
 
 	credID := "cred_notbound_001"
-	body := map[string]interface{}{
-		"items": []map[string]interface{}{
+	body := map[string]any{
+		"items": []map[string]any{
 			{"credential_id": credID, "endpoint_id": otherNode.ID, "applied_state": "active", "revision": "1", "present": true},
 		},
 	}
@@ -663,9 +663,9 @@ func TestAgentStateSyncNotBound(t *testing.T) {
 	var resp struct {
 		Code int `json:"code"`
 		Data struct {
-			Drift       []map[string]interface{} `json:"drift"`
-			Conflicts   []map[string]interface{} `json:"conflicts"`
-			NextSyncSec int                      `json:"next_sync_sec"`
+			Drift       []map[string]any `json:"drift"`
+			Conflicts   []map[string]any `json:"conflicts"`
+			NextSyncSec int              `json:"next_sync_sec"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
@@ -761,10 +761,10 @@ func TestAgentGetNodeConfigEmpty(t *testing.T) {
 	var resp struct {
 		Code int `json:"code"`
 		Data struct {
-			Revision  string                 `json:"revision"`
-			Inbounds  []json.RawMessage      `json:"inbounds"`
-			Outbounds []json.RawMessage      `json:"outbounds"`
-			Routing   map[string]interface{} `json:"routing"`
+			Revision  string            `json:"revision"`
+			Inbounds  []json.RawMessage `json:"inbounds"`
+			Outbounds []json.RawMessage `json:"outbounds"`
+			Routing   map[string]any    `json:"routing"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
@@ -789,7 +789,7 @@ func TestAgentReportHealth(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	body := map[string]interface{}{
+	body := map[string]any{
 		"agent_version":  "1.0.0",
 		"xray_version":   "26.10.0",
 		"hostname":       "line-hk-01",
@@ -800,7 +800,7 @@ func TestAgentReportHealth(t *testing.T) {
 			"outbound": "degraded",
 			"routing":  "healthy",
 		},
-		"anomalies": []map[string]interface{}{
+		"anomalies": []map[string]any{
 			{
 				"dimension":    "outbound",
 				"resource_key": "landing-hk-01",
@@ -865,7 +865,7 @@ func TestAgentReportHealthIdempotent(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	body := map[string]interface{}{
+	body := map[string]any{
 		"agent_version":  "1.0.0",
 		"xray_version":   "26.10.0",
 		"hostname":       "line-hk-01",
@@ -876,7 +876,7 @@ func TestAgentReportHealthIdempotent(t *testing.T) {
 			"outbound": "healthy",
 			"routing":  "healthy",
 		},
-		"anomalies":   []map[string]interface{}{},
+		"anomalies":   []map[string]any{},
 		"observed_at": "2026-11-16T12:00:00Z",
 	}
 	b, _ := json.Marshal(body)
@@ -951,9 +951,9 @@ func TestAgentStateSyncV2Present(t *testing.T) {
 	}
 
 	// V2 format: last_revision + present list
-	v2Req := map[string]interface{}{
+	v2Req := map[string]any{
 		"last_revision": "1710000000300",
-		"present": []map[string]interface{}{
+		"present": []map[string]any{
 			// credRevMismatch reported with revision 299
 			{
 				"credential_id": credRevMismatch,
@@ -994,10 +994,10 @@ func TestAgentStateSyncV2Present(t *testing.T) {
 	var resp struct {
 		Code int `json:"code"`
 		Data struct {
-			Drift       []map[string]interface{} `json:"drift"`
-			Conflicts   []map[string]interface{} `json:"conflicts"`
-			NextSyncSec int                      `json:"next_sync_sec"`
-			ServerTime  string                   `json:"server_time"`
+			Drift       []map[string]any `json:"drift"`
+			Conflicts   []map[string]any `json:"conflicts"`
+			NextSyncSec int              `json:"next_sync_sec"`
+			ServerTime  string           `json:"server_time"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
@@ -1065,12 +1065,12 @@ func TestAgentHeartbeatEndpointProjection(t *testing.T) {
 		Set("topology_config = ?", topoConfig).
 		Where("id = ?", agent.ID).Exec(ctx)
 
-	hbBody := map[string]interface{}{
+	hbBody := map[string]any{
 		"agent_version": "1.0.0",
 		"xray_version":  "1.8.24",
 		"hostname":      "edge-hk-02.example.com",
 		"capabilities":  []string{"xray.trojan"},
-		"endpoints": []map[string]interface{}{
+		"endpoints": []map[string]any{
 			{
 				"endpoint_id": 0,
 				"inbound_tag": "in-8443",
@@ -1138,8 +1138,8 @@ func TestAgentStateSyncV1Compat(t *testing.T) {
 	}
 
 	// Legacy V1 format: "items" array with present boolean flags
-	v1Req := map[string]interface{}{
-		"items": []map[string]interface{}{
+	v1Req := map[string]any{
+		"items": []map[string]any{
 			// credMissing: present=false -> missing
 			{
 				"credential_id": credMissing,
@@ -1188,10 +1188,10 @@ func TestAgentStateSyncV1Compat(t *testing.T) {
 	var resp struct {
 		Code int `json:"code"`
 		Data struct {
-			Drift       []map[string]interface{} `json:"drift"`
-			Conflicts   []map[string]interface{} `json:"conflicts"`
-			NextSyncSec int                      `json:"next_sync_sec"`
-			ServerTime  string                   `json:"server_time"`
+			Drift       []map[string]any `json:"drift"`
+			Conflicts   []map[string]any `json:"conflicts"`
+			NextSyncSec int              `json:"next_sync_sec"`
+			ServerTime  string           `json:"server_time"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
@@ -1269,10 +1269,10 @@ func TestAgentHeartbeatEndpointProjectionMultiAgentIsolation(t *testing.T) {
 		Where("id = ?", agent1.ID).Exec(ctx)
 
 	// Agent 1 heartbeat
-	hb1 := map[string]interface{}{
+	hb1 := map[string]any{
 		"agent_version": "1.0.0",
 		"hostname":      "host-agent-1.example.com",
-		"endpoints": []map[string]interface{}{
+		"endpoints": []map[string]any{
 			{"endpoint_id": 0, "inbound_tag": "in-shared-443", "ready": true},
 		},
 	}
@@ -1286,10 +1286,10 @@ func TestAgentHeartbeatEndpointProjectionMultiAgentIsolation(t *testing.T) {
 	}
 
 	// Agent 2 heartbeat with identical inbound_tag
-	hb2 := map[string]interface{}{
+	hb2 := map[string]any{
 		"agent_version": "1.0.0",
 		"hostname":      "host-agent-2.example.com",
-		"endpoints": []map[string]interface{}{
+		"endpoints": []map[string]any{
 			{"endpoint_id": 0, "inbound_tag": "in-shared-443", "ready": true},
 		},
 	}
@@ -1333,5 +1333,3 @@ func TestAgentHeartbeatEndpointProjectionMultiAgentIsolation(t *testing.T) {
 		t.Fatalf("expected node2 host host-agent-2.example.com, got %s", node2.ServerAddress)
 	}
 }
-
-

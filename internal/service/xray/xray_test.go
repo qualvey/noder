@@ -45,15 +45,15 @@ func TestBuildXrayOutbound(t *testing.T) {
 	if outbound["protocol"] != "vless" || outbound["tag"] != "vless-01" {
 		t.Fatalf("unexpected outbound identity: %#v", outbound)
 	}
-	settings := outbound["settings"].(map[string]interface{})
+	settings := outbound["settings"].(map[string]any)
 	if settings["id"] != "11111111-1111-4111-8111-111111111111" || settings["encryption"] != "none" {
 		t.Errorf("unexpected VLESS settings: %#v", settings)
 	}
-	stream := outbound["streamSettings"].(map[string]interface{})
+	stream := outbound["streamSettings"].(map[string]any)
 	if stream["method"] != "raw" || stream["security"] != "reality" {
 		t.Errorf("unexpected stream settings: %#v", stream)
 	}
-	reality := stream["realitySettings"].(map[string]interface{})
+	reality := stream["realitySettings"].(map[string]any)
 	if reality["serverName"] != "www.example.com" || reality["password"] != "public-key" || reality["shortId"] != "01234567" {
 		t.Errorf("unexpected Reality settings: %#v", reality)
 	}
@@ -80,21 +80,21 @@ func TestBuildXrayXHTTPOutbound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildXrayOutbound xhttp failed: %v", err)
 	}
-	settings := outbound["settings"].(map[string]interface{})
-	vnext := settings["vnext"].([]interface{})[0].(map[string]interface{})
-	users := vnext["users"].([]interface{})[0].(map[string]interface{})
+	settings := outbound["settings"].(map[string]any)
+	vnext := settings["vnext"].([]any)[0].(map[string]any)
+	users := vnext["users"].([]any)[0].(map[string]any)
 	if vnext["address"] != "test.ryugo.org" || vnext["port"] != 443 || users["flow"] != "" {
 		t.Fatalf("unexpected xhttp vnext settings: %#v", settings)
 	}
-	stream := outbound["streamSettings"].(map[string]interface{})
+	stream := outbound["streamSettings"].(map[string]any)
 	if stream["network"] != "xhttp" || stream["security"] != "tls" {
 		t.Fatalf("unexpected xhttp stream settings: %#v", stream)
 	}
-	tls := stream["tlsSettings"].(map[string]interface{})
+	tls := stream["tlsSettings"].(map[string]any)
 	if tls["serverName"] != "test.ryugo.org" || tls["allowInsecure"] != false {
 		t.Fatalf("unexpected xhttp TLS settings: %#v", tls)
 	}
-	xhttp := stream["xhttpSettings"].(map[string]interface{})
+	xhttp := stream["xhttpSettings"].(map[string]any)
 	if xhttp["path"] != "/api/v1/data" || xhttp["mode"] != "auto" {
 		t.Fatalf("unexpected xhttp settings: %#v", xhttp)
 	}
@@ -127,14 +127,14 @@ func TestGenerateXrayConfigPreservesTemplateAndRejectsDuplicateTag(t *testing.T)
 	if cfg["log"] == nil {
 		t.Error("template field log was not preserved")
 	}
-	outbounds := cfg["outbounds"].([]interface{})
+	outbounds := cfg["outbounds"].([]any)
 	if len(outbounds) != 2 {
 		t.Fatalf("expected generated outbound plus template outbound, got %#v", outbounds)
 	}
-	if outbounds[0].(map[string]interface{})["tag"] != "vless-01" {
+	if outbounds[0].(map[string]any)["tag"] != "vless-01" {
 		t.Fatalf("expected user nodes prepended in priority order, got %#v", outbounds)
 	}
-	if outbounds[1].(map[string]interface{})["tag"] != "direct" {
+	if outbounds[1].(map[string]any)["tag"] != "direct" {
 		t.Fatalf("expected template outbound preserved after user nodes, got %#v", outbounds)
 	}
 
@@ -156,7 +156,7 @@ func TestGenerateXrayConfigSkipsUnsupportedEndpoints(t *testing.T) {
 	vless := testXrayNode()
 
 	cfg, err := GenerateXrayConfigFromTemplate(
-		map[string]interface{}{"outbounds": []interface{}{}},
+		map[string]any{"outbounds": []any{}},
 		[]*model.Endpoint{
 			{Node: tuic, Tag: "tuic-01", UUID: "tuic-uuid", IsActive: true},
 			{Node: vless, Tag: "vless-01", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
@@ -167,11 +167,11 @@ func TestGenerateXrayConfigSkipsUnsupportedEndpoints(t *testing.T) {
 		t.Fatalf("mixed Xray endpoints should render: %v", err)
 	}
 
-	outbounds := cfg["outbounds"].([]interface{})
+	outbounds := cfg["outbounds"].([]any)
 	if len(outbounds) != 1 {
 		t.Fatalf("expected only the VLESS outbound, got %#v", outbounds)
 	}
-	if outbounds[0].(map[string]interface{})["tag"] != "vless-01" {
+	if outbounds[0].(map[string]any)["tag"] != "vless-01" {
 		t.Fatalf("unexpected rendered outbound: %#v", outbounds[0])
 	}
 }
@@ -183,12 +183,12 @@ func TestGenerateXrayConfigPrependsUserNodesAndRewritesDNSProxy(t *testing.T) {
 	second.Tag = "node-b"
 
 	cfg, err := GenerateXrayConfigFromTemplate(
-		map[string]interface{}{
-			"outbounds": []interface{}{map[string]interface{}{"protocol": "freedom", "tag": "direct"}},
-			"routing": map[string]interface{}{
-				"rules": []interface{}{
-					map[string]interface{}{"inboundTag": []interface{}{"dns-proxy"}, "outboundTag": "Proxy"},
-					map[string]interface{}{"inboundTag": []interface{}{"dns-direct"}, "outboundTag": "direct"},
+		map[string]any{
+			"outbounds": []any{map[string]any{"protocol": "freedom", "tag": "direct"}},
+			"routing": map[string]any{
+				"rules": []any{
+					map[string]any{"inboundTag": []any{"dns-proxy"}, "outboundTag": "Proxy"},
+					map[string]any{"inboundTag": []any{"dns-direct"}, "outboundTag": "direct"},
 				},
 			},
 		},
@@ -202,11 +202,11 @@ func TestGenerateXrayConfigPrependsUserNodesAndRewritesDNSProxy(t *testing.T) {
 		t.Fatalf("GenerateXrayConfigFromTemplate failed: %v", err)
 	}
 
-	outbounds := cfg["outbounds"].([]interface{})
+	outbounds := cfg["outbounds"].([]any)
 	gotTags := []string{
-		outbounds[0].(map[string]interface{})["tag"].(string),
-		outbounds[1].(map[string]interface{})["tag"].(string),
-		outbounds[2].(map[string]interface{})["tag"].(string),
+		outbounds[0].(map[string]any)["tag"].(string),
+		outbounds[1].(map[string]any)["tag"].(string),
+		outbounds[2].(map[string]any)["tag"].(string),
 	}
 	wantTags := []string{"node-a", "node-b", "direct"}
 	for i := range wantTags {
@@ -215,11 +215,11 @@ func TestGenerateXrayConfigPrependsUserNodesAndRewritesDNSProxy(t *testing.T) {
 		}
 	}
 
-	rules := cfg["routing"].(map[string]interface{})["rules"].([]interface{})
-	if rules[0].(map[string]interface{})["outboundTag"] != "node-a" {
+	rules := cfg["routing"].(map[string]any)["rules"].([]any)
+	if rules[0].(map[string]any)["outboundTag"] != "node-a" {
 		t.Fatalf("dns-proxy rule should point to first node, got %#v", rules[0])
 	}
-	if rules[1].(map[string]interface{})["outboundTag"] != "direct" {
+	if rules[1].(map[string]any)["outboundTag"] != "direct" {
 		t.Fatalf("other routing rules should be preserved, got %#v", rules[1])
 	}
 }
@@ -229,7 +229,7 @@ func TestXrayTemplateSupportsComments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cfg map[string]interface{}
+	var cfg map[string]any
 	if err := jsonutil.Unmarshal(data, &cfg); err != nil {
 		t.Fatalf("invalid template JSON: %v", err)
 	}
@@ -241,78 +241,78 @@ func TestGenerateXrayConfigReconcilesInvalidOutboundTags(t *testing.T) {
 	secondaryNode := testXrayNode()
 	secondaryNode.Tag = "secondary-proxy"
 
-	template := map[string]interface{}{
-		"outbounds": []interface{}{
-			map[string]interface{}{"protocol": "freedom", "tag": "direct"},
-			map[string]interface{}{"protocol": "blackhole", "tag": "block"},
-			map[string]interface{}{"protocol": "dns", "tag": "dns-out"},
+	template := map[string]any{
+		"outbounds": []any{
+			map[string]any{"protocol": "freedom", "tag": "direct"},
+			map[string]any{"protocol": "blackhole", "tag": "block"},
+			map[string]any{"protocol": "dns", "tag": "dns-out"},
 		},
-		"routing": map[string]interface{}{
-			"rules": []interface{}{
+		"routing": map[string]any{
+			"rules": []any{
 				// 1. dns-proxy rule with invalid placeholder tag "usp" -> must become primary-proxy
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
-					"inboundTag":  []interface{}{"dns-proxy"},
+					"inboundTag":  []any{"dns-proxy"},
 					"outboundTag": "usp",
 				},
 				// 2. General rule with non-existent tag "usp" -> must become primary-proxy
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
 					"network":     "tcp,udp",
 					"outboundTag": "usp",
 				},
 				// 3. General rule with placeholder "proxy" -> must become primary-proxy
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
-					"domain":      []interface{}{"geosite:google"},
+					"domain":      []any{"geosite:google"},
 					"outboundTag": "proxy",
 				},
 				// 4. DNS port rule with valid template outbound "dns-out" -> must be untouched
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
 					"port":        "53",
 					"outboundTag": "dns-out",
 				},
 				// 5. Domestic domain rule with valid template outbound "direct" -> must be untouched
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
-					"domain":      []interface{}{"geosite:cn"},
+					"domain":      []any{"geosite:cn"},
 					"outboundTag": "direct",
 				},
 				// 6. Block rule with valid template outbound "block" -> must be untouched
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
-					"protocol":    []interface{}{"bittorrent"},
+					"protocol":    []any{"bittorrent"},
 					"outboundTag": "block",
 				},
 				// 7. Explicit rule pointing to valid secondary user node -> must be untouched
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
-					"domain":      []interface{}{"domain:custom.org"},
+					"domain":      []any{"domain:custom.org"},
 					"outboundTag": "secondary-proxy",
 				},
 				// 8. Rule without outboundTag (balancerTag) -> must not be modified
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
-					"inboundTag":  []interface{}{"tun"},
+					"inboundTag":  []any{"tun"},
 					"balancerTag": "all-balancers",
 				},
 				// 9. Rule with empty outboundTag "" -> must become primary-proxy
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
-					"domain":      []interface{}{"domain:empty-tag.org"},
+					"domain":      []any{"domain:empty-tag.org"},
 					"outboundTag": "",
 				},
 				// 10. Rule with invalid non-string outboundTag -> must become primary-proxy
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
-					"domain":      []interface{}{"domain:invalid-type.org"},
+					"domain":      []any{"domain:invalid-type.org"},
 					"outboundTag": 12345,
 				},
 				// 11. Malformed non-map rule -> must be safely ignored without panic
 				"malformed-rule-entry",
 				// 12. Rule with whitespace around dns-proxy inbound tag -> must become primary-proxy
-				map[string]interface{}{
+				map[string]any{
 					"type":        "field",
 					"inboundTag":  "  dns-proxy  ",
 					"outboundTag": "direct",
@@ -332,65 +332,65 @@ func TestGenerateXrayConfigReconcilesInvalidOutboundTags(t *testing.T) {
 	}
 
 	// 1. Verify outbounds order: user nodes prepended at index 0 and 1, followed by template outbounds
-	outbounds, ok := cfg["outbounds"].([]interface{})
+	outbounds, ok := cfg["outbounds"].([]any)
 	if !ok || len(outbounds) != 5 {
 		t.Fatalf("expected 5 outbounds, got %#v", cfg["outbounds"])
 	}
 	expectedTags := []string{"primary-proxy", "secondary-proxy", "direct", "block", "dns-out"}
 	for i, want := range expectedTags {
-		got := outbounds[i].(map[string]interface{})["tag"].(string)
+		got := outbounds[i].(map[string]any)["tag"].(string)
 		if got != want {
 			t.Errorf("outbound[%d] tag = %q, want %q", i, got, want)
 		}
 	}
 
 	// 2. Verify rules reconciliation
-	rules := cfg["routing"].(map[string]interface{})["rules"].([]interface{})
+	rules := cfg["routing"].(map[string]any)["rules"].([]any)
 	if len(rules) != 12 {
 		t.Fatalf("expected 12 rules, got %d", len(rules))
 	}
 
 	// Rule 0: dns-proxy -> primary-proxy
-	if got := rules[0].(map[string]interface{})["outboundTag"]; got != "primary-proxy" {
+	if got := rules[0].(map[string]any)["outboundTag"]; got != "primary-proxy" {
 		t.Errorf("rule 0 outboundTag = %v, want 'primary-proxy'", got)
 	}
 	// Rule 1: network tcp,udp -> primary-proxy
-	if got := rules[1].(map[string]interface{})["outboundTag"]; got != "primary-proxy" {
+	if got := rules[1].(map[string]any)["outboundTag"]; got != "primary-proxy" {
 		t.Errorf("rule 1 outboundTag = %v, want 'primary-proxy'", got)
 	}
 	// Rule 2: google proxy -> primary-proxy
-	if got := rules[2].(map[string]interface{})["outboundTag"]; got != "primary-proxy" {
+	if got := rules[2].(map[string]any)["outboundTag"]; got != "primary-proxy" {
 		t.Errorf("rule 2 outboundTag = %v, want 'primary-proxy'", got)
 	}
 	// Rule 3: dns-out preserved
-	if got := rules[3].(map[string]interface{})["outboundTag"]; got != "dns-out" {
+	if got := rules[3].(map[string]any)["outboundTag"]; got != "dns-out" {
 		t.Errorf("rule 3 outboundTag = %v, want 'dns-out'", got)
 	}
 	// Rule 4: direct preserved
-	if got := rules[4].(map[string]interface{})["outboundTag"]; got != "direct" {
+	if got := rules[4].(map[string]any)["outboundTag"]; got != "direct" {
 		t.Errorf("rule 4 outboundTag = %v, want 'direct'", got)
 	}
 	// Rule 5: block preserved
-	if got := rules[5].(map[string]interface{})["outboundTag"]; got != "block" {
+	if got := rules[5].(map[string]any)["outboundTag"]; got != "block" {
 		t.Errorf("rule 5 outboundTag = %v, want 'block'", got)
 	}
 	// Rule 6: secondary-proxy preserved
-	if got := rules[6].(map[string]interface{})["outboundTag"]; got != "secondary-proxy" {
+	if got := rules[6].(map[string]any)["outboundTag"]; got != "secondary-proxy" {
 		t.Errorf("rule 6 outboundTag = %v, want 'secondary-proxy'", got)
 	}
 	// Rule 7: balancerTag preserved, outboundTag still nil
-	if got := rules[7].(map[string]interface{})["balancerTag"]; got != "all-balancers" {
+	if got := rules[7].(map[string]any)["balancerTag"]; got != "all-balancers" {
 		t.Errorf("rule 7 balancerTag = %v, want 'all-balancers'", got)
 	}
-	if got, exists := rules[7].(map[string]interface{})["outboundTag"]; exists {
+	if got, exists := rules[7].(map[string]any)["outboundTag"]; exists {
 		t.Errorf("rule 7 unexpected outboundTag = %v", got)
 	}
 	// Rule 8: empty outboundTag rewritten to primary-proxy
-	if got := rules[8].(map[string]interface{})["outboundTag"]; got != "primary-proxy" {
+	if got := rules[8].(map[string]any)["outboundTag"]; got != "primary-proxy" {
 		t.Errorf("rule 8 outboundTag = %v, want 'primary-proxy'", got)
 	}
 	// Rule 9: invalid type outboundTag rewritten to primary-proxy
-	if got := rules[9].(map[string]interface{})["outboundTag"]; got != "primary-proxy" {
+	if got := rules[9].(map[string]any)["outboundTag"]; got != "primary-proxy" {
 		t.Errorf("rule 9 outboundTag = %v, want 'primary-proxy'", got)
 	}
 	// Rule 10: malformed string remains string untouched
@@ -398,21 +398,21 @@ func TestGenerateXrayConfigReconcilesInvalidOutboundTags(t *testing.T) {
 		t.Errorf("rule 10 = %v, want 'malformed-rule-entry'", got)
 	}
 	// Rule 11: trimmed dns-proxy rewritten to primary-proxy
-	if got := rules[11].(map[string]interface{})["outboundTag"]; got != "primary-proxy" {
+	if got := rules[11].(map[string]any)["outboundTag"]; got != "primary-proxy" {
 		t.Errorf("rule 11 outboundTag = %v, want 'primary-proxy'", got)
 	}
 }
 
 func TestGenerateXrayConfigReconcilesNoActiveEndpoints(t *testing.T) {
-	template := map[string]interface{}{
-		"outbounds": []interface{}{
-			map[string]interface{}{"protocol": "freedom", "tag": "direct"},
+	template := map[string]any{
+		"outbounds": []any{
+			map[string]any{"protocol": "freedom", "tag": "direct"},
 		},
-		"routing": map[string]interface{}{
-			"rules": []interface{}{
-				map[string]interface{}{
+		"routing": map[string]any{
+			"rules": []any{
+				map[string]any{
 					"type":        "field",
-					"inboundTag":  []interface{}{"dns-proxy"},
+					"inboundTag":  []any{"dns-proxy"},
 					"outboundTag": "usp",
 				},
 			},
@@ -424,13 +424,13 @@ func TestGenerateXrayConfigReconcilesNoActiveEndpoints(t *testing.T) {
 		t.Fatalf("GenerateXrayConfigFromTemplate failed: %v", err)
 	}
 
-	outbounds := cfg["outbounds"].([]interface{})
-	if len(outbounds) != 1 || outbounds[0].(map[string]interface{})["tag"] != "direct" {
+	outbounds := cfg["outbounds"].([]any)
+	if len(outbounds) != 1 || outbounds[0].(map[string]any)["tag"] != "direct" {
 		t.Fatalf("expected only template outbound, got %#v", outbounds)
 	}
 
-	rules := cfg["routing"].(map[string]interface{})["rules"].([]interface{})
-	if got := rules[0].(map[string]interface{})["outboundTag"]; got != "usp" {
+	rules := cfg["routing"].(map[string]any)["rules"].([]any)
+	if got := rules[0].(map[string]any)["outboundTag"]; got != "usp" {
 		t.Errorf("rule outboundTag should remain unchanged when no user nodes exist, got %v", got)
 	}
 }
@@ -475,14 +475,14 @@ func TestGenerateXrayConfigSelectsFirstActiveEndpoint(t *testing.T) {
 		IsActive: true,
 	}
 
-	template := map[string]interface{}{
-		"outbounds": []interface{}{
-			map[string]interface{}{"protocol": "freedom", "tag": "direct"},
+	template := map[string]any{
+		"outbounds": []any{
+			map[string]any{"protocol": "freedom", "tag": "direct"},
 		},
-		"routing": map[string]interface{}{
-			"rules": []interface{}{
-				map[string]interface{}{"inboundTag": "dns-proxy", "outboundTag": "usp"},
-				map[string]interface{}{"domain": []interface{}{"geosite:google"}, "outboundTag": "proxy"},
+		"routing": map[string]any{
+			"rules": []any{
+				map[string]any{"inboundTag": "dns-proxy", "outboundTag": "usp"},
+				map[string]any{"domain": []any{"geosite:google"}, "outboundTag": "proxy"},
 			},
 		},
 	}
@@ -492,19 +492,19 @@ func TestGenerateXrayConfigSelectsFirstActiveEndpoint(t *testing.T) {
 		t.Fatalf("GenerateXrayConfigFromTemplate failed: %v", err)
 	}
 
-	outbounds := cfg["outbounds"].([]interface{})
+	outbounds := cfg["outbounds"].([]any)
 	if len(outbounds) != 2 {
 		t.Fatalf("expected 2 outbounds (1 active node + 1 template), got %d", len(outbounds))
 	}
-	if outbounds[0].(map[string]interface{})["tag"] != "active-vless" {
+	if outbounds[0].(map[string]any)["tag"] != "active-vless" {
 		t.Fatalf("expected outbounds[0] to be active-vless, got %v", outbounds[0])
 	}
 
-	rules := cfg["routing"].(map[string]interface{})["rules"].([]interface{})
-	if rules[0].(map[string]interface{})["outboundTag"] != "active-vless" {
+	rules := cfg["routing"].(map[string]any)["rules"].([]any)
+	if rules[0].(map[string]any)["outboundTag"] != "active-vless" {
 		t.Errorf("expected dns-proxy rule outboundTag to be active-vless, got %v", rules[0])
 	}
-	if rules[1].(map[string]interface{})["outboundTag"] != "active-vless" {
+	if rules[1].(map[string]any)["outboundTag"] != "active-vless" {
 		t.Errorf("expected proxy rule outboundTag to be active-vless, got %v", rules[1])
 	}
 }
@@ -530,30 +530,30 @@ func TestGenerateXrayConfigWithProductionTemplate(t *testing.T) {
 		t.Fatalf("GenerateXrayConfigFromEndpoints failed with production template: %v", err)
 	}
 
-	outbounds, ok := cfg["outbounds"].([]interface{})
+	outbounds, ok := cfg["outbounds"].([]any)
 	if !ok || len(outbounds) < 4 {
 		t.Fatalf("expected at least 4 outbounds (hongkong-01 + direct + block + dns-out), got %d", len(outbounds))
 	}
 
 	// Verify outbounds[0] is user node
-	if got := outbounds[0].(map[string]interface{})["tag"]; got != "hongkong-01" {
+	if got := outbounds[0].(map[string]any)["tag"]; got != "hongkong-01" {
 		t.Fatalf("expected outbounds[0] tag = 'hongkong-01', got %v", got)
 	}
 
 	// Verify template outbounds follow
 	expectedTags := []string{"hongkong-01", "direct", "block", "dns-out"}
 	for i, want := range expectedTags {
-		got := outbounds[i].(map[string]interface{})["tag"].(string)
+		got := outbounds[i].(map[string]any)["tag"].(string)
 		if got != want {
 			t.Errorf("outbound[%d] tag = %q, want %q", i, got, want)
 		}
 	}
 
 	// Verify routing rules reconciliation
-	rules := cfg["routing"].(map[string]interface{})["rules"].([]interface{})
+	rules := cfg["routing"].(map[string]any)["rules"].([]any)
 	dnsProxyFound := false
 	for _, raw := range rules {
-		rule := raw.(map[string]interface{})
+		rule := raw.(map[string]any)
 		if xrayRuleHasInboundTag(rule, "dns-proxy") {
 			dnsProxyFound = true
 			if rule["outboundTag"] != "hongkong-01" {

@@ -1,5 +1,5 @@
 // API 客户端：统一鉴权、错误处理、相对路径（兼容子路径反代）
-import type { AwaitingDispatchPage, AwaitingDispatchStats, DistFile, Endpoint, Node, PendingSubscriptionPage, Template, TemplateBranch, User, UserDownload } from './types'
+import type { AccessGrant, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, Template, TemplateBranch, User, UserDownload } from './types'
 
 const base = import.meta.env.BASE_URL
 // dev 下 BASE_URL 为 '/'，build 后为 './'
@@ -105,6 +105,7 @@ export const api = {
     listBindings: (id: string) => request<import('./types').AgentBinding[]>(`/api/agents/${encodeURIComponent(id)}/bindings`).then(r => (r as unknown as { data: import('./types').AgentBinding[] }).data ?? r as unknown as import('./types').AgentBinding[]),
     addBindings: (id: string, body: { endpoint_id?: number; endpoint_ids?: number[] }) => request<import('./types').AgentBinding[]>(`/api/agents/${encodeURIComponent(id)}/bindings`, { method: 'POST', body }).then(r => (r as unknown as { data: import('./types').AgentBinding[] }).data ?? r as unknown as import('./types').AgentBinding[]),
     removeBinding: (id: string, endpointId: number) => request<{ message: string }>(`/api/agents/${encodeURIComponent(id)}/bindings/${endpointId}`, { method: 'DELETE' }),
+    deployments: (id: string) => request<AgentDeploymentView[]>(`/api/agents/${encodeURIComponent(id)}/deployments`).then(r => (r as unknown as { data: AgentDeploymentView[] }).data ?? r as unknown as AgentDeploymentView[]),
   },
   endpointBindings: {
     list: (endpointId: number) => request<import('./types').EndpointBinding[]>(`/api/endpoints/${endpointId}/bindings`).then(r => (r as unknown as { data: import('./types').EndpointBinding[] }).data ?? r as unknown as import('./types').EndpointBinding[]),
@@ -127,6 +128,22 @@ export const api = {
     addEndpoint: (id: number, body: Partial<Endpoint>) => request<Endpoint>(`/api/users/${id}/endpoints`, { method: 'POST', body }),
     updateEndpoint: (endpointId: number, body: Partial<Endpoint>) => request<Endpoint>(`/api/users/0/endpoints/${endpointId}`, { method: 'PUT', body }),
     removeEndpoint: (endpointId: number) => request<{ message: string }>(`/api/users/0/endpoints/${endpointId}`, { method: 'DELETE' }),
+  },
+  // 正表凭证 / 授权（含商城单）：用户页“凭证”弹窗用。
+  // password 后端不下发，rotate 时只传要改的字段；legacy 映射的 409 指回用户页改。
+  credentials: {
+    list: (userId?: number) => {
+      const suffix = userId ? `?user_id=${userId}` : ''
+      return request<Credential[]>(`/api/credentials${suffix}`)
+    },
+    update: (id: string, body: { uuid_value?: string; username?: string; password?: string; status?: string; expires_at?: string | null }) =>
+      request<CredentialRotateResult>(`/api/credentials/${encodeURIComponent(id)}`, { method: 'PUT', body }),
+  },
+  accessGrants: {
+    list: (userId?: number) => {
+      const suffix = userId ? `?user_id=${userId}` : ''
+      return request<AccessGrant[]>(`/api/access-grants${suffix}`)
+    },
   },
   files: {
     list: () => request<DistFile[]>('/api/files'),
@@ -347,6 +364,39 @@ export const api = {
       return request<import('./types').ServiceRequestLogStats>(`/api/admin/service-request-logs/stats${suffix}`).then(r => (r as unknown as { data: import('./types').ServiceRequestLogStats }).data ?? r as unknown as import('./types').ServiceRequestLogStats)
     },
   },
+  // 统一请求审计（request_logs）：Mall 入站 / Agent 入站 / Noder 出站。
+  unifiedLogs: {
+    list: (params?: {
+      page?: number
+      limit?: number
+      source?: string
+      direction?: string
+      method?: string
+      route?: string
+      resource?: string
+      http_status?: number
+      caller_ip?: string
+      request_id?: string
+      since?: string
+      until?: string
+    }) => {
+      const qs = new URLSearchParams()
+      if (params)
+        for (const [k, v] of Object.entries(params)) {
+          if (v === undefined || v === null || v === '') continue
+          qs.set(k, String(v))
+        }
+      const suffix = qs.toString() ? `?${qs}` : ''
+      return request<import('./types').RequestLogPage>(`/api/admin/request-logs${suffix}`).then(r => (r as unknown as { data: import('./types').RequestLogPage }).data ?? r as unknown as import('./types').RequestLogPage)
+    },
+    stats: (params?: { since?: string; until?: string }) => {
+      const qs = new URLSearchParams()
+      if (params?.since) qs.set('since', params.since)
+      if (params?.until) qs.set('until', params.until)
+      const suffix = qs.toString() ? `?${qs}` : ''
+      return request<import('./types').RequestLogStats>(`/api/admin/request-logs/stats${suffix}`).then(r => (r as unknown as { data: import('./types').RequestLogStats }).data ?? r as unknown as import('./types').RequestLogStats)
+    },
+  },
   // Noder→Mall 回调外发箱（放行日志看不到的另一半）：pending/retry/sent/failed + 一键重发。
   webhookEvents: {
     list: (params?: {
@@ -378,4 +428,8 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, `节点列表拉取失败 (${res.status})`)
     return res.json()
   },
+  // 管理台：获取用户凭证观测数据
+  userCredentialsOverview: (userId: number) => request<CredentialOverview[]>(
+    `/api/admin/users/${userId}/credentials`,
+  ),
 }

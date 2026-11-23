@@ -43,7 +43,7 @@ func TestSubscriptionAndUserRoutesQueryUser(t *testing.T) {
 	}
 
 	// 3. /api/users/1 (UpdateUser)
-	updateBody, _ := json.Marshal(map[string]interface{}{"remark": "updated remark"})
+	updateBody, _ := json.Marshal(map[string]any{"remark": "updated remark"})
 	req3 := httptest.NewRequest(http.MethodPut, "/api/users/1", bytes.NewReader(updateBody))
 	req3.Header.Set("X-Admin-Token", adminToken)
 	resp3 := httptest.NewRecorder()

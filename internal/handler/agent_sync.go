@@ -89,7 +89,7 @@ func AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	meta := map[string]interface{}{
+	meta := map[string]any{
 		"agent_version": req.AgentVersion,
 		"xray_version":  req.XrayVersion,
 		"hostname":      req.Hostname,
@@ -152,10 +152,10 @@ func AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		"xray_ver", req.XrayVersion,
 		"endpoints", len(req.Endpoints),
 	)
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"server_time":       now.Format(time.RFC3339),
 			"sync_interval_sec": 15,
 		},
@@ -333,10 +333,10 @@ func AgentGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 		revision = "0"
 	}
 
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"revision":  revision,
 			"inbounds":  topoCfg.Inbounds,
 			"outbounds": topoCfg.Outbounds,
@@ -346,13 +346,13 @@ func AgentGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 type agentHealthReportReq struct {
-	AgentVersion  string                   `json:"agent_version"`
-	XrayVersion   string                   `json:"xray_version"`
-	Hostname      string                   `json:"hostname"`
-	OverallStatus string                   `json:"overall_status"`
-	Dimensions    map[string]string        `json:"dimensions"`
-	Anomalies     []map[string]interface{} `json:"anomalies"`
-	ObservedAt    string                   `json:"observed_at"`
+	AgentVersion  string            `json:"agent_version"`
+	XrayVersion   string            `json:"xray_version"`
+	Hostname      string            `json:"hostname"`
+	OverallStatus string            `json:"overall_status"`
+	Dimensions    map[string]string `json:"dimensions"`
+	Anomalies     []map[string]any  `json:"anomalies"`
+	ObservedAt    string            `json:"observed_at"`
 }
 
 // AgentReportHealth handles POST /api/agent/v1/health/report.
@@ -377,7 +377,7 @@ func AgentReportHealth(w http.ResponseWriter, r *http.Request) {
 		req.Dimensions = map[string]string{}
 	}
 	if req.Anomalies == nil {
-		req.Anomalies = []map[string]interface{}{}
+		req.Anomalies = []map[string]any{}
 	}
 
 	dimBytes, _ := json.Marshal(req.Dimensions)
@@ -429,10 +429,10 @@ func AgentReportHealth(w http.ResponseWriter, r *http.Request) {
 		Where("created_at < ?", cutoff).
 		Exec(r.Context())
 
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"accepted": true,
 		},
 	})
@@ -459,10 +459,7 @@ func AgentGetDeployments(w http.ResponseWriter, r *http.Request) {
 	limit := 500
 	if v := strings.TrimSpace(q.Get("limit")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			limit = n
-			if limit > 2000 {
-				limit = 2000
-			}
+			limit = min(n, 2000)
 		}
 	}
 	offset := 0
@@ -495,7 +492,7 @@ func AgentGetDeployments(w http.ResponseWriter, r *http.Request) {
 	if hasMore {
 		deps = deps[:limit]
 	}
-	items := make([]map[string]interface{}, 0, len(deps))
+	items := make([]map[string]any, 0, len(deps))
 	for _, d := range deps {
 		item, err := buildDeploymentItem(r, agent, d)
 		if err != nil {
@@ -503,7 +500,7 @@ func AgentGetDeployments(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, item)
 	}
-	var nextCursor interface{}
+	var nextCursor any
 	if hasMore {
 		nextCursor = strconv.Itoa(offset + limit)
 	}
@@ -514,10 +511,10 @@ func AgentGetDeployments(w http.ResponseWriter, r *http.Request) {
 		"count", len(items),
 		"has_more", hasMore,
 	)
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"agent_id":     agent.ID,
 			"generated_at": time.Now().UTC().Format(time.RFC3339),
 			"has_more":     hasMore,
@@ -527,7 +524,7 @@ func AgentGetDeployments(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.CredentialDeployment) (map[string]interface{}, error) {
+func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.CredentialDeployment) (map[string]any, error) {
 	var cred model.Credential
 	if err := db.DB.NewSelect().Model(&cred).Where("id = ?", d.CredentialID).Scan(r.Context()); err != nil {
 		return nil, err
@@ -561,14 +558,17 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 
 	desired := normalizeDesiredState(d.DesiredState)
 	// If desired active but grant/credential not usable, report disabled (safety).
+	// Exception: pending/pending_binding are the normal pre-delivery states in the
+	// v3.0 flow (grant pending + credential pending_binding -> agent applies active
+	// -> noder promotes grant to active). Downgrading them here deadlocks delivery.
 	now := time.Now().UTC()
 	if desired == "active" {
-		if grant != nil && !grant.IsUsable(now) {
+		if grant != nil && !grant.IsUsable(now) && grant.Status != model.AccessGrantStatusPending {
 			desired = "disabled"
 		}
 		if !cred.IsUsable(now) && cred.Status == model.CredentialStatusRevoked {
 			desired = "revoked"
-		} else if !cred.IsUsable(now) && desired == "active" {
+		} else if !cred.IsUsable(now) && cred.Status != model.CredentialStatusPendingBinding && desired == "active" {
 			desired = "disabled"
 		}
 	}
@@ -578,7 +578,7 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 	if proto == "landing" {
 		proto = "vless"
 	}
-	credPayload := map[string]interface{}{
+	credPayload := map[string]any{
 		"credential_id": cred.ID,
 		"scheme":        proto,
 		"email":         email,
@@ -603,7 +603,7 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 	}
 	// shadowsocks cipher from secret_config.method if present
 	if proto == "shadowsocks" {
-		var sc map[string]interface{}
+		var sc map[string]any
 		if json.Unmarshal([]byte(cred.SecretConfig), &sc) == nil {
 			if m, ok := sc["method"].(string); ok && m != "" {
 				credPayload["cipher"] = m
@@ -618,7 +618,7 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 		}
 	}
 
-	grantPayload := map[string]interface{}{
+	grantPayload := map[string]any{
 		"grant_id":            nil,
 		"status":              "active",
 		"format":              nil,
@@ -656,8 +656,8 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 	if rev == "" {
 		rev = "0"
 	}
-	return map[string]interface{}{
-		"deployment_key": map[string]interface{}{
+	return map[string]any{
+		"deployment_key": map[string]any{
 			"credential_id": d.CredentialID,
 			"endpoint_id":   d.EndpointID,
 			"agent_node_id": d.AgentNodeID,
@@ -665,7 +665,7 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 		"desired_state": desired,
 		"revision":      rev,
 		"grant":         grantPayload,
-		"endpoint": map[string]interface{}{
+		"endpoint": map[string]any{
 			"endpoint_id":    ep.ID,
 			"inbound_tag":    ep.EffectiveInboundTag(),
 			"server_address": ep.ServerAddress,
@@ -740,7 +740,7 @@ func AgentReportDeployments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	accepted := 0
-	conflicts := make([]map[string]interface{}, 0)
+	conflicts := make([]map[string]any, 0)
 	now := time.Now().UTC()
 	deliveredCreds := make([][2]string, 0) // (credential_id, endpoint_id) applied=active
 	for _, it := range req.Items {
@@ -756,7 +756,7 @@ func AgentReportDeployments(w http.ResponseWriter, r *http.Request) {
 				it.CredentialID, it.EndpointID, agent.ID).
 			Scan(r.Context())
 		if err != nil {
-			conflicts = append(conflicts, map[string]interface{}{
+			conflicts = append(conflicts, map[string]any{
 				"credential_id":    it.CredentialID,
 				"endpoint_id":      it.EndpointID,
 				"reason":           "not_found",
@@ -774,7 +774,7 @@ func AgentReportDeployments(w http.ResponseWriter, r *http.Request) {
 				"report_rev", it.Revision,
 				"cur_rev", dep.Revision,
 			)
-			conflicts = append(conflicts, map[string]interface{}{
+			conflicts = append(conflicts, map[string]any{
 				"credential_id":    it.CredentialID,
 				"endpoint_id":      it.EndpointID,
 				"reason":           "stale_revision",
@@ -803,7 +803,7 @@ func AgentReportDeployments(w http.ResponseWriter, r *http.Request) {
 			upd = upd.Set("revision = ?", it.Revision)
 		}
 		if _, err := upd.Exec(r.Context()); err != nil {
-			conflicts = append(conflicts, map[string]interface{}{
+			conflicts = append(conflicts, map[string]any{
 				"credential_id":    it.CredentialID,
 				"endpoint_id":      it.EndpointID,
 				"reason":           "update_failed",
@@ -812,8 +812,43 @@ func AgentReportDeployments(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		accepted++
-		if normalizeAppliedState(it.AppliedState) == "active" {
+		newState := normalizeAppliedState(it.AppliedState)
+		if newState == "active" {
 			deliveredCreds = append(deliveredCreds, [2]string{it.CredentialID, strconv.FormatInt(it.EndpointID, 10)})
+		}
+		if newState == "failed" {
+			oldState := normalizeAppliedState(dep.AppliedState)
+			oldErr := ""
+			if dep.LastError != nil {
+				oldErr = *dep.LastError
+			}
+			if oldState != "failed" || oldErr != it.Error {
+				logger.WarnContext(r.Context(), "agent deployment failed",
+					"agent_id", agent.ID, "credential_id", it.CredentialID,
+					"endpoint_id", it.EndpointID, "revision", it.Revision, "error", it.Error)
+				sendAdminAlert(r.Context(), "deployment_failed", fmt.Sprintf(
+					"agent %s reported deployment failed: credential=%s endpoint=%d revision=%s error=%s",
+					agent.ID, it.CredentialID, it.EndpointID, it.Revision, it.Error,
+				), map[string]any{
+					"agentId":      agent.ID,
+					"credentialId": it.CredentialID,
+					"endpointId":   it.EndpointID,
+					"revision":     it.Revision,
+					"error":        it.Error,
+					"appliedState": newState,
+				})
+				// 失败上报给 Mall 并进入卡单状态（待分配池）
+				var failedGrants []model.AccessGrant
+				if err := db.DB.NewSelect().Model(&failedGrants).
+					Where("credential_id = ? AND endpoint_id = ? AND status = ?", it.CredentialID, it.EndpointID, model.AccessGrantStatusPending).
+					Scan(r.Context()); err == nil {
+					for fi := range failedGrants {
+						enqueueProvisionFailed(r.Context(), &failedGrants[fi], "AGENT_DEPLOYMENT_FAILED",
+							"专线网络正在建立安全隧道，请稍候",
+							fmt.Sprintf("agent %s reported deployment failed: %s", agent.ID, it.Error))
+					}
+				}
+			}
 		}
 	}
 	// v3.0：Agent 上报 applied=active 后，若对应订阅仍为 pending，置 active 并入队 delivered。
@@ -837,10 +872,10 @@ func AgentReportDeployments(w http.ResponseWriter, r *http.Request) {
 		"accepted", accepted,
 		"conflicts", len(conflicts),
 	)
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"accepted":  accepted,
 			"conflicts": conflicts,
 		},
@@ -910,8 +945,8 @@ func AgentReportTraffic(w http.ResponseWriter, r *http.Request) {
 				"agent_id", agent.ID,
 				"report_id", req.ReportID,
 			)
-			RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
-				"code": 0, "message": "success", "data": map[string]interface{}{"accepted": true},
+			RespondServiceJSON(w, http.StatusOK, map[string]any{
+				"code": 0, "message": "success", "data": map[string]any{"accepted": true},
 			})
 			return
 		}
@@ -967,13 +1002,13 @@ func AgentReportTraffic(w http.ResponseWriter, r *http.Request) {
 		"report_id", req.ReportID,
 		"items_count", len(req.Items),
 	)
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
-		"code": 0, "message": "success", "data": map[string]interface{}{"accepted": true},
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
+		"code": 0, "message": "success", "data": map[string]any{"accepted": true},
 	})
 }
 
 // checkExhaustedGrant 在流量累加后检查单条订阅是否耗尽，耗尽则入队 v3.0 事件
-//（去重键含当前配额，同配额只发一次）。
+// （去重键含当前配额，同配额只发一次）。
 func checkExhaustedGrant(ctx context.Context, grantID string) {
 	var g model.AccessGrant
 	if err := db.DB.NewSelect().Model(&g).Where("id = ?", grantID).Scan(ctx); err != nil {
@@ -1017,8 +1052,8 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	conflicts := make([]map[string]interface{}, 0)
-	drift := make([]map[string]interface{}, 0)
+	conflicts := make([]map[string]any, 0)
+	drift := make([]map[string]any, 0)
 
 	// reportMap: key credential_id:endpoint_id -> item index, only for bound items
 	type syncItem struct {
@@ -1035,7 +1070,7 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 			credID := strings.TrimSpace(it.CredentialID)
 			epID := it.EndpointID
 			if credID == "" || epID <= 0 {
-				conflicts = append(conflicts, map[string]interface{}{
+				conflicts = append(conflicts, map[string]any{
 					"credential_id": it.CredentialID,
 					"endpoint_id":   it.EndpointID,
 					"reason":        "invalid_argument",
@@ -1051,7 +1086,7 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 				Where("agent_node_id = ? AND endpoint_id = ? AND status = ?", agent.ID, epID, "active").
 				Exists(r.Context())
 			if err != nil || !exists {
-				conflicts = append(conflicts, map[string]interface{}{
+				conflicts = append(conflicts, map[string]any{
 					"credential_id": credID,
 					"endpoint_id":   epID,
 					"reason":        "not_bound",
@@ -1077,7 +1112,7 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 			credID := strings.TrimSpace(it.CredentialID)
 			epID := it.EndpointID
 			if credID == "" || epID <= 0 {
-				conflicts = append(conflicts, map[string]interface{}{
+				conflicts = append(conflicts, map[string]any{
 					"credential_id": it.CredentialID,
 					"endpoint_id":   it.EndpointID,
 					"reason":        "invalid_argument",
@@ -1094,7 +1129,7 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 				Where("agent_node_id = ? AND endpoint_id = ? AND status = ?", agent.ID, epID, "active").
 				Exists(r.Context())
 			if err != nil || !exists {
-				conflicts = append(conflicts, map[string]interface{}{
+				conflicts = append(conflicts, map[string]any{
 					"credential_id": credID,
 					"endpoint_id":   epID,
 					"reason":        "not_bound",
@@ -1170,7 +1205,7 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 			_, _ = upd.Exec(r.Context())
 
 			if desired == "active" {
-				drift = append(drift, map[string]interface{}{
+				drift = append(drift, map[string]any{
 					"credential_id":    d.CredentialID,
 					"endpoint_id":      d.EndpointID,
 					"action":           "add",
@@ -1216,7 +1251,7 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 		_, _ = upd.Exec(r.Context())
 
 		if needDrift {
-			entry := map[string]interface{}{
+			entry := map[string]any{
 				"credential_id":    d.CredentialID,
 				"endpoint_id":      d.EndpointID,
 				"action":           action,
@@ -1245,7 +1280,7 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !found {
-			drift = append(drift, map[string]interface{}{
+			drift = append(drift, map[string]any{
 				"credential_id":    rep.CredentialID,
 				"endpoint_id":      rep.EndpointID,
 				"action":           "remove",
@@ -1277,10 +1312,10 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
-	RespondServiceJSON(w, http.StatusOK, map[string]interface{}{
+	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"drift":         drift,
 			"conflicts":     conflicts,
 			"next_sync_sec": 30,
@@ -1290,7 +1325,7 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 }
 
 func respondAgentErr(w http.ResponseWriter, status int, errCode, msg string) {
-	RespondServiceJSON(w, status, map[string]interface{}{
+	RespondServiceJSON(w, status, map[string]any{
 		"code":    status,
 		"message": msg,
 		"error":   errCode,

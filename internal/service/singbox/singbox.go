@@ -11,7 +11,7 @@ import (
 	"noder/internal/model"
 )
 
-func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, error) {
+func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]any, error) {
 	if ep == nil || ep.Node == nil {
 		return nil, errors.New("endpoint and node are required")
 	}
@@ -47,7 +47,7 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, e
 	}
 
 	// 校验全量契约
-	merged := map[string]interface{}{
+	merged := map[string]any{
 		"tag":            tag,
 		"node_name":      node.NodeName,
 		"protocol":       proto,
@@ -80,7 +80,7 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, e
 		return nil, err
 	}
 
-	outbound := map[string]interface{}{
+	outbound := map[string]any{
 		"type":        proto,
 		"tag":         tag,
 		"server":      node.ServerAddress,
@@ -97,7 +97,7 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, e
 		}
 		outbound["congestion_control"] = cc
 		outbound["zero_rtt_handshake"] = false
-		tlsConfig := map[string]interface{}{
+		tlsConfig := map[string]any{
 			"enabled": true,
 			"alpn":    []string{"h3"},
 		}
@@ -119,9 +119,9 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, e
 			if node.Fingerprint != nil && *node.Fingerprint != "" {
 				fp = *node.Fingerprint
 			}
-			tlsConfig := map[string]interface{}{
+			tlsConfig := map[string]any{
 				"enabled": true,
-				"utls": map[string]interface{}{
+				"utls": map[string]any{
 					"enabled":     true,
 					"fingerprint": fp,
 				},
@@ -138,7 +138,7 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, e
 				if node.ShortID != nil {
 					sid = *node.ShortID
 				}
-				tlsConfig["reality"] = map[string]interface{}{
+				tlsConfig["reality"] = map[string]any{
 					"enabled":    true,
 					"public_key": pk,
 					"short_id":   sid,
@@ -150,7 +150,7 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, e
 	case "anytls":
 		outbound["password"] = userPassword
 		if node.Security == "tls" || node.Security == "reality" {
-			tlsConfig := map[string]interface{}{
+			tlsConfig := map[string]any{
 				"enabled": true,
 			}
 			if node.SNI != nil && *node.SNI != "" {
@@ -165,7 +165,7 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, e
 				if node.ShortID != nil {
 					sid = *node.ShortID
 				}
-				tlsConfig["reality"] = map[string]interface{}{
+				tlsConfig["reality"] = map[string]any{
 					"enabled":    true,
 					"public_key": pk,
 					"short_id":   sid,
@@ -177,7 +177,7 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, e
 
 	transportType := contract.NormalizeTransportType(node.TransportType)
 	if transportType != "direct" {
-		trans := map[string]interface{}{
+		trans := map[string]any{
 			"type": transportType,
 		}
 		if node.Path != nil && *node.Path != "" {
@@ -189,7 +189,7 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]interface{}, e
 	return outbound, nil
 }
 
-func BuildSingboxOutbound(node *model.Node, user *model.User) (map[string]interface{}, error) {
+func BuildSingboxOutbound(node *model.Node, user *model.User) (map[string]any, error) {
 	tag := node.Tag
 	if tag == "" {
 		tag = node.NodeName
@@ -219,14 +219,14 @@ const DefaultSingboxTemplateJSON = `{
   ]
 }`
 
-func LoadSingboxTemplate() (map[string]interface{}, error) {
+func LoadSingboxTemplate() (map[string]any, error) {
 	data, err := os.ReadFile(config.SingBoxTemplatePath)
 	if err != nil || len(data) == 0 {
-		var res map[string]interface{}
+		var res map[string]any
 		_ = jsonutil.Unmarshal([]byte(DefaultSingboxTemplateJSON), &res)
 		return res, nil
 	}
-	var res map[string]interface{}
+	var res map[string]any
 	if err := jsonutil.Unmarshal(data, &res); err != nil {
 		log.Printf("Failed to unmarshal singbox template: %v", err)
 		return nil, err
@@ -234,7 +234,7 @@ func LoadSingboxTemplate() (map[string]interface{}, error) {
 	return res, nil
 }
 
-func GenerateSingboxConfigFromTemplate(cfg map[string]interface{}, endpoints []*model.Endpoint, user *model.User) (map[string]interface{}, error) {
+func GenerateSingboxConfigFromTemplate(cfg map[string]any, endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
 	var activeEndpoints []*model.Endpoint
 	for _, ep := range endpoints {
 		if ep.IsActive && ep.Node != nil && ep.Node.IsActive {
@@ -242,7 +242,7 @@ func GenerateSingboxConfigFromTemplate(cfg map[string]interface{}, endpoints []*
 		}
 	}
 
-	var nodeOutbounds []map[string]interface{}
+	var nodeOutbounds []map[string]any
 	var nodeTags []string
 	var urlTestTags []string
 	for _, ep := range activeEndpoints {
@@ -257,19 +257,19 @@ func GenerateSingboxConfigFromTemplate(cfg map[string]interface{}, endpoints []*
 		}
 	}
 
-	var rawOutbounds []interface{}
-	if obs, ok := cfg["outbounds"].([]interface{}); ok {
+	var rawOutbounds []any
+	if obs, ok := cfg["outbounds"].([]any); ok {
 		rawOutbounds = obs
 	}
 
 	// 1. 注入 selector 与 urltest
 	for _, raw := range rawOutbounds {
-		if ob, ok := raw.(map[string]interface{}); ok {
+		if ob, ok := raw.(map[string]any); ok {
 			tag, _ := ob["tag"].(string)
 			obType, _ := ob["type"].(string)
 
 			if tag == "Proxy" || obType == "selector" {
-				existingList, _ := ob["outbounds"].([]interface{})
+				existingList, _ := ob["outbounds"].([]any)
 				seen := make(map[string]bool)
 				for _, e := range existingList {
 					if s, ok := e.(string); ok {
@@ -284,7 +284,7 @@ func GenerateSingboxConfigFromTemplate(cfg map[string]interface{}, endpoints []*
 				}
 				ob["outbounds"] = existingList
 			} else if tag == "urltest" || obType == "urltest" {
-				var tagInterfaces []interface{}
+				var tagInterfaces []any
 				for _, nt := range urlTestTags {
 					tagInterfaces = append(tagInterfaces, nt)
 				}
@@ -301,7 +301,7 @@ func GenerateSingboxConfigFromTemplate(cfg map[string]interface{}, endpoints []*
 
 	// 3. 应用 config_override
 	if user != nil && user.ConfigOverride != nil && *user.ConfigOverride != "" {
-		var override map[string]interface{}
+		var override map[string]any
 		if err := jsonutil.Unmarshal([]byte(*user.ConfigOverride), &override); err == nil {
 			for k, v := range override {
 				if config.AllowedOverrideKeys[k] {
@@ -318,7 +318,7 @@ func endpointUsesURLTest(ep *model.Endpoint) bool {
 	return ep == nil || ep.IsURLTest == nil || *ep.IsURLTest
 }
 
-func GenerateSingboxConfigFromEndpoints(endpoints []*model.Endpoint, user *model.User) (map[string]interface{}, error) {
+func GenerateSingboxConfigFromEndpoints(endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
 	cfg, err := LoadSingboxTemplate()
 	if err != nil {
 		return nil, err
@@ -326,7 +326,7 @@ func GenerateSingboxConfigFromEndpoints(endpoints []*model.Endpoint, user *model
 	return GenerateSingboxConfigFromTemplate(cfg, endpoints, user)
 }
 
-func GenerateSingboxConfig(nodes []*model.Node, user *model.User) (map[string]interface{}, error) {
+func GenerateSingboxConfig(nodes []*model.Node, user *model.User) (map[string]any, error) {
 	var endpoints []*model.Endpoint
 	userUUID := user.Token
 	if user.UUID != nil && *user.UUID != "" {

@@ -383,14 +383,14 @@ func GetUserNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var items []map[string]interface{}
+	var items []map[string]any
 	for _, ep := range activeEndpoints {
 		ob, err := singbox.BuildSingboxEndpointOutbound(ep)
 		if err != nil {
 			HandleAPIError(w, err)
 			return
 		}
-		items = append(items, map[string]interface{}{
+		items = append(items, map[string]any{
 			"id":             ep.ID,
 			"node_id":        ep.NodeID,
 			"tag":            ep.Tag,
@@ -494,10 +494,10 @@ func VerifyUserToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var endpointIDs []int64
-	var endpointsSummary []map[string]interface{}
+	var endpointsSummary []map[string]any
 	for _, ep := range activeEndpoints {
 		endpointIDs = append(endpointIDs, ep.ID)
-		endpointsSummary = append(endpointsSummary, map[string]interface{}{
+		endpointsSummary = append(endpointsSummary, map[string]any{
 			"id":        ep.ID,
 			"node_id":   ep.NodeID,
 			"tag":       ep.Tag,
@@ -506,7 +506,7 @@ func VerifyUserToken(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	res := map[string]interface{}{
+	res := map[string]any{
 		"valid":          true,
 		"user_name":      user.Name,
 		"token":          user.Token,
@@ -535,7 +535,7 @@ func GetNodesForUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var outbounds []map[string]interface{}
+	var outbounds []map[string]any
 	for _, ep := range activeEndpoints {
 		ob, err := singbox.BuildSingboxEndpointOutbound(ep)
 		if err != nil {

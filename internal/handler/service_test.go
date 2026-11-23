@@ -76,7 +76,7 @@ func TestServiceUserRegister(t *testing.T) {
 	defer cleanup()
 
 	// 1. Success registration
-	body := map[string]interface{}{
+	body := map[string]any{
 		"external_id": "mall_user_10086",
 		"name":        "user@example.com",
 		"token":       "custom_token_123",
@@ -94,18 +94,18 @@ func TestServiceUserRegister(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	var resp map[string]interface{}
+	var resp map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("json parse error: %v", err)
 	}
 	if resp["code"].(float64) != 0 {
 		t.Fatalf("expected code 0, got %v", resp["code"])
 	}
-	data := resp["data"].(map[string]interface{})
+	data := resp["data"].(map[string]any)
 	if data["external_id"] != "mall_user_10086" || data["token"] != "custom_token_123" {
 		t.Fatalf("unexpected data: %v", data)
 	}
-	subURLs := data["subscription_urls"].(map[string]interface{})
+	subURLs := data["subscription_urls"].(map[string]any)
 	if !strings.Contains(subURLs["singbox"].(string), "/sub?token=custom_token_123") {
 		t.Fatalf("invalid singbox url: %v", subURLs["singbox"])
 	}
@@ -120,14 +120,14 @@ func TestServiceUserRegister(t *testing.T) {
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 on duplicate external_id (idempotent), got %d: %s", w2.Code, w2.Body.String())
 	}
-	var resp2 map[string]interface{}
+	var resp2 map[string]any
 	if err := json.Unmarshal(w2.Body.Bytes(), &resp2); err != nil {
 		t.Fatalf("json parse error: %v", err)
 	}
 	if resp2["code"].(float64) != 0 {
 		t.Fatalf("expected code 0, got %v", resp2["code"])
 	}
-	data2 := resp2["data"].(map[string]interface{})
+	data2 := resp2["data"].(map[string]any)
 	if data2["external_id"] != "mall_user_10086" || data2["token"] != "custom_token_123" {
 		t.Fatalf("expected same user on idempotent retry, got %v", data2)
 	}
@@ -195,9 +195,9 @@ func TestRenderConfigStateless(t *testing.T) {
 	defer cleanup()
 
 	// 1. Sing-box render
-	reqBody, _ := json.Marshal(map[string]interface{}{
+	reqBody, _ := json.Marshal(map[string]any{
 		"platform": "sing-box",
-		"nodes": []map[string]interface{}{
+		"nodes": []map[string]any{
 			{
 				"tag":            "HK Reality 01",
 				"protocol":       "vless",
@@ -223,21 +223,21 @@ func TestRenderConfigStateless(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	var resp map[string]interface{}
+	var resp map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &resp)
 	if resp["platform"] != "sing-box" {
 		t.Fatalf("expected platform sing-box, got %v", resp["platform"])
 	}
-	cfg := resp["config"].(map[string]interface{})
-	outbounds := cfg["outbounds"].([]interface{})
+	cfg := resp["config"].(map[string]any)
+	outbounds := cfg["outbounds"].([]any)
 	if len(outbounds) == 0 {
 		t.Fatal("expected outbounds in config")
 	}
 
 	// 2. Xray render
-	xrayBody, _ := json.Marshal(map[string]interface{}{
+	xrayBody, _ := json.Marshal(map[string]any{
 		"platform": "xray",
-		"nodes": []map[string]interface{}{
+		"nodes": []map[string]any{
 			{
 				"tag":            "HK Reality Xray",
 				"protocol":       "vless",
@@ -302,7 +302,7 @@ func TestSocks5AntiAffinityAllocationAndGostAuth(t *testing.T) {
 	}
 
 	// 3. User requests 2 US nodes
-	allocBody, _ := json.Marshal(map[string]interface{}{
+	allocBody, _ := json.Marshal(map[string]any{
 		"country": "US",
 		"count":   2,
 		"remark":  "Shop",
@@ -340,7 +340,7 @@ func TestSocks5AntiAffinityAllocationAndGostAuth(t *testing.T) {
 	}
 
 	// 4. Request a 3rd node for the same user in US: pool should be exhausted!
-	allocBody3, _ := json.Marshal(map[string]interface{}{
+	allocBody3, _ := json.Marshal(map[string]any{
 		"country": "US",
 		"count":   1,
 	})

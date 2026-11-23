@@ -135,9 +135,9 @@ func ListWebhookEvents(w http.ResponseWriter, r *http.Request) {
 	if limit > 0 {
 		totalPages = (total + limit - 1) / limit
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code": 0, "message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"items": items, "total": total, "page": page, "limit": limit, "total_pages": totalPages,
 		},
 	})
@@ -153,9 +153,9 @@ func GetWebhookEventStats(w http.ResponseWriter, r *http.Request) {
 		n, _ := sel.Count(r.Context())
 		return n
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code": 0, "message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"total":   countBy(""),
 			"pending": countBy("pending"),
 			"retry":   countBy("retry"),
@@ -175,16 +175,16 @@ func GetWebhookEvent(w http.ResponseWriter, r *http.Request) {
 	var row model.WebhookEvent
 	if id, err := strconv.ParseInt(idStr, 10, 64); err == nil {
 		if err := db.DB.NewSelect().Model(&row).Where("id = ?", id).Scan(r.Context()); err != nil {
-			RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "EVENT_NOT_FOUND", "message": "event not found"})
+			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "EVENT_NOT_FOUND", "message": "event not found"})
 			return
 		}
 	} else {
 		if err := db.DB.NewSelect().Model(&row).Where("event_id = ?", idStr).Scan(r.Context()); err != nil {
-			RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "EVENT_NOT_FOUND", "message": "event not found"})
+			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "EVENT_NOT_FOUND", "message": "event not found"})
 			return
 		}
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code": 0, "message": "success",
 		"data": webhookEventDetail{webhookEventItem: toWebhookItem(&row), Payload: row.Payload},
 	})
@@ -201,17 +201,17 @@ func RetryWebhookEvent(w http.ResponseWriter, r *http.Request) {
 	var row model.WebhookEvent
 	if id, err := strconv.ParseInt(idStr, 10, 64); err == nil {
 		if err := db.DB.NewSelect().Model(&row).Where("id = ?", id).Scan(r.Context()); err != nil {
-			RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "EVENT_NOT_FOUND", "message": "event not found"})
+			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "EVENT_NOT_FOUND", "message": "event not found"})
 			return
 		}
 	} else {
 		if err := db.DB.NewSelect().Model(&row).Where("event_id = ?", idStr).Scan(r.Context()); err != nil {
-			RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "EVENT_NOT_FOUND", "message": "event not found"})
+			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "EVENT_NOT_FOUND", "message": "event not found"})
 			return
 		}
 	}
 	if row.Status == "sent" || row.Status == "pending" {
-		RespondJSON(w, http.StatusOK, map[string]interface{}{
+		RespondJSON(w, http.StatusOK, map[string]any{
 			"code": 0, "message": "already_" + row.Status,
 			"data": toWebhookItem(&row),
 		})
@@ -230,7 +230,7 @@ func RetryWebhookEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = db.DB.NewSelect().Model(&row).Where("id = ?", row.ID).Scan(r.Context())
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code": 0, "message": "retried",
 		"data": toWebhookItem(&row),
 	})
@@ -272,8 +272,8 @@ func BulkRetryWebhookEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, _ := res.RowsAffected()
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code": 0, "message": "retried",
-		"data": map[string]interface{}{"retried": n},
+		"data": map[string]any{"retried": n},
 	})
 }

@@ -81,6 +81,7 @@ func main() {
 	handler.RegisterAgentAdminRoutes(r)
 	handler.RegisterServiceReleaseLogRoutes(r)
 	handler.RegisterServiceRequestLogRoutes(r)
+	handler.RegisterRequestLogRoutes(r)
 	handler.RegisterWebhookEventRoutes(r)
 	handler.RegisterClientRoutes(r)
 

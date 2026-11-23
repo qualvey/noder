@@ -17,8 +17,8 @@ import (
 // callerIPFromRequest 优先 X-Forwarded-For 首 IP，回落 RemoteAddr。
 func callerIPFromRequest(r *http.Request) string {
 	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if i := strings.Index(xff, ","); i >= 0 {
-			return strings.TrimSpace(xff[:i])
+		if before, _, ok := strings.Cut(xff, ","); ok {
+			return strings.TrimSpace(before)
 		}
 		return xff
 	}
@@ -336,10 +336,10 @@ func ListServiceReleaseLogs(w http.ResponseWriter, r *http.Request) {
 		totalPages = (total + limit - 1) / limit
 	}
 
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"items":       items,
 			"total":       total,
 			"page":        page,
@@ -360,10 +360,10 @@ func GetServiceReleaseLog(w http.ResponseWriter, r *http.Request) {
 	}
 	var row model.ServiceReleaseLog
 	if err := db.DB.NewSelect().Model(&row).Where("id = ?", id).Scan(r.Context()); err != nil {
-		RespondJSON(w, http.StatusNotFound, map[string]interface{}{"code": 40402, "error": "LOG_NOT_FOUND", "message": "log not found"})
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "LOG_NOT_FOUND", "message": "log not found"})
 		return
 	}
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
 		"data": serviceReleaseLogItem{
@@ -413,10 +413,10 @@ func GetServiceReleaseLogStats(w http.ResponseWriter, r *http.Request) {
 	deliveredCnt, _ := baseFilters(db.DB.NewSelect().Model((*model.ServiceReleaseLog)(nil))).Where("service_release_log.delivered = ?", true).Count(r.Context())
 	agentOfflineCnt, _ := baseFilters(db.DB.NewSelect().Model((*model.ServiceReleaseLog)(nil))).Where("service_release_log.agent_online = ?", false).Count(r.Context())
 
-	RespondJSON(w, http.StatusOK, map[string]interface{}{
+	RespondJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
-		"data": map[string]interface{}{
+		"data": map[string]any{
 			"total":           total,
 			"success":         successCnt,
 			"binding_missing": bindingMissingCnt,

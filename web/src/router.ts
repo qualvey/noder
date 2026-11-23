@@ -5,6 +5,7 @@ import HelpView from './views/HelpView.vue'
 import NodesView from './views/NodesView.vue'
 import PendingPoolView from './views/PendingPoolView.vue'
 import ReleaseLogsView from './views/ReleaseLogsView.vue'
+import RequestLogsView from './views/RequestLogsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import WebhookEventsView from './views/WebhookEventsView.vue'
 import ToolsView from './views/ToolsView.vue'
@@ -55,6 +56,12 @@ export const router = createRouter({
       name: 'release-logs',
       component: ReleaseLogsView,
       meta: { navKey: 'release-logs' },
+    },
+    {
+      path: '/request-logs',
+      name: 'request-logs',
+      component: RequestLogsView,
+      meta: { navKey: 'request-logs' },
     },
     {
       path: '/settings',

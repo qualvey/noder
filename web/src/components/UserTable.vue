@@ -19,6 +19,7 @@ const emit = defineEmits<{
   (event: 'copy-value', val: string, label: string): void
   (event: 'show-downloads', user: User): void
   (event: 'edit', user: User): void
+  (event: 'credentials', user: User): void
   (event: 'delete-request', user: User, el: Element): void
   (event: 'row-contextmenu', e: MouseEvent, user: User): void
   (event: 'clear-search'): void
@@ -55,21 +56,21 @@ function onBeforeLeave(el: Element) {
     <table class="data-table">
       <thead>
         <tr>
-          <th class="col-check">
+          <th class="w-10">
             <input type="checkbox" :checked="allSelected" @change="emit('toggle-select-all')" />
           </th>
-          <th class="col-name">{{ t('users.colName') }}</th>
-          <th class="col-creds">{{ t('users.colCredentials') }}</th>
-          <th class="col-nodes">{{ t('users.colBoundNodes') }}</th>
-          <th class="col-status">{{ t('users.colStatus') }}</th>
-          <th class="col-downloads">{{ t('users.colDownloads') }}</th>
-          <th class="col-actions">{{ t('users.colActions') }}</th>
+          <th>{{ t('users.colName') }}</th>
+          <th>{{ t('users.colCredentials') }}</th>
+          <th>{{ t('users.colBoundNodes') }}</th>
+          <th>{{ t('users.colStatus') }}</th>
+          <th>{{ t('users.colDownloads') }}</th>
+          <th>{{ t('users.colActions') }}</th>
         </tr>
       </thead>
       <tbody v-if="loading && !totalCount">
         <tr>
-          <td :colspan="7" class="loading-cell">
-            <div class="table-loading-container">
+          <td :colspan="7" class="text-center">
+            <div class="flex flex-col items-center justify-center gap-3 py-12 text-muted">
               <svg class="spinner" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle class="spinner-track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                 <path class="spinner-head" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
@@ -81,98 +82,116 @@ function onBeforeLeave(el: Element) {
       </tbody>
       <tbody v-else-if="!totalCount">
         <tr>
-          <td colspan="7" class="empty-cell">{{ t('users.emptyText') }}</td>
+          <td colspan="7" class="text-center py-6 text-muted">{{ t('users.emptyText') }}</td>
         </tr>
       </tbody>
       <tbody v-else-if="!users.length">
         <tr>
-          <td colspan="7" class="empty-cell-lg">
-            <div class="empty-icon">🔍</div>
-            <div class="empty-text">{{ t('users.noMatchingUsers') }}</div>
+          <td colspan="7" class="text-center py-10 text-muted">
+            <div class="text-[1.6rem] mb-2">🔍</div>
+            <div class="mb-3">{{ t('users.noMatchingUsers') }}</div>
             <button class="btn btn-secondary btn-sm" @click="emit('clear-search')">{{ t('common.clearFilter') }}</button>
           </td>
         </tr>
       </tbody>
       <TransitionGroup v-else tag="tbody" name="user-row" @before-leave="onBeforeLeave">
         <tr v-for="user in users" :key="user.id" @contextmenu.prevent="emit('row-contextmenu', $event, user)">
-          <td class="cell-center">
+          <td class="text-center">
             <input type="checkbox" :checked="selectedIds.has(user.id)" @change="emit('toggle-select', user.id)" />
           </td>
           <td>
-            <div class="user-name">{{ user.name }}</div>
-            <div v-if="user.remark" class="user-remark">{{ user.remark }}</div>
+            <div class="font-medium">{{ user.name }}</div>
+            <div v-if="user.remark" class="text-xs text-muted mt-0.5">{{ user.remark }}</div>
           </td>
           <td>
             <div
               v-if="user.uuid"
-              class="copyable-cell"
+              class="cursor-pointer py-px flex items-center gap-1.5 select-none whitespace-nowrap group/copy"
               :title="t('users.copyUuidTitle')"
               @click.stop="emit('copy-value', user.uuid, 'UUID')"
             >
-              <span class="cred-label">UUID</span>
-              <code class="clickable-code">{{ user.uuid }}</code>
+              <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap px-[7px] py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.uuid }}</code>
             </div>
-            <div v-else class="copyable-cell copyable-empty">
-              <span class="cred-label">UUID</span><code>-</code>
+            <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60">
+              <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span><code class="font-mono text-[0.76rem]">-</code>
             </div>
 
             <div
               v-if="user.password"
-              class="copyable-cell copyable-mt"
+              class="cursor-pointer py-px flex items-center gap-1.5 select-none whitespace-nowrap mt-0.5 group/copy"
               :title="t('users.copyPwdTitle')"
               @click.stop="emit('copy-value', user.password, 'PWD')"
             >
-              <span class="cred-label">PWD</span>
-              <code class="clickable-code">{{ user.password }}</code>
+              <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap px-[7px] py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.password }}</code>
             </div>
-            <div v-else class="copyable-cell copyable-empty copyable-mt">
-              <span class="cred-label">PWD</span><code>-</code>
+            <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60 mt-0.5">
+              <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span><code class="font-mono text-[0.76rem]">-</code>
             </div>
           </td>
-          <td class="cell-center">
-            <div v-if="(user.endpoints && user.endpoints.length) || user.node_ids.length" class="nodes-hover-trigger">
-              <span class="badge badge-nodes">
+          <td class="text-center">
+            <div v-if="(user.endpoints && user.endpoints.length) || user.node_ids.length" class="group/nodes relative inline-block">
+              <span class="inline-flex items-center bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 cursor-pointer px-2 py-[3px] rounded-xl text-xs font-medium transition-all duration-200 select-none group-hover/nodes:bg-indigo-500/25 group-hover/nodes:border-indigo-500/50 group-hover/nodes:text-white">
                 {{ t('users.boundNodesCount', { count: (user.endpoints && user.endpoints.length) || user.node_ids.length }) }} ▾
               </span>
-              <div class="nodes-popover-menu">
-                <div class="nodes-popover-title">{{ t('users.colBoundNodes') }} ({{ (user.endpoints && user.endpoints.length) || user.node_ids.length }})</div>
-                <div class="nodes-popover-list">
+              <div class="hidden group-hover/nodes:block absolute top-[calc(100%+4px)] left-1/2 -translate-x-1/2 bg-elevated border border-glass rounded-[10px] shadow-[0_10px_30px_rgba(0,0,0,0.45)] p-2.5 min-w-[190px] max-w-[280px] z-[1000] text-left backdrop-blur-xl">
+                <div class="text-xs text-muted font-semibold mb-1.5 pb-1 border-b border-glass">{{ t('users.colBoundNodes') }} ({{ (user.endpoints && user.endpoints.length) || user.node_ids.length }})</div>
+                <div class="flex flex-col gap-1 max-h-[180px] overflow-y-auto">
                   <template v-if="user.endpoints && user.endpoints.length">
-                    <div v-for="(ep, eIdx) in user.endpoints" :key="ep.id || eIdx" class="nodes-popover-item">
-                      <span v-if="eIdx === 0" class="primary-star" :title="t('users.form.primaryNodeBadge')">★</span>
-                      <span class="node-name-text">{{ ep.tag || ep.node?.node_name || getNodeName(nodes, ep.node_id) }}</span>
-                      <span v-if="ep.node?.protocol || getNodeProtocol(nodes, ep.node_id)" class="badge-protocol">
+                    <div v-for="(ep, eIdx) in user.endpoints" :key="ep.id || eIdx" class="nodes-popover-item flex items-center justify-between gap-2 text-xs px-1.5 py-1 rounded bg-white/[0.03]">
+                      <span v-if="eIdx === 0" class="text-amber-400 text-[0.8rem] leading-none" :title="t('users.form.primaryNodeBadge')">★</span>
+                      <span class="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[var(--text-main)]">{{ ep.tag || ep.node?.node_name || getNodeName(nodes, ep.node_id) }}</span>
+                      <span v-if="ep.node?.protocol || getNodeProtocol(nodes, ep.node_id)" class="text-[0.65rem] px-[5px] py-px rounded bg-blue-500/20 text-blue-300 font-mono font-semibold shrink-0">
                         {{ (ep.node?.protocol || getNodeProtocol(nodes, ep.node_id)).toUpperCase() }}
                       </span>
                     </div>
                   </template>
                   <template v-else>
-                    <div v-for="(nid, nIdx) in user.node_ids" :key="nid" class="nodes-popover-item">
-                      <span v-if="nIdx === 0" class="primary-star" :title="t('users.form.primaryNodeBadge')">★</span>
-                      <span class="node-name-text">{{ getNodeName(nodes, nid) }}</span>
-                      <span v-if="getNodeProtocol(nodes, nid)" class="badge-protocol">{{ getNodeProtocol(nodes, nid).toUpperCase() }}</span>
+                    <div v-for="(nid, nIdx) in user.node_ids" :key="nid" class="nodes-popover-item flex items-center justify-between gap-2 text-xs px-1.5 py-1 rounded bg-white/[0.03]">
+                      <span v-if="nIdx === 0" class="text-amber-400 text-[0.8rem] leading-none" :title="t('users.form.primaryNodeBadge')">★</span>
+                      <span class="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[var(--text-main)]">{{ getNodeName(nodes, nid) }}</span>
+                      <span v-if="getNodeProtocol(nodes, nid)" class="text-[0.65rem] px-[5px] py-px rounded bg-blue-500/20 text-blue-300 font-mono font-semibold shrink-0">{{ getNodeProtocol(nodes, nid).toUpperCase() }}</span>
                     </div>
                   </template>
                 </div>
               </div>
             </div>
-            <span v-else class="unbound-text">{{ t('users.unbound') }}</span>
+            <span v-else class="text-muted text-sm">{{ t('users.unbound') }}</span>
           </td>
-          <td class="cell-center">
+          <td class="text-center">
             <span class="status-badge" :class="user.is_active ? 'active' : 'inactive'">
               <span class="status-dot"></span>
               {{ user.is_active ? t('common.enabled') : t('common.disabled') }}
             </span>
           </td>
-          <td class="cell-center">
-            <button class="download-summary" :title="t('users.viewDownloadHistory')" @click.stop="emit('show-downloads', user)">
+          <td class="text-center">
+            <button class="inline-flex flex-col gap-0.5 border-0 bg-transparent text-[var(--text-main)] cursor-pointer font-[inherit] text-[0.78rem] hover:text-primary" :title="t('users.viewDownloadHistory')" @click.stop="emit('show-downloads', user)">
               <span>{{ formatDownloadTime(user.last_download_at) }}</span>
-              <span class="download-count">{{ t('users.downloadCount', { count: user.download_count || 0 }) }}</span>
+              <span class="text-muted text-[0.7rem]">{{ t('users.downloadCount', { count: user.download_count || 0 }) }}</span>
             </button>
           </td>
-          <td class="cell-center">
-            <div class="row-actions-nowrap">
+          <td class="text-center">
+            <div class="flex gap-1.5 justify-center flex-nowrap">
               <IconButton icon="edit" :tip="t('common.edit')" variant="secondary" @click="emit('edit', user)" />
+              <IconButton :tip="t('users.credentials.actionTip')" variant="secondary" @click="emit('credentials', user)">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <circle cx="8" cy="15" r="4"></circle>
+                  <path d="m10.85 12.15 8.5-8.5"></path>
+                  <path d="m18 5 2 2"></path>
+                  <path d="m15 8 2 2"></path>
+                </svg>
+              </IconButton>
               <IconButton
                 icon="delete"
                 :tip="t('common.delete')"
@@ -188,157 +207,12 @@ function onBeforeLeave(el: Element) {
 </template>
 
 <style scoped>
-.loading-cell {
-  text-align: center;
-}
-.table-loading-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 48px 0;
-  color: var(--text-muted);
-}
-.copyable-cell {
-  cursor: pointer;
-  padding: 1px 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  user-select: none;
-  white-space: nowrap;
-}
-.download-summary {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 2px;
-  border: 0;
-  background: transparent;
-  color: var(--text-main);
-  cursor: pointer;
-  font: inherit;
-  font-size: 0.78rem;
-}
-.download-summary:hover { color: var(--primary); }
-.download-count { color: var(--text-muted); font-size: 0.7rem; }
-.cred-label {
-  font-size: 0.7rem;
-  font-weight: 700;
-  color: var(--text-muted);
-  width: 32px;
-  flex-shrink: 0;
-}
-.clickable-code {
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  word-break: keep-all;
-  white-space: nowrap;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition: all 0.15s ease;
-  color: var(--text-main);
-}
+/* 主题相关的浅色覆盖：Tailwind 工具类难以表达 data-theme 选择器，按 AGENTS.md 步骤 4 保留 */
 :global([data-theme='light']) .clickable-code {
   background: rgba(0, 0, 0, 0.04);
   border-color: rgba(0, 0, 0, 0.08);
 }
-.copyable-cell:hover .clickable-code {
-  color: var(--primary);
-  border-color: var(--primary);
-  background: var(--bg-hover);
-}
-.nodes-hover-trigger {
-  position: relative;
-  display: inline-block;
-}
-.badge-nodes {
-  background: rgba(99, 102, 241, 0.15);
-  color: #a5b4fc;
-  border: 1px solid rgba(99, 102, 241, 0.3);
-  cursor: pointer;
-  padding: 3px 8px;
-  border-radius: 12px;
-  font-size: 0.75rem;
-  font-weight: 500;
-  transition: all 0.2s ease;
-  user-select: none;
-}
-.nodes-hover-trigger:hover .badge-nodes {
-  background: rgba(99, 102, 241, 0.25);
-  border-color: rgba(99, 102, 241, 0.5);
-  color: #fff;
-}
-.nodes-popover-menu {
-  display: none;
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-glass);
-  border-radius: var(--radius-md);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-  padding: 10px;
-  min-width: 190px;
-  max-width: 280px;
-  z-index: 1000;
-  text-align: left;
-  backdrop-filter: blur(12px);
-}
-.nodes-hover-trigger:hover .nodes-popover-menu {
-  display: block;
-}
-.nodes-popover-title {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  font-weight: 600;
-  margin-bottom: 6px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border-glass);
-}
-.nodes-popover-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 180px;
-  overflow-y: auto;
-}
-.nodes-popover-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 0.75rem;
-  padding: 4px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.03);
-}
 :global([data-theme='light']) .nodes-popover-item {
   background: rgba(0, 0, 0, 0.03);
-}
-.node-name-text {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-main);
-}
-.primary-star {
-  color: #fbbf24;
-  font-size: 0.8rem;
-  line-height: 1;
-}
-.badge-protocol {
-  font-size: 0.65rem;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(59, 130, 246, 0.2);
-  color: #93c5fd;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  flex-shrink: 0;
 }
 </style>

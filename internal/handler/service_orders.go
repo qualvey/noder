@@ -65,7 +65,7 @@ func ListMallOrders(w http.ResponseWriter, r *http.Request) {
 	if limit > 0 {
 		totalPages = (total + limit - 1) / limit
 	}
-	RespondServiceSuccess(w, map[string]interface{}{
+	RespondServiceSuccess(w, map[string]any{
 		"items": orders, "total": total, "page": page, "limit": limit, "total_pages": totalPages,
 	})
 }

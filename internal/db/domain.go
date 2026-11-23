@@ -94,7 +94,7 @@ func projectLegacyEndpoint(ctx context.Context, user *model.User, legacy *model.
 			ID:                 uuid.NewString(),
 			UserID:             user.ID,
 			Scheme:             scheme,
-			DisplayName:        stringPtr(legacy.Tag),
+			DisplayName:        new(legacy.Tag),
 			UUIDValue:          nullableString(legacy.UUID),
 			Username:           legacy.Username,
 			PasswordCiphertext: legacy.Password,
@@ -301,7 +301,7 @@ func GetActiveDomainEndpoints(ctx context.Context, userID int64) ([]*model.Endpo
 			Password:  credential.EffectivePassword(),
 			Status:    model.AccessGrantStatusActive,
 			IsActive:  true,
-			IsURLTest: boolPtr(grant.IsURLTest),
+			IsURLTest: new(grant.IsURLTest),
 			SortOrder: grant.SortOrder,
 			Remark:    grant.Remark,
 		})
@@ -368,6 +368,8 @@ func nullableString(value string) *string {
 	return &value
 }
 
-func stringPtr(value string) *string { return &value }
+//go:fix inline
+func stringPtr(value string) *string { return new(value) }
 
-func boolPtr(value bool) *bool { return &value }
+//go:fix inline
+func boolPtr(value bool) *bool { return new(value) }

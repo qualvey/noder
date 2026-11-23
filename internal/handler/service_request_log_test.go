@@ -19,7 +19,7 @@ func TestServiceRequestLogMiddleware(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. register + provision(202) + 对账 + revoke：一串 Mall 典型调用
-	w := doService(t, r, "POST", "/api/service/users/register", map[string]interface{}{
+	w := doService(t, r, "POST", "/api/service/users/register", map[string]any{
 		"external_id": "mall_u_srl", "name": "mall_u_srl",
 	})
 	if w.Code != http.StatusOK {
@@ -35,13 +35,13 @@ func TestServiceRequestLogMiddleware(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision %d %s", w.Code, w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 
 	w = doService(t, r, "GET", "/api/service/subscriptions/"+subID, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("get subscription %d %s", w.Code, w.Body.String())
 	}
-	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/revoke", map[string]interface{}{"reason": "test"})
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/revoke", map[string]any{"reason": "test"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("revoke %d %s", w.Code, w.Body.String())
 	}
@@ -83,7 +83,7 @@ func TestServiceRequestLogMiddleware(t *testing.T) {
 	}
 
 	// 2. {token} 凭证路由：记模板，不记原文
-	w = doService(t, r, "POST", "/api/service/users/some-secret-token/credentials", map[string]interface{}{"node_tag": "x"})
+	w = doService(t, r, "POST", "/api/service/users/some-secret-token/credentials", map[string]any{"node_tag": "x"})
 	_ = w
 	for _, row := range mustRequestLogs(t) {
 		if strings.Contains(row.Route, "some-secret-token") {
@@ -107,14 +107,14 @@ func TestServiceRequestLogMiddleware(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("admin list %d %s", w.Code, w.Body.String())
 	}
-	if total := decodeData(t, w)["data"].(map[string]interface{})["total"].(float64); total < 1 {
+	if total := decodeData(t, w)["data"].(map[string]any)["total"].(float64); total < 1 {
 		t.Fatalf("route filter should match provision: %s", w.Body.String())
 	}
 	w = doAdmin(t, r, "GET", "/api/admin/service-request-logs/stats", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("admin stats %d %s", w.Code, w.Body.String())
 	}
-	st := decodeData(t, w)["data"].(map[string]interface{})
+	st := decodeData(t, w)["data"].(map[string]any)
 	if st["total"].(float64) < 4 || st["success_2xx"].(float64) < 4 {
 		t.Fatalf("bad stats: %s", w.Body.String())
 	}

@@ -197,22 +197,63 @@ onMounted(() => { fetchPage(1); fetchStats() })
       </div>
     </div>
 
-    <div class="flex gap-2 mb-3" role="tablist" :aria-label="t('requestLogs.title')">
+    <div class="inline-flex items-center gap-1 p-1 mb-4 rounded-[9px] border border-glass bg-soft backdrop-blur-md select-none" role="tablist" :aria-label="t('requestLogs.title')">
       <button
-        role="tab" :aria-selected="logTab === 'mall'"
-        class="px-3 py-1.5 rounded-md text-sm border transition-colors"
-        :class="logTab === 'mall' ? 'bg-primary text-white border-primary' : 'bg-transparent border-glass text-muted hover:text-primary'"
-        @click="switchLogTab('mall')">{{ t('requestLogs.tabMall') }}<span v-if="total > 0" class="ml-1 rounded-full px-1.5 text-xs" :class="logTab === 'mall' ? 'bg-white/20' : 'bg-soft'">{{ total }}</span></button>
+        type="button"
+        role="tab"
+        :aria-selected="logTab === 'mall'"
+        @click="switchLogTab('mall')"
+        class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        :class="logTab === 'mall'
+          ? 'bg-primary text-white shadow-xs'
+          : 'text-muted hover:text-[var(--text-main)] hover:bg-[var(--bg-hover-weak)]'"
+      >
+        <span>{{ t('requestLogs.tabMall') }}</span>
+        <span
+          v-if="total > 0 && logTab === 'mall'"
+          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums bg-white/20 text-white"
+        >
+          {{ total }}
+        </span>
+      </button>
+
       <button
-        role="tab" :aria-selected="logTab === 'agent'"
-        class="px-3 py-1.5 rounded-md text-sm border transition-colors"
-        :class="logTab === 'agent' ? 'bg-primary text-white border-primary' : 'bg-transparent border-glass text-muted hover:text-primary'"
-        @click="switchLogTab('agent')">{{ t('requestLogs.tabAgent') }}<span v-if="total > 0" class="ml-1 rounded-full px-1.5 text-xs" :class="logTab === 'agent' ? 'bg-white/20' : 'bg-soft'">{{ total }}</span></button>
+        type="button"
+        role="tab"
+        :aria-selected="logTab === 'agent'"
+        @click="switchLogTab('agent')"
+        class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        :class="logTab === 'agent'
+          ? 'bg-primary text-white shadow-xs'
+          : 'text-muted hover:text-[var(--text-main)] hover:bg-[var(--bg-hover-weak)]'"
+      >
+        <span>{{ t('requestLogs.tabAgent') }}</span>
+        <span
+          v-if="total > 0 && logTab === 'agent'"
+          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums bg-white/20 text-white"
+        >
+          {{ total }}
+        </span>
+      </button>
+
       <button
-        role="tab" :aria-selected="logTab === 'noder'"
-        class="px-3 py-1.5 rounded-md text-sm border transition-colors"
-        :class="logTab === 'noder' ? 'bg-primary text-white border-primary' : 'bg-transparent border-glass text-muted hover:text-primary'"
-        @click="switchLogTab('noder')">{{ t('requestLogs.tabNoder') }}<span v-if="total > 0" class="ml-1 rounded-full px-1.5 text-xs" :class="logTab === 'noder' ? 'bg-white/20' : 'bg-soft'">{{ total }}</span></button>
+        type="button"
+        role="tab"
+        :aria-selected="logTab === 'noder'"
+        @click="switchLogTab('noder')"
+        class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        :class="logTab === 'noder'
+          ? 'bg-primary text-white shadow-xs'
+          : 'text-muted hover:text-[var(--text-main)] hover:bg-[var(--bg-hover-weak)]'"
+      >
+        <span>{{ t('requestLogs.tabNoder') }}</span>
+        <span
+          v-if="total > 0 && logTab === 'noder'"
+          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums bg-white/20 text-white"
+        >
+          {{ total }}
+        </span>
+      </button>
     </div>
 
     <!-- Stats header -->

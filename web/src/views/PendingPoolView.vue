@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import type { AwaitingDispatchSubscription, Node, PendingSubscription } from '../types'
@@ -13,6 +13,32 @@ const tab = ref<PoolTab>('procurement')
 
 const loading = ref(false)
 const items = ref<PendingSubscription[]>([])
+
+// 状态 badge 计算属性 - 返回 { label, color } 用于表格状态列
+const statusBadge = computed(() => {
+  return function (sub: PendingSubscription | AwaitingDispatchSubscription): { label: string; color: 'primary' | 'success' | 'warning' | 'danger' } {
+    // 如果是 procurement 类型（无端点），显示 pending/采购中
+    if (!('endpointId' in sub)) {
+      const waiting = (sub as PendingSubscription).waitingSeconds || 0
+      if (waiting > 30 * 60) {
+        return { label: t('pending.statusStalling'), color: 'warning' }
+      }
+      return { label: t('pending.statusPending'), color: 'primary' }
+    }
+    // 如果是 dispatch 类型（有端点）
+    const s = sub as AwaitingDispatchSubscription
+    if (s.appliedState === 'active' && !s.stalled) {
+      return { label: t('pending.statusDelivered'), color: 'success' }
+    }
+    if (s.stalled) {
+      return { label: t('pending.statusStalling'), color: 'danger' }
+    }
+    if (s.agentOnline && s.appliedState !== 'failed') {
+      return { label: t('pending.statusWaiting'), color: 'primary' }
+    }
+    return { label: t('pending.statusFailed'), color: 'danger' }
+  }
+})
 const nodes = ref<Node[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -26,7 +52,7 @@ const dtotal = ref(0)
 const dpage = ref(1)
 const dtotalPages = ref(0)
 
-const target = ref<PendingSubscription | null>(null)
+const target = ref<PendingSubscription | AwaitingDispatchSubscription | null>(null)
 const targetEndpoint = ref('')
 const assigning = ref(false)
 
@@ -84,7 +110,7 @@ watch(() => filters.value.q, () => {
   qTimer = window.setTimeout(() => void (tab.value === 'dispatch' ? fetchDispatchPage(1) : fetchPage(1)), 380)
 })
 
-function openAssign(s: PendingSubscription) {
+function openAssign(s: PendingSubscription | AwaitingDispatchSubscription) {
   target.value = s
   targetEndpoint.value = activeEndpoints.value[0]?.endpoint_code || ''
 }
@@ -104,7 +130,11 @@ async function confirmAssign() {
     const warn = (d as { warning?: string }).warning
     toast?.(warn ? t('pending.assignPending', { id: (d as { subscriptionId?: string }).subscriptionId ?? s.subscriptionId }) : t('pending.assignSuccess', { id: (d as { subscriptionId?: string }).subscriptionId ?? s.subscriptionId }), warn ? 'error' : 'info')
     target.value = null
-    void fetchPage(1)
+    if (tab.value === 'dispatch') {
+      void fetchDispatchPage(1)
+    } else {
+      void fetchPage(1)
+    }
   } catch (e) { toast?.((e as Error).message, 'error') } finally { assigning.value = false }
 }
 
@@ -141,55 +171,97 @@ onBeforeUnmount(() => { window.clearInterval(autoTimer) })
 <template>
   <section class="tab-content orders-tab">
     <div class="section-header">
-      <div class="section-title">{{ t('pending.title') }} <span class="api-path">Noder · {{ tab === 'dispatch' ? '/api/admin/subscriptions/awaiting-dispatch' : '/api/admin/subscriptions/pending' }}</span></div>
-      <div class="section-actions">
-        <span class="total-text">{{ t('pending.total', { total: tab === 'dispatch' ? dtotal : total, totalPages: tab === 'dispatch' ? dtotalPages : totalPages }) }}</span>
+      <div class="section-title">{{ t('pending.title') }} <span class="font-normal text-muted text-[0.82rem] ml-2">Noder
+          · {{ tab === 'dispatch' ? '/api/admin/subscriptions/awaiting-dispatch' : '/api/admin/subscriptions/pending'
+          }}</span></div>
+      <div class="flex gap-3 items-center flex-wrap">
+        <span class="text-[0.78rem] text-muted">{{ t('pending.total', {
+          total: tab === 'dispatch' ? dtotal : total,
+          totalPages: tab === 'dispatch' ? dtotalPages : totalPages
+        }) }}</span>
         <button class="btn btn-secondary btn-sm" @click="onSearch">{{ t('pending.refresh') }}</button>
       </div>
     </div>
 
-    <div class="flex gap-2 mb-3" role="tablist" :aria-label="t('pending.title')">
+    <div class="inline-flex items-center gap-1 p-1 mb-4 rounded-[9px] border border-glass bg-soft backdrop-blur-md select-none" role="tablist" :aria-label="t('pending.title')">
       <button
-        role="tab" :aria-selected="tab === 'procurement'"
-        class="px-3 py-1.5 rounded-md text-sm border transition-colors"
-        :class="tab === 'procurement' ? 'bg-primary text-white border-primary' : 'bg-transparent border-glass text-muted hover:text-primary'"
-        @click="switchTab('procurement')">{{ t('pending.tabProcurement') }}</button>
+        type="button"
+        role="tab"
+        :aria-selected="tab === 'procurement'"
+        @click="switchTab('procurement')"
+        class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        :class="tab === 'procurement'
+          ? 'bg-primary text-white shadow-xs'
+          : 'text-muted hover:text-[var(--text-main)] hover:bg-[var(--bg-hover-weak)]'"
+      >
+        <span>{{ t('pending.tabProcurement') }}</span>
+      </button>
+
       <button
-        role="tab" :aria-selected="tab === 'dispatch'"
-        class="px-3 py-1.5 rounded-md text-sm border transition-colors"
-        :class="tab === 'dispatch' ? 'bg-primary text-white border-primary' : 'bg-transparent border-glass text-muted hover:text-primary'"
-        @click="switchTab('dispatch')">{{ t('pending.tabDispatch') }}<span v-if="dtotal > 0" class="ml-1 rounded-full px-1.5 text-xs" :class="tab === 'dispatch' ? 'bg-white/20' : 'bg-soft'">{{ dtotal }}</span></button>
+        type="button"
+        role="tab"
+        :aria-selected="tab === 'dispatch'"
+        @click="switchTab('dispatch')"
+        class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        :class="tab === 'dispatch'
+          ? 'bg-primary text-white shadow-xs'
+          : 'text-muted hover:text-[var(--text-main)] hover:bg-[var(--bg-hover-weak)]'"
+      >
+        <span>{{ t('pending.tabDispatch') }}</span>
+        <span
+          v-if="dtotal > 0"
+          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums"
+          :class="tab === 'dispatch' ? 'bg-white/20 text-white' : 'bg-[var(--bg-card)] text-muted'"
+        >
+          {{ dtotal }}
+        </span>
+      </button>
     </div>
 
-    <fieldset class="filter-panel">
+    <fieldset class="my-3 rounded-xl border border-glass bg-[var(--bg-card)] p-3.5 backdrop-blur-[8px]">
       <legend class="sr-only">{{ t('pending.filterLegend') }}</legend>
-      <div class="filter-grid">
-        <label class="filter-field"><span>{{ t('pending.search') }}</span><input v-model="filters.q" class="form-control" :placeholder="t('pending.searchPlaceholder')" @keyup.enter="onSearch" /></label>
-        <label class="filter-field"><span>{{ t('pending.country') }}</span><input v-model="filters.country" class="form-control" placeholder="US" @keyup.enter="onSearch" /></label>
+      <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-3 gap-y-2.5">
+        <label class="flex flex-col gap-1.5"><span class="text-[0.72rem] text-muted font-semibold">{{
+          t('pending.search') }}</span><input v-model="filters.q" class="form-control"
+            :placeholder="t('pending.searchPlaceholder')" @keyup.enter="onSearch" /></label>
+        <label class="flex flex-col gap-1.5"><span class="text-[0.72rem] text-muted font-semibold">{{
+          t('pending.country') }}</span><input v-model="filters.country" class="form-control" placeholder="US"
+            @keyup.enter="onSearch" /></label>
       </div>
-      <div class="filter-actions">
+      <div class="flex gap-2 items-center mt-3 flex-wrap">
         <button class="btn btn-primary btn-sm" @click="onSearch">{{ t('pending.searchBtn') }}</button>
         <button class="btn btn-secondary btn-sm" @click="onReset">{{ t('pending.reset') }}</button>
       </div>
     </fieldset>
 
-    <fieldset v-if="target" class="filter-panel deliver-panel">
-      <legend>{{ t('pending.assignTitle') }} — {{ target.externalOrderNo }}</legend>
-      <div class="filter-grid">
-        <label class="filter-field"><span>{{ t('pending.user') }}</span><input class="form-control" :value="target.externalUserId" readonly /></label>
-        <label class="filter-field"><span>{{ t('pending.plan') }}</span><input class="form-control" :value="`${target.planType} / ${target.country || target.countryCode || '-'}`" readonly /></label>
-        <label class="filter-field"><span>{{ t('pending.procurement') }}</span><input class="form-control" :value="[target.landingGroup, target.nodeRef].filter(Boolean).join(' / ') || target.productTitle || '-'" readonly /></label>
-        <label class="filter-field"><span>{{ t('pending.quota') }}</span><input class="form-control" :value="formatBytes(target.trafficLimitBytes)" readonly /></label>
-        <label class="filter-field"><span>{{ t('pending.endpoint') }}</span>
+    <fieldset v-if="target" class="my-3 rounded-xl border border-primary bg-[var(--bg-card)] p-3.5 backdrop-blur-[8px]">
+      <legend class="px-1 text-sm font-semibold">{{ t('pending.assignTitle') }} — {{ target.externalOrderNo }}</legend>
+      <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-3 gap-y-2.5">
+        <label class="flex flex-col gap-1.5"><span class="text-[0.72rem] text-muted font-semibold">{{ t('pending.user')
+            }}</span><input class="form-control" :value="target.externalUserId" readonly /></label>
+        <label class="flex flex-col gap-1.5"><span class="text-[0.72rem] text-muted font-semibold">{{ t('pending.plan')
+            }}</span><input class="form-control"
+            :value="`${target.planType} / ${target.country || target.countryCode || '-'}`" readonly /></label>
+        <label class="flex flex-col gap-1.5"><span class="text-[0.72rem] text-muted font-semibold">{{
+          t('pending.procurement') }}</span><input class="form-control"
+            :value="[target.landingGroup, target.nodeRef].filter(Boolean).join(' / ') || target.productTitle || '-'"
+            readonly /></label>
+        <label class="flex flex-col gap-1.5"><span class="text-[0.72rem] text-muted font-semibold">{{ t('pending.quota')
+            }}</span><input class="form-control" :value="formatBytes(target.trafficLimitBytes)" readonly /></label>
+        <label class="flex flex-col gap-1.5"><span class="text-[0.72rem] text-muted font-semibold">{{
+          t('pending.endpoint') }}</span>
           <select v-model="targetEndpoint" class="form-control">
             <option value="">{{ t('pending.endpointPlaceholder') }}</option>
-            <option v-for="n in activeEndpoints" :key="n.id" :value="n.endpoint_code">{{ n.node_name || n.tag }} ({{ n.endpoint_code }})</option>
+            <option v-for="n in activeEndpoints" :key="n.id" :value="n.endpoint_code">{{ n.node_name || n.tag }} ({{
+              n.endpoint_code }})</option>
           </select>
         </label>
       </div>
-      <div class="filter-actions">
-        <button class="btn btn-primary btn-sm" :disabled="assigning" @click="confirmAssign">{{ assigning ? t('pending.assigning') : t('pending.confirmAssign') }}</button>
-        <button class="btn btn-secondary btn-sm" :disabled="assigning" @click="target = null">{{ t('pending.cancel') }}</button>
+      <div class="flex gap-2 items-center mt-3 flex-wrap">
+        <button class="btn btn-primary btn-sm" :disabled="assigning" @click="confirmAssign">{{ assigning ?
+          t('pending.assigning') : t('pending.confirmAssign') }}</button>
+        <button class="btn btn-secondary btn-sm" :disabled="assigning" @click="target = null">{{ t('pending.cancel')
+          }}</button>
       </div>
     </fieldset>
 
@@ -205,6 +277,7 @@ onBeforeUnmount(() => { window.clearInterval(autoTimer) })
             <th scope="col">{{ t('pending.colProcure') }}</th>
             <th scope="col">{{ t('pending.colQuota') }}</th>
             <th scope="col">{{ t('pending.colWaiting') }}</th>
+            <th scope="col">{{ t('pending.colStatus') }}</th>
             <th scope="col">{{ t('pending.colAction') }}</th>
           </tr>
           <tr v-else>
@@ -215,67 +288,87 @@ onBeforeUnmount(() => { window.clearInterval(autoTimer) })
             <th scope="col">{{ t('pending.colAgent') }}</th>
             <th scope="col">{{ t('pending.colApplied') }}</th>
             <th scope="col">{{ t('pending.colWaiting') }}</th>
+            <th scope="col">{{ t('pending.colStatus') }}</th>
             <th scope="col">{{ t('pending.colAction') }}</th>
           </tr>
         </thead>
         <tbody v-if="tab === 'procurement'">
-          <tr v-if="loading"><td colspan="9" class="empty-cell">{{ t('pending.loading') }}</td></tr>
-          <tr v-else-if="!items.length"><td colspan="9" class="empty-cell">{{ t('pending.empty') }}</td></tr>
+          <tr v-if="loading">
+            <td colspan="10" class="text-center p-6 text-dim">{{ t('pending.loading') }}</td>
+          </tr>
+          <tr v-else-if="!items.length">
+            <td colspan="10" class="text-center p-6 text-dim">{{ t('pending.empty') }}</td>
+          </tr>
           <tr v-for="s in items" :key="s.subscriptionId">
-            <td class="mono">{{ s.externalOrderNo }}</td>
+            <td class="font-mono">{{ s.externalOrderNo }}</td>
             <td>{{ s.productTitle || '-' }}</td>
-            <td class="mono">{{ s.externalUserId }}</td>
+            <td class="font-mono">{{ s.externalUserId }}</td>
             <td>{{ s.planType }}</td>
             <td>{{ s.country || s.countryCode || '-' }}</td>
-            <td class="mono">{{ [s.landingGroup, s.nodeRef].filter(Boolean).join(' / ') || '-' }}</td>
+            <td class="font-mono">{{ [s.landingGroup, s.nodeRef].filter(Boolean).join(' / ') || '-' }}</td>
             <td>{{ formatBytes(s.trafficLimitBytes) }}</td>
-            <td>{{ formatWaiting(s.waitingSeconds) }} <span class="dim">({{ formatTime(s.createdAt) }})</span></td>
+            <td>{{ formatWaiting(s.waitingSeconds) }} <span class="text-dim">({{ formatTime(s.createdAt) }})</span></td>
+            <td>
+              <span :class="statusBadge(s).color" />
+            </td>
             <td>
               <button class="btn btn-primary btn-sm" @click="openAssign(s)">{{ t('pending.assignBtn') }}</button>
             </td>
           </tr>
         </tbody>
         <tbody v-else>
-          <tr v-if="loading"><td colspan="8" class="empty-cell">{{ t('pending.loading') }}</td></tr>
-          <tr v-else-if="!ditems.length"><td colspan="8" class="empty-cell">{{ t('pending.emptyDispatch') }}</td></tr>
+          <tr v-if="loading">
+            <td colspan="9" class="text-center p-6 text-dim">{{ t('pending.loading') }}</td>
+          </tr>
+          <tr v-else-if="!ditems.length">
+            <td colspan="9" class="text-center p-6 text-dim">{{ t('pending.emptyDispatch') }}</td>
+          </tr>
           <tr v-for="s in ditems" :key="s.subscriptionId">
-            <td class="mono">{{ s.externalOrderNo }}</td>
+            <td class="font-mono">{{ s.externalOrderNo }}</td>
             <td>{{ s.productTitle || '-' }}</td>
-            <td class="mono">{{ s.externalUserId }}</td>
-            <td class="mono" :title="s.endpointName || ''">{{ s.endpointId || '-' }}</td>
+            <td class="font-mono">{{ s.externalUserId }}</td>
+            <td class="font-mono" :title="s.endpointName || ''">{{ s.endpointId || '-' }}</td>
             <td>
               <span v-if="!s.agents || !s.agents.length" class="text-dim">-</span>
-              <span v-for="a in s.agents" :key="a.agentId" class="inline-flex items-center gap-1 mr-2" :title="a.lastHeartbeatAt ? t('pending.lastHeartbeat', { at: formatTime(a.lastHeartbeatAt) }) : t('pending.neverHeartbeat')">
-                <i class="inline-block w-2 h-2 rounded-full" :class="a.agentOnline ? 'bg-emerald-500' : 'bg-red-500'"></i>
+              <span v-for="a in s.agents" :key="a.agentId" class="inline-flex items-center gap-1 mr-2"
+                :title="a.lastHeartbeatAt ? t('pending.lastHeartbeat', { at: formatTime(a.lastHeartbeatAt) }) : t('pending.neverHeartbeat')">
+                <i class="inline-block w-2 h-2 rounded-full"
+                  :class="a.agentOnline ? 'bg-emerald-500' : 'bg-red-500'"></i>
                 <span :class="a.agentOnline ? '' : 'text-red-500 font-semibold'">{{ a.agentName }}</span>
               </span>
             </td>
-            <td class="mono">{{ s.appliedState || '-' }}</td>
-            <td :class="s.stalled ? 'text-red-500 font-semibold' : ''">{{ formatWaiting(s.waitingSeconds) }} <span class="dim">({{ formatTime(s.createdAt) }})</span></td>
+            <td class="font-mono">
+              <div>{{ s.appliedState || '-' }}</div>
+              <div v-if="s.lastError" class="text-xs text-red-500 mt-1 break-all max-w-[320px]" :title="s.lastError">{{
+                s.lastError }}</div>
+            </td>
+            <td :class="s.stalled ? 'text-red-500 font-semibold' : ''">{{ formatWaiting(s.waitingSeconds) }} <span
+                class="text-dim">({{ formatTime(s.createdAt) }})</span></td>
             <td>
-              <button class="btn btn-primary btn-sm" :disabled="delivering" @click="retryDeliver(s)">{{ t('pending.deliverBtn') }}</button>
+              <span :class="statusBadge(s).color" />
+            </td>
+            <td>
+              <button class="btn btn-primary btn-sm mr-2" @click="openAssign(s)">{{ t('pending.assignBtn') }}</button>
+              <button class="btn btn-secondary btn-sm" :disabled="delivering" @click="retryDeliver(s)">{{
+                t('pending.deliverBtn') }}</button>
             </td>
           </tr>
         </tbody>
       </table>
-      <div class="pager" v-if="tab === 'procurement'">
-        <button class="btn btn-secondary btn-sm" :disabled="page <= 1" @click="fetchPage(page - 1)">{{ t('pending.prev') }}</button>
+      <div class="flex items-center justify-end gap-2.5 py-3 text-[0.82rem] text-muted" v-if="tab === 'procurement'">
+        <button class="btn btn-secondary btn-sm" :disabled="page <= 1" @click="fetchPage(page - 1)">{{ t('pending.prev')
+          }}</button>
         <span>{{ page }} / {{ totalPages || 1 }}</span>
-        <button class="btn btn-secondary btn-sm" :disabled="page >= totalPages" @click="fetchPage(page + 1)">{{ t('pending.next') }}</button>
+        <button class="btn btn-secondary btn-sm" :disabled="page >= totalPages" @click="fetchPage(page + 1)">{{
+          t('pending.next') }}</button>
       </div>
-      <div class="pager" v-else>
-        <button class="btn btn-secondary btn-sm" :disabled="dpage <= 1" @click="fetchDispatchPage(dpage - 1)">{{ t('pending.prev') }}</button>
+      <div class="flex items-center justify-end gap-2.5 py-3 text-[0.82rem] text-muted" v-else>
+        <button class="btn btn-secondary btn-sm" :disabled="dpage <= 1" @click="fetchDispatchPage(dpage - 1)">{{
+          t('pending.prev') }}</button>
         <span>{{ dpage }} / {{ dtotalPages || 1 }}</span>
-        <button class="btn btn-secondary btn-sm" :disabled="dpage >= dtotalPages" @click="fetchDispatchPage(dpage + 1)">{{ t('pending.next') }}</button>
+        <button class="btn btn-secondary btn-sm" :disabled="dpage >= dtotalPages"
+          @click="fetchDispatchPage(dpage + 1)">{{ t('pending.next') }}</button>
       </div>
     </div>
   </section>
 </template>
-
-<style scoped>
-.deliver-panel { border-color: var(--primary); }
-.empty-cell { text-align: center; padding: 24px; color: var(--text-dim); }
-.mono { font-family: ui-monospace, monospace; }
-.dim { color: var(--text-dim); }
-.pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 0; font-size: .82rem; color: var(--text-muted); }
-</style>

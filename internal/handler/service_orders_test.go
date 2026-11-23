@@ -18,7 +18,7 @@ func TestMallOrderNotify_Deprecated(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	body := map[string]interface{}{
+	body := map[string]any{
 		"externalOrderNo": "ORD-notify-001", "externalUserId": "mall_u_notify",
 		"durationDays": 15, "trafficLimitBytes": 107374182400,
 		"planType": "exclusive", "clientLimit": 2,
@@ -75,15 +75,15 @@ func TestDeliverToOrder_ConsumesMallOrder(t *testing.T) {
 	seedV3Binding(t, node.ID)
 
 	// 运维传全参交付（不再依赖 notify 收件箱补齐）。
-	w := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+	w := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 		"externalOrderNo": "ORD-fulfill-001", "externalUserId": "mall_u_fulfill",
-		"endpointId": "ep-notify-01",
+		"endpointId":   "ep-notify-01",
 		"durationDays": 45, "trafficLimitBytes": 2147483648, "clientLimit": 3,
 	})
 	if w.Code != http.StatusOK {
 		t.Fatalf("deliver from order status=%d %s", w.Code, w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	var grant model.AccessGrant
 	if err := db.DB.NewSelect().Model(&grant).Where("id = ?", subID).Scan(ctx); err != nil {
 		t.Fatal(err)

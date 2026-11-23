@@ -100,7 +100,7 @@ func TestDynamicLevelAndSlog(t *testing.T) {
 
 func TestConcurrentSetLevel(t *testing.T) {
 	var wg sync.WaitGroup
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
@@ -216,7 +216,7 @@ func TestPrettyHandlerAttrs(t *testing.T) {
 	Init("production", "DEBUG", "json")
 	Info("json test msg", "key1", "val1")
 
-	m := map[string]interface{}{}
+	m := map[string]any{}
 	jsonStr := `{"time":"2026-11-10T00:00:00Z","level":"INFO","msg":"test"}`
 	if err := json.Unmarshal([]byte(jsonStr), &m); err != nil {
 		t.Fatal(err)

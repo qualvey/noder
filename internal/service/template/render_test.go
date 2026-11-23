@@ -54,7 +54,7 @@ func TestRenderXrayLauncherConfigReplacesExampleValues(t *testing.T) {
 	}
 
 	user := &model.User{Token: "real-user-token"}
-	rendered, err := RenderZipForUserWithProgressFromEndpointsForTargetAndBaseURL(source.Bytes(), stringPtr("config.json"), user, nil, nil, TemplateTypeXray, "http://localhost:8000", nil)
+	rendered, err := RenderZipForUserWithProgressFromEndpointsForTargetAndBaseURL(source.Bytes(), new("config.json"), user, nil, nil, TemplateTypeXray, "http://localhost:8000", nil)
 	if err != nil {
 		t.Fatalf("rendering Xray launcher ZIP failed: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestRenderSingboxLauncherConfigUsesSingboxURL(t *testing.T) {
 	if detected != TemplateTypeSing {
 		t.Fatalf("expected sing-box pipeline, got %q", detected)
 	}
-	rendered, err := RenderZipForUserWithProgressFromEndpointsForTargetAndBaseURL(source.Bytes(), stringPtr("config.json"), user, nil, nil, detected, "http://localhost:8000", nil)
+	rendered, err := RenderZipForUserWithProgressFromEndpointsForTargetAndBaseURL(source.Bytes(), new("config.json"), user, nil, nil, detected, "http://localhost:8000", nil)
 	if err != nil {
 		t.Fatalf("rendering sing-box launcher ZIP failed: %v", err)
 	}
@@ -237,7 +237,8 @@ func TestTargetTemplateContextsAreIsolated(t *testing.T) {
 	}
 }
 
-func stringPtr(value string) *string { return &value }
+//go:fix inline
+func stringPtr(value string) *string { return new(value) }
 
 func TestRenderZipForUser(t *testing.T) {
 	// 创建内存 ZIP

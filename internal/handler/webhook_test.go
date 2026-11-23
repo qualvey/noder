@@ -53,7 +53,7 @@ func TestWebhookSignedDelivery(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision %d %s", w.Code, w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	if len(webhookEvents(t, subID, WebhookDelivered)) != 1 {
 		t.Fatalf("expected queued delivered event")
 	}
@@ -62,7 +62,7 @@ func TestWebhookSignedDelivery(t *testing.T) {
 	if receivedBody == "" {
 		t.Fatalf("webhook not delivered")
 	}
-	var env map[string]interface{}
+	var env map[string]any
 	if err := json.Unmarshal([]byte(receivedBody), &env); err != nil {
 		t.Fatalf("bad envelope: %v", err)
 	}
@@ -119,8 +119,8 @@ func TestTrafficReportEnqueuesExhausted(t *testing.T) {
 	}
 	_, _ = db.DB.NewInsert().Model(g).Exec(ctx)
 
-	body, _ := json.Marshal(map[string]interface{}{
-		"report_id": "rep-exh-001", "items": []map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
+		"report_id": "rep-exh-001", "items": []map[string]any{
 			{"grant_id": "grant-exh-001", "uplink_bytes": 60, "downlink_bytes": 60},
 		},
 	})

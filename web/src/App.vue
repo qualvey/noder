@@ -85,7 +85,7 @@ async function refreshDispatchBadge() {
   if (!isUnlocked.value || document.hidden) return
   try {
     const s = await api.subscriptions.awaitingDispatchStats()
-    metrics.value = { ...metrics.value, dispatchOffline: s.agent_offline ?? 0 }
+    metrics.value = { ...metrics.value, dispatchOffline: (s.agent_offline ?? 0) + (s.failed ?? 0) }
   } catch { /* 徽标轮询失败不打扰 */ }
 }
 onMounted(async () => {

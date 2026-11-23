@@ -28,8 +28,8 @@ func TestAwaitingDispatchListAndStall(t *testing.T) {
 		t.Fatalf("provision %d %s", w.Code, w.Body.String())
 	}
 	got := decodeData(t, w)
-	subID := got["data"].(map[string]interface{})["subscriptionId"].(string)
-	disp, _ := got["data"].(map[string]interface{})["dispatch"].(map[string]interface{})
+	subID := got["data"].(map[string]any)["subscriptionId"].(string)
+	disp, _ := got["data"].(map[string]any)["dispatch"].(map[string]any)
 	if disp["state"] != DispatchStateWaitingAgent {
 		t.Fatalf("202 dispatch.state should be waiting_agent: %s", w.Body.String())
 	}
@@ -38,7 +38,7 @@ func TestAwaitingDispatchListAndStall(t *testing.T) {
 	}
 
 	// 2. onDemand 占位单（pending_procurement）不应出现在等待派发池
-	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+	w = doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]any{
 		"externalUserId": "mall_u_dw", "externalOrderNo": "ORD-dw-ondemand",
 		"endpointId": "", "onDemand": true,
 		"planType": "exclusive", "durationDays": 30, "trafficLimitBytes": 107374182400,
@@ -52,18 +52,18 @@ func TestAwaitingDispatchListAndStall(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("awaiting-dispatch %d %s", w.Code, w.Body.String())
 	}
-	items := decodeData(t, w)["data"].(map[string]interface{})["items"].([]interface{})
+	items := decodeData(t, w)["data"].(map[string]any)["items"].([]any)
 	if len(items) != 1 {
 		t.Fatalf("want 1 awaiting dispatch, got %d: %s", len(items), w.Body.String())
 	}
-	it := items[0].(map[string]interface{})
+	it := items[0].(map[string]any)
 	if it["externalOrderNo"] != "ORD-dw-001" {
 		t.Fatalf("bad item: %v", it)
 	}
 	if it["agentOnline"] != true || it["appliedState"] != "unknown" || it["stalled"] != false {
 		t.Fatalf("bad dispatch fields: %v", it)
 	}
-	agents, _ := it["agents"].([]interface{})
+	agents, _ := it["agents"].([]any)
 	if len(agents) != 1 {
 		t.Fatalf("want 1 bound agent, got %v", it["agents"])
 	}
@@ -73,7 +73,7 @@ func TestAwaitingDispatchListAndStall(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("get subscription %d %s", w.Code, w.Body.String())
 	}
-	sd, _ := decodeData(t, w)["data"].(map[string]interface{})["dispatch"].(map[string]interface{})
+	sd, _ := decodeData(t, w)["data"].(map[string]any)["dispatch"].(map[string]any)
 	if sd["state"] != DispatchStateWaitingAgent || sd["agentOnline"] != true {
 		t.Fatalf("bad service dispatch: %s", w.Body.String())
 	}
@@ -85,7 +85,7 @@ func TestAwaitingDispatchListAndStall(t *testing.T) {
 		t.Fatalf("backdate heartbeat: %v", err)
 	}
 	w = doAdmin(t, r, "GET", "/api/admin/subscriptions/awaiting-dispatch", nil)
-	it = decodeData(t, w)["data"].(map[string]interface{})["items"].([]interface{})[0].(map[string]interface{})
+	it = decodeData(t, w)["data"].(map[string]any)["items"].([]any)[0].(map[string]any)
 	if it["agentOnline"] != false {
 		t.Fatalf("agent should be offline after stale heartbeat: %v", it)
 	}
@@ -118,7 +118,7 @@ func TestAwaitingDispatchListAndStall(t *testing.T) {
 	}
 	// 8. 列表 stalled=true
 	w = doAdmin(t, r, "GET", "/api/admin/subscriptions/awaiting-dispatch", nil)
-	it = decodeData(t, w)["data"].(map[string]interface{})["items"].([]interface{})[0].(map[string]interface{})
+	it = decodeData(t, w)["data"].(map[string]any)["items"].([]any)[0].(map[string]any)
 	if it["stalled"] != true {
 		t.Fatalf("stalled should be true after threshold: %v", it)
 	}
@@ -136,14 +136,14 @@ func TestAwaitingDispatchStats(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision %d %s", w.Code, w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 
 	// agent 在线：total=1，offline=0，stalled=0
 	w = doAdmin(t, r, "GET", "/api/admin/subscriptions/awaiting-dispatch/stats", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("stats %d %s", w.Code, w.Body.String())
 	}
-	st := decodeData(t, w)["data"].(map[string]interface{})
+	st := decodeData(t, w)["data"].(map[string]any)
 	if st["total"].(float64) != 1 || st["agent_offline"].(float64) != 0 || st["stalled"].(float64) != 0 {
 		t.Fatalf("bad stats online: %s", w.Body.String())
 	}
@@ -160,7 +160,7 @@ func TestAwaitingDispatchStats(t *testing.T) {
 		t.Fatalf("backdate grant: %v", err)
 	}
 	w = doAdmin(t, r, "GET", "/api/admin/subscriptions/awaiting-dispatch/stats", nil)
-	st = decodeData(t, w)["data"].(map[string]interface{})
+	st = decodeData(t, w)["data"].(map[string]any)
 	if st["total"].(float64) != 1 || st["agent_offline"].(float64) != 1 || st["stalled"].(float64) != 1 {
 		t.Fatalf("bad stats offline+stalled: %s", w.Body.String())
 	}
@@ -171,7 +171,7 @@ func TestAwaitingDispatchStats(t *testing.T) {
 		t.Fatalf("activate grant: %v", err)
 	}
 	w = doAdmin(t, r, "GET", "/api/admin/subscriptions/awaiting-dispatch/stats", nil)
-	if total := decodeData(t, w)["data"].(map[string]interface{})["total"].(float64); total != 0 {
+	if total := decodeData(t, w)["data"].(map[string]any)["total"].(float64); total != 0 {
 		t.Fatalf("want 0 after deliver, got %v", total)
 	}
 }
@@ -185,7 +185,7 @@ func TestDispatchStallAgentOnlineOnlyAlerts(t *testing.T) {
 	node := seedV3Node(t, "DW-HK-02", "ep-dw-hk-02", "vless")
 	seedV3Binding(t, node.ID) // 心跳 now，在线
 	w := doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-dw-002", "ep-dw-hk-02"))
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	old := time.Now().UTC().Add(-11 * time.Minute)
 	if _, err := db.DB.NewUpdate().Model((*model.AccessGrant)(nil)).
 		Set("created_at = ?", old).Where("id = ?", subID).Exec(ctx); err != nil {
@@ -211,7 +211,7 @@ func TestDispatchStallXrayOffline(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision %d %s", w.Code, w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 
 	// 连接保持新鲜，仅 xray 翻 offline
 	if _, err := db.DB.NewUpdate().Model((*model.AgentNode)(nil)).
@@ -219,7 +219,7 @@ func TestDispatchStallXrayOffline(t *testing.T) {
 		t.Fatalf("set xray offline: %v", err)
 	}
 	w = doAdmin(t, r, "GET", "/api/admin/subscriptions/awaiting-dispatch", nil)
-	it := decodeData(t, w)["data"].(map[string]interface{})["items"].([]interface{})[0].(map[string]interface{})
+	it := decodeData(t, w)["data"].(map[string]any)["items"].([]any)[0].(map[string]any)
 	if it["agentOnline"] != false {
 		t.Fatalf("xray offline should block dispatch agentOnline: %v", it)
 	}
@@ -250,20 +250,28 @@ func TestProvisionNoBindingDispatch(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision %d %s", w.Code, w.Body.String())
 	}
-	disp, _ := decodeData(t, w)["data"].(map[string]interface{})["dispatch"].(map[string]interface{})
+	disp, _ := decodeData(t, w)["data"].(map[string]any)["dispatch"].(map[string]any)
 	if disp["state"] != DispatchStateNoBinding || disp["agentOnline"] != false {
 		t.Fatalf("bad no_binding dispatch: %s", w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	if len(webhookEvents(t, subID, WebhookProvisionFailed)) != 1 {
 		t.Fatalf("want NO_AGENT_BINDING failed event")
 	}
-	// 无期望部署 → 不在派发池
+	// 无期望部署 → 仍在派发池（appliedState=none），避免管理员视角出现卡单盲区
 	w = doAdmin(t, r, "GET", "/api/admin/subscriptions/awaiting-dispatch", nil)
-	items := decodeData(t, w)["data"].(map[string]interface{})["items"].([]interface{})
+	items := decodeData(t, w)["data"].(map[string]any)["items"].([]any)
+	found := false
 	for _, v := range items {
-		if v.(map[string]interface{})["subscriptionId"] == subID {
-			t.Fatalf("no_binding grant should not be in awaiting-dispatch")
+		if v.(map[string]any)["subscriptionId"] == subID {
+			found = true
+			if v.(map[string]any)["appliedState"] != "none" {
+				t.Fatalf("want appliedState none, got %v", v.(map[string]any)["appliedState"])
+			}
+			break
 		}
+	}
+	if !found {
+		t.Fatalf("no_binding grant should be visible in awaiting-dispatch")
 	}
 }

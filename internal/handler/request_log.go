@@ -197,7 +197,8 @@ func buildRequestLogCountSelector(q url.Values, sel *bun.SelectQuery) *bun.Selec
 
 // ListRequestLogs GET /api/admin/request-logs
 func ListRequestLogs(w http.ResponseWriter, r *http.Request) {
-	sel, page, limit, offset, err := buildRequestLogSelector(r.URL.Query(), db.DB.NewSelect().Model((*model.RequestLog)(nil)).Column("request_log.*"))
+	var rows []model.RequestLog
+	sel, page, limit, offset, err := buildRequestLogSelector(r.URL.Query(), db.DB.NewSelect().Model(&rows))
 	if err != nil {
 		RespondServiceError(w, err.(*contract.APIError).StatusCode, err.(*contract.APIError).Detail)
 		return
@@ -211,7 +212,6 @@ func ListRequestLogs(w http.ResponseWriter, r *http.Request) {
 	} else {
 		total = n
 	}
-	var rows []model.RequestLog
 	sel = sel.Order("created_at DESC", "id DESC").Offset(offset).Limit(limit)
 	if err := sel.Scan(ctx); err != nil {
 		RespondServiceError(w, http.StatusInternalServerError, "failed to list request logs")
@@ -239,19 +239,32 @@ func ListRequestLogs(w http.ResponseWriter, r *http.Request) {
 // GetRequestLogStats GET /api/admin/request-logs/stats
 func GetRequestLogStats(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	since := parseReleaseLogTime(strings.TrimSpace(q.Get("since")), true)
-	until := parseReleaseLogTime(strings.TrimSpace(q.Get("until")), false)
+	sinceStr := strings.TrimSpace(q.Get("since"))
+	untilStr := strings.TrimSpace(q.Get("until"))
+	since := parseReleaseLogTime(sinceStr, true)
+	until := parseReleaseLogTime(untilStr, false)
+	if sinceStr != "" && since == nil {
+		RespondError(w, http.StatusBadRequest, "invalid since (expect RFC3339 or YYYY-MM-DD or epoch)")
+		return
+	}
+	if untilStr != "" && until == nil {
+		RespondError(w, http.StatusBadRequest, "invalid until (expect RFC3339 or YYYY-MM-DD or epoch)")
+		return
+	}
+	if since != nil && until != nil && since.After(*until) {
+		RespondError(w, http.StatusBadRequest, "since must be <= until")
+		return
+	}
 
 	ctx := r.Context()
-	base := db.DB.NewSelect().Model((*model.RequestLog)(nil))
-	if since != nil {
-		base = base.Where("request_log.created_at >= ?", *since)
-	}
-	if until != nil {
-		base = base.Where("request_log.created_at <= ?", *until)
-	}
 	count := func(extra string, args ...any) int {
-		sel := base.Column("id")
+		sel := db.DB.NewSelect().Model((*model.RequestLog)(nil)).Column("id")
+		if since != nil {
+			sel = sel.Where("request_log.created_at >= ?", *since)
+		}
+		if until != nil {
+			sel = sel.Where("request_log.created_at <= ?", *until)
+		}
 		if extra != "" {
 			sel = sel.Where(extra, args...)
 		}
@@ -261,9 +274,9 @@ func GetRequestLogStats(w http.ResponseWriter, r *http.Request) {
 		}
 		return n
 	}
-	total := count("")
+
 	RespondServiceSuccess(w, map[string]any{
-		"total":       total,
+		"total":       count(""),
 		"mall_in":     count("request_log.source = ? AND request_log.direction = ?", "mall", "inbound"),
 		"agent_in":    count("request_log.source = ? AND request_log.direction = ?", "agent", "inbound"),
 		"noder_out":   count("request_log.source = ? AND request_log.direction = ?", "noder", "outbound"),

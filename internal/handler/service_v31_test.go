@@ -22,7 +22,7 @@ func TestV31DeliverToOrderAndCompat(t *testing.T) {
 	seedV3Binding(t, node.ID)
 
 	// 场景 B：按需采购，Mall 未调用 provision，直接按订单交付。
-	w := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+	w := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 		"externalOrderNo": "ORD-od-001", "externalUserId": "mall_u_od",
 		"endpointId": "ep-uk-01", "durationDays": 30, "trafficLimitBytes": 107374182400,
 	})
@@ -33,19 +33,19 @@ func TestV31DeliverToOrderAndCompat(t *testing.T) {
 	if got["message"] != "delivered_and_webhook_queued" {
 		t.Fatalf("bad message: %s", w.Body.String())
 	}
-	subID := got["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := got["data"].(map[string]any)["subscriptionId"].(string)
 	if len(webhookEvents(t, subID, WebhookDelivered)) != 1 {
 		t.Fatalf("expected delivered event")
 	}
 	// 重复点击幂等。
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 		"externalOrderNo": "ORD-od-001", "externalUserId": "mall_u_od",
 		"endpointId": "ep-uk-01", "durationDays": 30, "trafficLimitBytes": 107374182400,
 	})
 	if w.Code != http.StatusOK {
 		t.Fatalf("replay status=%d %s", w.Code, w.Body.String())
 	}
-	if v := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"]; v != subID {
+	if v := decodeData(t, w)["data"].(map[string]any)["subscriptionId"]; v != subID {
 		t.Fatalf("replay changed sub: %v vs %v", v, subID)
 	}
 
@@ -56,11 +56,11 @@ func TestV31DeliverToOrderAndCompat(t *testing.T) {
 	}
 
 	// 缺参 400，未知编码 404。
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{"externalOrderNo": "x"})
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{"externalOrderNo": "x"})
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("missing fields should 400, got %d", w.Code)
 	}
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 		"externalOrderNo": "ORD-od-404", "externalUserId": "u", "endpointId": "ep-nope-99",
 		"durationDays": 30, "trafficLimitBytes": 0,
 	})
@@ -81,7 +81,7 @@ func TestV31DeliverToOrderAndCompat(t *testing.T) {
 
 	// v3.1 契约 token/subUrl：delivered payload 为 sub_tok_* + /sub/<tok>，且 path 可拉取。
 	evs := webhookEvents(t, subID, WebhookDelivered)
-	var payload map[string]interface{}
+	var payload map[string]any
 	_ = json.Unmarshal([]byte(evs[0].Payload), &payload)
 	subTok, _ := payload["token"].(string)
 	subURL, _ := payload["subUrl"].(string)
@@ -97,7 +97,7 @@ func TestV31DeliverToOrderAndCompat(t *testing.T) {
 		t.Fatalf("GET /sub/{token} unauthorized, subToken not resolved: %s", rec.Body.String())
 	}
 	// revoke 后按订阅 token 应失效（按订单隔离）。
-	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/revoke", map[string]interface{}{"reason": "t"})
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subID+"/revoke", map[string]any{"reason": "t"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("revoke %d %s", w.Code, w.Body.String())
 	}
@@ -109,7 +109,7 @@ func TestV31DeliverToOrderAndCompat(t *testing.T) {
 	}
 
 	// 管理台入口：X-Admin-Token 调 /api/admin/subscriptions/deliver-to-order。
-	arec := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+	arec := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 		"externalOrderNo": "ORD-od-admin", "externalUserId": "mall_u_od",
 		"endpointId": "ep-uk-01", "durationDays": 30, "trafficLimitBytes": 0,
 	})
@@ -141,7 +141,7 @@ func TestDeliveryRoutes_AdminOnly(t *testing.T) {
 		"/api/service/subscriptions/deliver-to-order",
 		"/api/service/subscriptions/sub_any/deliver",
 	} {
-		w := doService(t, r, "POST", path, map[string]interface{}{})
+		w := doService(t, r, "POST", path, map[string]any{})
 		if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("%s should not exist on service API, got %d: %s", path, w.Code, w.Body.String())
 		}
@@ -149,11 +149,11 @@ func TestDeliveryRoutes_AdminOnly(t *testing.T) {
 
 	// 同一个 /api/admin 动作：只认 X-Admin-Token，X-Service-Token 须被拒。
 	adminPath := "/api/admin/subscriptions/sub_unknown/deliver"
-	w := doService(t, r, "POST", adminPath, map[string]interface{}{})
+	w := doService(t, r, "POST", adminPath, map[string]any{})
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("service token must not reach admin deliver, got %d: %s", w.Code, w.Body.String())
 	}
-	w = doAdmin(t, r, "POST", adminPath, map[string]interface{}{})
+	w = doAdmin(t, r, "POST", adminPath, map[string]any{})
 	if w.Code != http.StatusNotFound { // 路由可达，但订阅不存在 → 404 SUBSCRIPTION_NOT_FOUND
 		t.Fatalf("admin deliver should reach handler, got %d: %s", w.Code, w.Body.String())
 	}

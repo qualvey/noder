@@ -49,7 +49,7 @@ func TestContractMatrix(t *testing.T) {
 		if w.Code != http.StatusAccepted {
 			t.Fatalf("FAIL provision form %s (%s): %d %s", name, epID, w.Code, w.Body.String())
 		}
-		subOf[name] = decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+		subOf[name] = decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 		t.Logf("PASS provision form=%s endpointId=%s sub=%s", name, epID, subOf[name])
 	}
 	// 未知编码 40401。
@@ -60,24 +60,24 @@ func TestContractMatrix(t *testing.T) {
 	t.Logf("PASS unknown endpoint 40401")
 
 	// 2) 场景 B deliver-to-order：建单 + 幂等 + 管理台入口。
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 		"externalOrderNo": "ORD-mx-od", "externalUserId": "mall_u_mx",
 		"endpointId": "ep-mx-la-01", "durationDays": 30, "trafficLimitBytes": 107374182400,
 	})
 	if w.Code != http.StatusOK {
 		t.Fatalf("FAIL deliver-to-order: %d %s", w.Code, w.Body.String())
 	}
-	odSub := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	odSub := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	t.Logf("PASS deliver-to-order sub=%s", odSub)
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 		"externalOrderNo": "ORD-mx-od", "externalUserId": "mall_u_mx",
 		"endpointId": "ep-mx-la-01", "durationDays": 30, "trafficLimitBytes": 107374182400,
 	})
-	if v := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"]; v != odSub {
+	if v := decodeData(t, w)["data"].(map[string]any)["subscriptionId"]; v != odSub {
 		t.Fatalf("FAIL deliver-to-order replay changed sub")
 	}
 	t.Logf("PASS deliver-to-order idempotent")
-	arec := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+	arec := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 		"externalOrderNo": "ORD-mx-admin", "externalUserId": "mall_u_mx",
 		"endpointId": "ep-1", "durationDays": 30, "trafficLimitBytes": 0,
 	})
@@ -88,48 +88,48 @@ func TestContractMatrix(t *testing.T) {
 
 	// 3) extend / quota / revoke 全链路（用 default_code 的订阅，先 deliver 再续费加量最后撤销）。
 	dSub := subOf["default_code"]
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+dSub+"/deliver", map[string]interface{}{})
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+dSub+"/deliver", map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("FAIL deliver: %d %s", w.Code, w.Body.String())
 	}
 	t.Logf("PASS admin deliver (console entry)")
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+dSub+"/extend",
-		map[string]interface{}{"durationDays": 10, "externalOrderNo": "ORD-mx-renew-1"})
+		map[string]any{"durationDays": 10, "externalOrderNo": "ORD-mx-renew-1"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("FAIL extend: %d %s", w.Code, w.Body.String())
 	}
 	t.Logf("PASS extend")
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+dSub+"/extend",
-		map[string]interface{}{"durationDays": 10, "externalOrderNo": "ORD-mx-renew-1"})
+		map[string]any{"durationDays": 10, "externalOrderNo": "ORD-mx-renew-1"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("FAIL extend replay: %d %s", w.Code, w.Body.String())
 	}
 	t.Logf("PASS extend idempotent")
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+dSub+"/quota",
-		map[string]interface{}{"addTrafficBytes": 1024, "resetExhaustedStatus": true, "externalOrderNo": "ORD-mx-topup-1"})
+		map[string]any{"addTrafficBytes": 1024, "resetExhaustedStatus": true, "externalOrderNo": "ORD-mx-topup-1"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("FAIL quota: %d %s", w.Code, w.Body.String())
 	}
 	t.Logf("PASS quota")
 	// Mall Outbox 语义：revoke 幂等 200，重放安全；revoke 后 extend/quota 拒绝。
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+dSub+"/revoke",
-		map[string]interface{}{"reason": "user_self_refund", "operator": "system_auto"})
+		map[string]any{"reason": "user_self_refund", "operator": "system_auto"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("FAIL revoke: %d %s", w.Code, w.Body.String())
 	}
 	t.Logf("PASS revoke (mall self-refund/outbox retry target)")
-	w = doService(t, r, "POST", "/api/service/subscriptions/"+dSub+"/revoke", map[string]interface{}{})
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+dSub+"/revoke", map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("FAIL revoke replay want 200 got %d", w.Code)
 	}
 	t.Logf("PASS revoke idempotent")
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+dSub+"/extend",
-		map[string]interface{}{"durationDays": 1, "externalOrderNo": "ORD-mx-renew-9"})
+		map[string]any{"durationDays": 1, "externalOrderNo": "ORD-mx-renew-9"})
 	if w.Code != http.StatusConflict {
 		t.Fatalf("FAIL extend revoked want 409 got %d", w.Code)
 	}
 	w = doService(t, r, "POST", "/api/service/subscriptions/"+dSub+"/quota",
-		map[string]interface{}{"addTrafficBytes": 1})
+		map[string]any{"addTrafficBytes": 1})
 	if w.Code != http.StatusConflict {
 		t.Fatalf("FAIL quota revoked want 409 got %d", w.Code)
 	}
@@ -142,7 +142,7 @@ func TestContractMatrix(t *testing.T) {
 	t.Logf("PASS webhook subscription.delivered queued")
 	lonely := seedV3Node(t, "LONELY", "ep-lonely-mx", "vless")
 	w = doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-mx-lonely", "ep-lonely-mx"))
-	lonelySub := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	lonelySub := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	_ = lonely
 	if len(webhookEvents(t, lonelySub, WebhookProvisionFailed)) != 1 {
 		t.Fatalf("FAIL missing provision_failed event")
@@ -186,7 +186,7 @@ func TestContractMatrix(t *testing.T) {
 	if want := "sha256=" + hex.EncodeToString(mac.Sum(nil)); want != gotSig {
 		t.Fatalf("FAIL webhook signature mismatch")
 	}
-	var env map[string]interface{}
+	var env map[string]any
 	_ = json.Unmarshal([]byte(gotBody), &env)
 	if env["eventId"] == nil || env["eventType"] == nil || env["timestamp"] == nil || env["data"] == nil {
 		t.Fatalf("FAIL webhook envelope shape: %s", gotBody)
@@ -204,7 +204,7 @@ func TestContractMatrix(t *testing.T) {
 
 	// 6) 按订阅隔离：delivered token 为 sub_tok_*，path 可达；revoke 后失效。
 	evs := webhookEvents(t, odSub, WebhookDelivered)
-	var payload map[string]interface{}
+	var payload map[string]any
 	_ = json.Unmarshal([]byte(evs[0].Payload), &payload)
 	tok, _ := payload["token"].(string)
 	u, _ := payload["subUrl"].(string)

@@ -43,10 +43,10 @@ func TestBuildSingboxOutboundDoesNotEmitTCPTransport(t *testing.T) {
 		ServerAddress: "1.2.3.4",
 		ServerPort:    443,
 		Security:      "reality",
-		SNI:           strPtr("example.com"),
-		PublicKey:     strPtr("public-key"),
-		ShortID:       strPtr("short-id"),
-		Fingerprint:   strPtr("chrome"),
+		SNI:           new("example.com"),
+		PublicKey:     new("public-key"),
+		ShortID:       new("short-id"),
+		Fingerprint:   new("chrome"),
 		TransportType: "tcp",
 		IsActive:      true,
 	}
@@ -68,10 +68,10 @@ func TestBuildSingboxOutboundDoesNotEmitUnsupportedTransport(t *testing.T) {
 		ServerAddress: "1.2.3.4",
 		ServerPort:    443,
 		Security:      "reality",
-		SNI:           strPtr("example.com"),
-		PublicKey:     strPtr("public-key"),
-		ShortID:       strPtr("short-id"),
-		Fingerprint:   strPtr("chrome"),
+		SNI:           new("example.com"),
+		PublicKey:     new("public-key"),
+		ShortID:       new("short-id"),
+		Fingerprint:   new("chrome"),
 		TransportType: "kcp",
 		IsActive:      true,
 	}
@@ -111,11 +111,11 @@ func TestBuildSingboxEndpointOutbound_MultipleRoutesSameNode(t *testing.T) {
 		ServerAddress: "hk.example.com",
 		ServerPort:    443,
 		Security:      "reality",
-		SNI:           strPtr("example.com"),
-		PublicKey:     strPtr("99BZ0JCnaSB55YEQYOCV66GhKTiK2ZGMPR3b6D_Q3wo"),
-		ShortID:       strPtr("1a91"),
-		Fingerprint:   strPtr("chrome"),
-		Flow:          strPtr("xtls-rprx-vision"),
+		SNI:           new("example.com"),
+		PublicKey:     new("99BZ0JCnaSB55YEQYOCV66GhKTiK2ZGMPR3b6D_Q3wo"),
+		ShortID:       new("1a91"),
+		Fingerprint:   new("chrome"),
+		Flow:          new("xtls-rprx-vision"),
 		IsActive:      true,
 	}
 
@@ -166,15 +166,15 @@ func TestBuildSingboxEndpointOutbound_MultipleRoutesSameNode(t *testing.T) {
 func TestGenerateSingboxConfig_EndpointURLTestMembership(t *testing.T) {
 	node1 := &model.Node{
 		ID: 1, Tag: "node-1", Protocol: "vless", ServerAddress: "one.example.com", ServerPort: 443,
-		Security: "reality", SNI: strPtr("one.example.com"), PublicKey: strPtr("public-key-1"),
-		ShortID: strPtr("0001"), Fingerprint: strPtr("chrome"), IsActive: true,
+		Security: "reality", SNI: new("one.example.com"), PublicKey: new("public-key-1"),
+		ShortID: new("0001"), Fingerprint: new("chrome"), IsActive: true,
 	}
 	useURLTest := true
 	excludeFromURLTest := false
-	cfg := map[string]interface{}{
-		"outbounds": []interface{}{
-			map[string]interface{}{"type": "selector", "tag": "Proxy", "outbounds": []interface{}{}},
-			map[string]interface{}{"type": "urltest", "tag": "urltest", "outbounds": []interface{}{}},
+	cfg := map[string]any{
+		"outbounds": []any{
+			map[string]any{"type": "selector", "tag": "Proxy", "outbounds": []any{}},
+			map[string]any{"type": "urltest", "tag": "urltest", "outbounds": []any{}},
 		},
 	}
 	result, err := GenerateSingboxConfigFromTemplate(cfg, []*model.Endpoint{
@@ -185,12 +185,12 @@ func TestGenerateSingboxConfig_EndpointURLTestMembership(t *testing.T) {
 		t.Fatalf("GenerateSingboxConfigFromTemplate failed: %v", err)
 	}
 
-	ob, ok := result["outbounds"].([]interface{})
+	ob, ok := result["outbounds"].([]any)
 	if !ok || len(ob) != 4 {
 		t.Fatalf("unexpected outbounds: %#v", result["outbounds"])
 	}
-	selector := ob[0].(map[string]interface{})["outbounds"]
-	urltest := ob[1].(map[string]interface{})["outbounds"]
+	selector := ob[0].(map[string]any)["outbounds"]
+	urltest := ob[1].(map[string]any)["outbounds"]
 	if got, want := mustJSON(selector), `["node-1-default","node-1-dns"]`; got != want {
 		t.Errorf("selector outbounds = %s, want %s", got, want)
 	}
@@ -199,11 +199,12 @@ func TestGenerateSingboxConfig_EndpointURLTestMembership(t *testing.T) {
 	}
 }
 
-func mustJSON(value interface{}) string {
+func mustJSON(value any) string {
 	b, _ := json.Marshal(value)
 	return string(b)
 }
 
+//go:fix inline
 func strPtr(s string) *string {
-	return &s
+	return new(s)
 }

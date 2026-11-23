@@ -24,7 +24,7 @@ import (
 
 func RegisterUserRoutes(r chi.Router) {
 	r.Route("/api/users", func(r chi.Router) {
-		r.Use(AdminAuth)
+		
 		r.Post("/", CreateUser)
 		r.Get("/", ListUsers)
 		r.Get("/{id}/downloads", ListUserDownloads)
@@ -36,6 +36,11 @@ func RegisterUserRoutes(r chi.Router) {
 		r.Put("/{id}", UpdateUser)
 		r.Delete("/{id}", DeleteUser)
 	})
+	// Credential observability route (under /api/admin)
+	r.Route("/api/admin/users", func(r chi.Router) {
+		r.Use(AdminAuth)
+		r.Get("/{id}/credentials", GetUserCredentials)
+	})
 }
 
 func parseAndValidateConfigOverride(raw string) (*string, error) {
@@ -44,7 +49,7 @@ func parseAndValidateConfigOverride(raw string) (*string, error) {
 		return nil, nil
 	}
 
-	var data map[string]interface{}
+	var data map[string]any
 	if err := jsonutil.Unmarshal([]byte(trimmed), &data); err != nil {
 		return nil, fmt.Errorf("config_override 必须是合法 JSON: %v", err)
 	}
@@ -101,13 +106,27 @@ type EndpointReadResp struct {
 	Node      *model.Node `json:"node,omitempty"`
 }
 
+func isValidUUID(s string) bool {
+	if strings.TrimSpace(s) == "" {
+		return false
+	}
+	_, err := uuid.Parse(strings.TrimSpace(s))
+	return err == nil
+}
+
 func resolveEndpointUUID(rawUUID *string, defaultUUID string) string {
 	if rawUUID != nil && strings.TrimSpace(*rawUUID) != "" {
-		return strings.TrimSpace(*rawUUID)
+		trimmed := strings.TrimSpace(*rawUUID)
+		if isValidUUID(trimmed) {
+			return trimmed
+		}
+		// 非法 UUID 不透传（否则 Xray 会 invalid UUID 拒绝上机），降级生成新 UUID。
+		return uuid.New().String()
 	}
-	if trimmed := strings.TrimSpace(defaultUUID); trimmed != "" {
-		return trimmed
+	if isValidUUID(defaultUUID) {
+		return strings.TrimSpace(defaultUUID)
 	}
+	// 注意：user.Token 是 64 hex（randomHex(32)），绝不能当 UUID 用。
 	return uuid.New().String()
 }
 
@@ -318,6 +337,56 @@ func hashLoginPassword(password string) (string, error) {
 	return string(hash), nil
 }
 
+// syncManualUserDeployments 人工建号/改号后的 best-effort 下发：
+// 先投影 legacy endpoint -> credential/grant，再按每条 endpoint 的启用状态，
+// 为有 Agent 绑定的 endpoint 建期望部署，让手填的 uuid/password 自动上机。
+// 只是人工介入的快捷方式（非必经之路）：socks/免 Agent 跳过，无绑定跳过，
+// 失败不阻塞管理口返回。
+func syncManualUserDeployments(ctx context.Context, userID int64) {
+	_ = db.ProjectLegacyUser(ctx, userID)
+	_ = db.SyncLegacyUserCredentials(ctx, userID)
+	var u model.User
+	userDisabled := false
+	if err := db.DB.NewSelect().Model(&u).Where("id = ?", userID).Scan(ctx); err == nil {
+		userDisabled = !u.IsActive || u.Status == "disabled"
+	}
+	var endpoints []*model.Endpoint
+	if err := db.DB.NewSelect().Model(&endpoints).Relation("Node").
+		Where("endpoint.user_id = ?", userID).Scan(ctx); err != nil {
+		return
+	}
+	if len(endpoints) == 0 {
+		return
+	}
+	var maps []*model.LegacyMigrationMap
+	_ = db.DB.NewSelect().Model(&maps).Where("legacy_user_id = ?", userID).Scan(ctx)
+	credByEp := make(map[int64]string, len(maps))
+	for _, m := range maps {
+		if m != nil && m.LegacyEndpointID > 0 && m.CredentialID != "" {
+			credByEp[m.LegacyEndpointID] = m.CredentialID
+		}
+	}
+	for _, ep := range endpoints {
+		if ep == nil || ep.NodeID == nil {
+			continue
+		}
+		credID, ok := credByEp[ep.ID]
+		if !ok || credID == "" {
+			continue
+		}
+		if ep.Node != nil {
+			if strings.EqualFold(strings.TrimSpace(ep.Node.Protocol), "socks5") || ep.Node.IsAgentless {
+				continue
+			}
+		}
+		desired := model.CredentialStatusActive
+		if userDisabled || !ep.IsActive || (ep.Status != "" && ep.Status != model.AccessGrantStatusActive) {
+			desired = model.CredentialStatusDisabled
+		}
+		createDesiredDeployments(ctx, credID, *ep.NodeID, desired)
+	}
+}
+
 func CreateUser(w http.ResponseWriter, r *http.Request) {
 	var req UserCreateReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -354,7 +423,12 @@ func CreateUser(w http.ResponseWriter, r *http.Request) {
 
 	userUUID := uuid.New().String()
 	if req.UUID != nil && strings.TrimSpace(*req.UUID) != "" {
-		userUUID = strings.TrimSpace(*req.UUID)
+		trimmed := strings.TrimSpace(*req.UUID)
+		if !isValidUUID(trimmed) {
+			RespondError(w, http.StatusBadRequest, "invalid uuid: must be a UUID")
+			return
+		}
+		userUUID = trimmed
 	}
 
 	userPassword := randomHex(8)
@@ -526,6 +600,9 @@ func CreateUser(w http.ResponseWriter, r *http.Request) {
 		_, _ = db.DB.NewInsert().Model(&endpoints).Exec(r.Context())
 	}
 
+	// 人工建号同步走正表投影 + Agent 下发（手填 uuid 也能自动上机）。
+	syncManualUserDeployments(r.Context(), user.ID)
+
 	// 重新加载节点与端点用于组装返回值
 	_ = db.DB.NewSelect().Model(user).
 		Relation("Nodes").
@@ -641,7 +718,7 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body map[string]interface{}
+	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return
@@ -668,7 +745,16 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 		user.IsActive = status == "active"
 	}
 	if u, ok := body["uuid"].(string); ok {
-		user.UUID = &u
+		trimmed := strings.TrimSpace(u)
+		if trimmed == "" {
+			user.UUID = nil
+		} else {
+			if !isValidUUID(trimmed) {
+				RespondError(w, http.StatusBadRequest, "invalid uuid: must be a UUID")
+				return
+			}
+			user.UUID = &trimmed
+		}
 	}
 	if p, ok := body["password"].(string); ok {
 		user.Password = &p
@@ -689,7 +775,7 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if raw, exists := body["independent_node_ids"]; exists {
 		var ids []int64
-		if list, ok := raw.([]interface{}); ok {
+		if list, ok := raw.([]any); ok {
 			for _, item := range list {
 				if f, ok := item.(float64); ok {
 					ids = append(ids, int64(f))
@@ -760,9 +846,9 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 	if rawEndpoints, exists := body["endpoints"]; exists {
 		// Validate before deleting the old endpoint rows. A TUIC endpoint
 		// without its credential password is not a valid configuration.
-		if epList, ok := rawEndpoints.([]interface{}); ok {
+		if epList, ok := rawEndpoints.([]any); ok {
 			for _, item := range epList {
-				m, ok := item.(map[string]interface{})
+				m, ok := item.(map[string]any)
 				if !ok {
 					continue
 				}
@@ -786,14 +872,14 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 		_, _ = db.DB.NewDelete().Model((*model.UserNodeLink)(nil)).Where("user_id = ?", id).Exec(r.Context())
 		user.NodeOrder = nil
 
-		if epList, ok := rawEndpoints.([]interface{}); ok && len(epList) > 0 {
+		if epList, ok := rawEndpoints.([]any); ok && len(epList) > 0 {
 			var endpoints []*model.Endpoint
 			var nodeIDs []int64
 			nodeSeen := make(map[int64]bool)
 			independentNodeIDs := user.GetIndependentNodeIDs()
 
 			for idx, item := range epList {
-				m, ok := item.(map[string]interface{})
+				m, ok := item.(map[string]any)
 				if !ok {
 					continue
 				}
@@ -892,7 +978,7 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if rawNodeIDs, exists := body["node_ids"]; exists {
-		if idsList, ok := rawNodeIDs.([]interface{}); ok {
+		if idsList, ok := rawNodeIDs.([]any); ok {
 			for _, item := range idsList {
 				if f, ok := item.(float64); ok {
 					if err := validateEndpointCredential(r.Context(), int64(f), user.Password); err != nil {
@@ -906,7 +992,7 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 			_, _ = db.DB.NewDelete().Model((*model.UserNodeLink)(nil)).Where("user_id = ?", id).Exec(r.Context())
 			_, _ = db.DB.NewDelete().Model((*model.Endpoint)(nil)).Where("user_id = ?", id).Exec(r.Context())
 			user.NodeOrder = nil
-		} else if idsList, ok := rawNodeIDs.([]interface{}); ok {
+		} else if idsList, ok := rawNodeIDs.([]any); ok {
 			var newIDs []int64
 			for _, item := range idsList {
 				if f, ok := item.(float64); ok {
@@ -921,9 +1007,12 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 				var links []*model.UserNodeLink
 				var endpoints []*model.Endpoint
 				independentNodeIDs := user.GetIndependentNodeIDs()
-				uUUID := user.Token
-				if user.UUID != nil && *user.UUID != "" {
-					uUUID = *user.UUID
+				uUUID := ""
+				if user.UUID != nil && isValidUUID(*user.UUID) {
+					uUUID = strings.TrimSpace(*user.UUID)
+				}
+				if uUUID == "" {
+					uUUID = uuid.New().String()
 				}
 				for idx, nid := range newIDs {
 					links = append(links, &model.UserNodeLink{UserID: id, NodeID: nid})
@@ -964,18 +1053,9 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The compatibility user API still writes legacy endpoints, while
-	// subscriptions resolve credentials and access grants from the canonical
-	// domain. Project the change immediately so a PUT cannot return one
-	// password while the next subscription still uses an older credential.
-	if err := db.ProjectLegacyUser(r.Context(), id); err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := db.SyncLegacyUserCredentials(r.Context(), id); err != nil {
-		RespondError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+	// 兼容管理口写 legacy endpoints，正表投影 + Agent 下发同步跟上，
+	// 让手填的 uuid/password 也能自动上机（best-effort，不阻塞返回）。
+	syncManualUserDeployments(r.Context(), id)
 
 	// 重新拉取关系
 	_ = db.DB.NewSelect().Model(&user).
@@ -999,6 +1079,10 @@ func DeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var creds []*model.Credential
+	_ = db.ProjectLegacyUser(r.Context(), id)
+	_ = db.DB.NewSelect().Model(&creds).Column("id").Where("user_id = ?", id).Scan(r.Context())
+
 	res, err := db.DB.NewDelete().Model((*model.User)(nil)).Where("id = ?", id).Exec(r.Context())
 	if err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
@@ -1013,6 +1097,11 @@ func DeleteUser(w http.ResponseWriter, r *http.Request) {
 
 	_, _ = db.DB.NewDelete().Model((*model.UserNodeLink)(nil)).Where("user_id = ?", id).Exec(r.Context())
 	_, _ = db.DB.NewDelete().Model((*model.Endpoint)(nil)).Where("user_id = ?", id).Exec(r.Context())
+	for _, c := range creds {
+		if c != nil && c.ID != "" {
+			_ = db.RevokeCredential(r.Context(), c.ID)
+		}
+	}
 	RespondJSON(w, http.StatusOK, map[string]string{
 		"message": fmt.Sprintf("User %d deleted successfully", id),
 	})
@@ -1089,6 +1178,10 @@ func AddUserEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.UUID != nil && strings.TrimSpace(*req.UUID) != "" && !isValidUUID(*req.UUID) {
+		RespondError(w, http.StatusBadRequest, "invalid uuid: must be a UUID")
+		return
+	}
 	uuidDefault := user.Token
 	if user.UUID != nil && strings.TrimSpace(*user.UUID) != "" {
 		uuidDefault = *user.UUID
@@ -1139,8 +1232,7 @@ func AddUserEndpoint(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_ = db.ProjectLegacyUser(r.Context(), userID)
-	_ = db.SyncLegacyUserCredentials(r.Context(), userID)
+	syncManualUserDeployments(r.Context(), userID)
 
 	_ = db.DB.NewSelect().Model(ep).Relation("Node").Where("endpoint.id = ?", ep.ID).Scan(r.Context())
 	RespondJSON(w, http.StatusOK, toEndpointRead(ep))
@@ -1160,7 +1252,7 @@ func UpdateUserEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body map[string]interface{}
+	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return
@@ -1191,7 +1283,12 @@ func UpdateUserEndpoint(w http.ResponseWriter, r *http.Request) {
 		ep.Tag = strings.TrimSpace(tag)
 	}
 	if u, ok := body["uuid"].(string); ok && strings.TrimSpace(u) != "" {
-		ep.UUID = strings.TrimSpace(u)
+		trimmed := strings.TrimSpace(u)
+		if !isValidUUID(trimmed) {
+			RespondError(w, http.StatusBadRequest, "invalid uuid: must be a UUID")
+			return
+		}
+		ep.UUID = trimmed
 	}
 	if value, ok := body["is_urltest"].(bool); ok {
 		ep.IsURLTest = &value
@@ -1219,8 +1316,7 @@ func UpdateUserEndpoint(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_ = db.ProjectLegacyUser(r.Context(), ep.UserID)
-	_ = db.SyncLegacyUserCredentials(r.Context(), ep.UserID)
+	syncManualUserDeployments(r.Context(), ep.UserID)
 
 	_ = db.DB.NewSelect().Model(&ep).Relation("Node").Where("endpoint.id = ?", epID).Scan(r.Context())
 	RespondJSON(w, http.StatusOK, toEndpointRead(&ep))
@@ -1234,6 +1330,9 @@ func DeleteUserEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var doomed model.Endpoint
+	_ = db.DB.NewSelect().Model(&doomed).Where("id = ?", epID).Scan(r.Context())
+
 	res, err := db.DB.NewDelete().Model((*model.Endpoint)(nil)).Where("id = ?", epID).Exec(r.Context())
 	if err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
@@ -1244,8 +1343,380 @@ func DeleteUserEndpoint(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusNotFound, "Endpoint not found")
 		return
 	}
+	if doomed.NodeID != nil {
+		var m model.LegacyMigrationMap
+		if err := db.DB.NewSelect().Model(&m).Where("legacy_endpoint_id = ?", epID).Scan(r.Context()); err == nil && m.CredentialID != "" {
+			createDesiredDeployments(r.Context(), m.CredentialID, *doomed.NodeID, model.CredentialStatusRevoked)
+		}
+	}
 
 	RespondJSON(w, http.StatusOK, map[string]string{
 		"message": fmt.Sprintf("Endpoint %d deleted successfully", epID),
 	})
+}
+
+/* ==========================================================================
+   Credential Observability API (GET /api/admin/users/{id}/credentials)
+   ========================================================================== */
+
+type CredentialDeploymentView struct {
+	CredentialID string     `json:"credentialId"`
+	EndpointID   int64      `json:"endpointId"`
+	EndpointTag  string     `json:"endpointTag,omitempty"`
+	AgentNodeID  string     `json:"agentNodeId"`
+	AgentName    string     `json:"agentName,omitempty"`
+	DesiredState string     `json:"desiredState"`
+	AppliedState string     `json:"appliedState"`
+	Revision     string     `json:"revision"`
+	LastSyncAt   *time.Time `json:"lastSyncAt,omitempty"`
+	LastError    *string    `json:"lastError,omitempty"`
+	AgentOnline  bool       `json:"agentOnline"`
+	XrayOnline   bool       `json:"xrayOnline"`
+	AgentState   string     `json:"agentState"`
+}
+
+type CredentialTargetAgentView struct {
+	EndpointID  int64  `json:"endpointId"`
+	EndpointTag string `json:"endpointTag,omitempty"`
+	AgentNodeID string `json:"agentNodeId"`
+	AgentName   string `json:"agentName,omitempty"`
+	AgentOnline bool   `json:"agentOnline"`
+	AgentState  string `json:"agentState"`
+}
+
+type CredentialGrantView struct {
+	ID         string     `json:"id"`
+	EndpointID int64      `json:"endpointId"`
+	EndpointTag string    `json:"endpointTag,omitempty"`
+	Status     string     `json:"status"`
+	Format     *string    `json:"format,omitempty"`
+	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
+}
+
+type CredentialOverview struct {
+	CredentialID  string                      `json:"credentialId"`
+	Scheme        string                      `json:"scheme"`
+	DisplayName   *string                     `json:"displayName,omitempty"`
+	UUIDValue     *string                     `json:"uuidValue,omitempty"`
+	Username      *string                     `json:"username,omitempty"`
+	Status        string                      `json:"status"`
+	RevokedAt     *time.Time                  `json:"revokedAt,omitempty"`
+	ExpiresAt     *time.Time                  `json:"expiresAt,omitempty"`
+	DesiredState  string                      `json:"desiredState"`
+	AppliedState  string                      `json:"appliedState"`
+	AgentOnline   bool                        `json:"agentOnline"`
+	EndpointBound bool                        `json:"endpointBound"`
+	CombinedState string                      `json:"combinedState"`
+	Grants        []CredentialGrantView       `json:"grants,omitempty"`
+	Deployments   []CredentialDeploymentView  `json:"deployments,omitempty"`
+	TargetAgents  []CredentialTargetAgentView `json:"targetAgents,omitempty"`
+}
+
+func GetUserCredentials(w http.ResponseWriter, r *http.Request) {
+	idStr := chi.URLParam(r, "id")
+	userID, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		RespondError(w, http.StatusBadRequest, "Invalid user ID")
+		return
+	}
+
+	var creds []*model.Credential
+	if err := db.DB.NewSelect().Model(&creds).Where("user_id = ?", userID).Order("created_at ASC", "id ASC").Scan(r.Context()); err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(creds) == 0 {
+		RespondJSON(w, http.StatusOK, []CredentialOverview{})
+		return
+	}
+
+	credIDs := make([]string, 0, len(creds))
+	for _, c := range creds {
+		credIDs = append(credIDs, c.ID)
+	}
+
+	var grants []*model.AccessGrant
+	_ = db.DB.NewSelect().Model(&grants).
+		Relation("Endpoint").
+		Where("ag.user_id = ?", userID).
+		Order("ag.endpoint_id ASC", "ag.id ASC").
+		Scan(r.Context())
+	grantsByCred := make(map[string][]*model.AccessGrant)
+	for _, g := range grants {
+		grantsByCred[g.CredentialID] = append(grantsByCred[g.CredentialID], g)
+	}
+
+	var deps []*model.CredentialDeployment
+	_ = db.DB.NewSelect().Model(&deps).
+		Where("credential_id IN (?)", bun.In(credIDs)).
+		Order("endpoint_id ASC", "agent_node_id ASC").
+		Scan(r.Context())
+	depsByCred := make(map[string][]*model.CredentialDeployment)
+	agentIDs := make(map[string]struct{})
+	endpointIDs := make(map[int64]struct{})
+	for _, d := range deps {
+		depsByCred[d.CredentialID] = append(depsByCred[d.CredentialID], d)
+		agentIDs[d.AgentNodeID] = struct{}{}
+		endpointIDs[d.EndpointID] = struct{}{}
+	}
+	for _, g := range grants {
+		if g.EndpointID > 0 {
+			endpointIDs[g.EndpointID] = struct{}{}
+		}
+	}
+
+	bindingsByEndpoint := map[int64][]*model.EndpointAgentBinding{}
+	if len(endpointIDs) > 0 {
+		epIDs := make([]int64, 0, len(endpointIDs))
+		for id := range endpointIDs {
+			epIDs = append(epIDs, id)
+		}
+		var bindings []*model.EndpointAgentBinding
+		if err := db.DB.NewSelect().Model(&bindings).
+			Where("endpoint_id IN (?)", bun.In(epIDs)).
+			Where("status = ?", "active").
+			Scan(r.Context()); err == nil {
+			for _, b := range bindings {
+				bindingsByEndpoint[b.EndpointID] = append(bindingsByEndpoint[b.EndpointID], b)
+				agentIDs[b.AgentNodeID] = struct{}{}
+			}
+		}
+	}
+
+	agentByID := map[string]*model.AgentNode{}
+	if len(agentIDs) > 0 {
+		ids := make([]string, 0, len(agentIDs))
+		for id := range agentIDs {
+			ids = append(ids, id)
+		}
+		var agents []*model.AgentNode
+		if err := db.DB.NewSelect().Model(&agents).Where("id IN (?)", bun.In(ids)).Scan(r.Context()); err == nil {
+			for _, a := range agents {
+				agentByID[a.ID] = a
+			}
+		}
+	}
+
+	nodeByID := map[int64]*model.Node{}
+	if len(endpointIDs) > 0 {
+		ids := make([]int64, 0, len(endpointIDs))
+		for id := range endpointIDs {
+			ids = append(ids, id)
+		}
+		var nodes []*model.Node
+		if err := db.DB.NewSelect().Model(&nodes).Where("id IN (?)", bun.In(ids)).Scan(r.Context()); err == nil {
+			for _, n := range nodes {
+				nodeByID[n.ID] = n
+			}
+		}
+	}
+
+	overview := make([]CredentialOverview, 0, len(creds))
+	for _, c := range creds {
+		gs := grantsByCred[c.ID]
+		ds := depsByCred[c.ID]
+
+		grantViews := make([]CredentialGrantView, 0, len(gs))
+		endpointBound := false
+		for _, g := range gs {
+			if g.EndpointID > 0 {
+				endpointBound = true
+			}
+			tag := ""
+			if g.Endpoint != nil {
+				tag = g.Endpoint.Tag
+			} else if n, ok := nodeByID[g.EndpointID]; ok {
+				tag = n.Tag
+			}
+			grantViews = append(grantViews, CredentialGrantView{
+				ID:          g.ID,
+				EndpointID:  g.EndpointID,
+				EndpointTag: tag,
+				Status:      g.Status,
+				Format:      g.Format,
+				ExpiresAt:   g.ExpiresAt,
+			})
+		}
+
+		depViews := make([]CredentialDeploymentView, 0, len(ds))
+		desiredState, appliedState, agentOnline, hasAppliedActiveOnReady, hasAppliedActiveAny := summarizeCredentialDeployments(ds, agentByID)
+		for _, d := range ds {
+			ag := agentByID[d.AgentNodeID]
+			ready := isAgentOnline(ag)
+			agentName := ""
+			xrayOnline := false
+			agentState := "unknown"
+			if ag != nil {
+				agentName = ag.Name
+				xrayOnline = isXrayOnline(ag)
+				agentState = agentDisplayState(ag)
+			}
+			epTag := ""
+			if n, ok := nodeByID[d.EndpointID]; ok {
+				epTag = n.Tag
+			}
+			depViews = append(depViews, CredentialDeploymentView{
+				CredentialID: d.CredentialID,
+				EndpointID:   d.EndpointID,
+				EndpointTag:  epTag,
+				AgentNodeID:  d.AgentNodeID,
+				AgentName:    agentName,
+				DesiredState: normalizeDesiredState(d.DesiredState),
+				AppliedState: normalizeAppliedState(d.AppliedState),
+				Revision:     d.Revision,
+				LastSyncAt:   d.LastSyncAt,
+				LastError:    d.LastError,
+				AgentOnline:  ready,
+				XrayOnline:   xrayOnline,
+				AgentState:   agentState,
+			})
+		}
+
+		targetAgents := make([]CredentialTargetAgentView, 0)
+		seenTarget := make(map[string]struct{})
+		for _, g := range gs {
+			if g.EndpointID <= 0 {
+				continue
+			}
+			epTag := ""
+			if g.Endpoint != nil {
+				epTag = g.Endpoint.Tag
+			} else if n, ok := nodeByID[g.EndpointID]; ok {
+				epTag = n.Tag
+			}
+			for _, b := range bindingsByEndpoint[g.EndpointID] {
+				k := fmt.Sprintf("%d:%s", g.EndpointID, b.AgentNodeID)
+				if _, ok := seenTarget[k]; ok {
+					continue
+				}
+				seenTarget[k] = struct{}{}
+				ag := agentByID[b.AgentNodeID]
+				name := ""
+				online := false
+				state := "unknown"
+				if ag != nil {
+					name = ag.Name
+					online = isAgentOnline(ag)
+					state = agentDisplayState(ag)
+				}
+				targetAgents = append(targetAgents, CredentialTargetAgentView{
+					EndpointID:  g.EndpointID,
+					EndpointTag: epTag,
+					AgentNodeID: b.AgentNodeID,
+					AgentName:   name,
+					AgentOnline: online,
+					AgentState:  state,
+				})
+			}
+		}
+
+		combined := credentialCombinedState(c, endpointBound, hasAppliedActiveOnReady, hasAppliedActiveAny, desiredState, appliedState)
+		overview = append(overview, CredentialOverview{
+			CredentialID:  c.ID,
+			Scheme:        c.Scheme,
+			DisplayName:   c.DisplayName,
+			UUIDValue:     c.UUIDValue,
+			Username:      c.Username,
+			Status:        c.Status,
+			RevokedAt:     c.RevokedAt,
+			ExpiresAt:     c.ExpiresAt,
+			DesiredState:  desiredState,
+			AppliedState:  appliedState,
+			AgentOnline:   agentOnline,
+			EndpointBound: endpointBound,
+			CombinedState: combined,
+			Grants:        grantViews,
+			Deployments:   depViews,
+			TargetAgents:  targetAgents,
+		})
+	}
+
+	RespondJSON(w, http.StatusOK, overview)
+}
+
+func summarizeCredentialDeployments(deps []*model.CredentialDeployment, agentByID map[string]*model.AgentNode) (desiredState, appliedState string, agentOnline, hasAppliedActiveOnReady, hasAppliedActiveAny bool) {
+	if len(deps) == 0 {
+		return "none", "none", false, false, false
+	}
+	desiredState = "none"
+	appliedState = "none"
+	for _, d := range deps {
+		ds := normalizeDesiredState(d.DesiredState)
+		as := normalizeAppliedState(d.AppliedState)
+		ag := agentByID[d.AgentNodeID]
+		ready := isAgentOnline(ag)
+		if ready {
+			agentOnline = true
+		}
+		if as == "active" {
+			hasAppliedActiveAny = true
+			if ready && ds == "active" {
+				hasAppliedActiveOnReady = true
+			}
+		}
+		desiredState = mergeDesiredState(desiredState, ds)
+		appliedState = mergeAppliedState(appliedState, as)
+	}
+	return desiredState, appliedState, agentOnline, hasAppliedActiveOnReady, hasAppliedActiveAny
+}
+
+func mergeDesiredState(current, next string) string {
+	rank := map[string]int{"none": 0, "disabled": 1, "revoked": 2, "active": 3}
+	if rank[next] > rank[current] {
+		return next
+	}
+	return current
+}
+
+func mergeAppliedState(current, next string) string {
+	rank := map[string]int{"none": 0, "unknown": 1, "disabled": 2, "revoked": 3, "failed": 4, "active": 5}
+	if rank[next] > rank[current] {
+		return next
+	}
+	return current
+}
+
+func credentialCombinedState(c *model.Credential, endpointBound, hasAppliedActiveOnReady, hasAppliedActiveAny bool, desiredState, appliedState string) string {
+	if c == nil {
+		return "unknown"
+	}
+	credActive := c.Status == model.CredentialStatusActive && c.IsUsable(time.Now().UTC())
+	credRevoked := c.Status == model.CredentialStatusRevoked
+	credPending := c.Status == model.CredentialStatusPendingBinding
+	credDisabled := c.Status == model.CredentialStatusDisabled
+
+	if credRevoked {
+		if hasAppliedActiveAny {
+			return "revoked_online"
+		}
+		return "revoked_offline"
+	}
+
+	if credActive {
+		if hasAppliedActiveOnReady {
+			return "active_online"
+		}
+		if !endpointBound && desiredState == "none" && appliedState == "none" {
+			return "active_unbound"
+		}
+		return "active_offline"
+	}
+
+	if credPending {
+		if !endpointBound {
+			return "pending_unbound"
+		}
+		return "pending_bound"
+	}
+	if credDisabled {
+		return "disabled"
+	}
+	// expired or other non-usable active
+	if c.Status == model.CredentialStatusActive && !c.IsUsable(time.Now().UTC()) {
+		if hasAppliedActiveAny {
+			return "expired_online"
+		}
+		return "expired_offline"
+	}
+	return "unknown"
 }

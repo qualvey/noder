@@ -11,14 +11,14 @@ import (
 	"noder/internal/model"
 )
 
-func RespondJSON(w http.ResponseWriter, status int, data interface{}) {
+func RespondJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
 }
 
 func RespondError(w http.ResponseWriter, status int, detail string) {
-	RespondJSON(w, status, map[string]interface{}{"detail": detail})
+	RespondJSON(w, status, map[string]any{"detail": detail})
 }
 
 func HandleAPIError(w http.ResponseWriter, err error) {

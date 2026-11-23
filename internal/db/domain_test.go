@@ -40,7 +40,7 @@ func TestGetActiveDomainEndpointsEnforcesLifecycle(t *testing.T) {
 		ID:           uuid.NewString(),
 		UserID:       user.ID,
 		Scheme:       "vless",
-		UUIDValue:    stringPtr("00000000-0000-0000-0000-000000000001"),
+		UUIDValue:    new("00000000-0000-0000-0000-000000000001"),
 		Status:       model.CredentialStatusActive,
 		SecretConfig: "{}",
 	}
@@ -127,7 +127,7 @@ func TestProjectLegacyEndpointMatchesCredentialWithoutPassword(t *testing.T) {
 	password := "first-password"
 	ep := &model.Endpoint{
 		UserID: user.ID, NodeID: &node.ID, Tag: "tuic-password", UUID: "same-uuid",
-		Password: &password, Status: "active", IsActive: true, IsURLTest: boolPtr(true),
+		Password: &password, Status: "active", IsActive: true, IsURLTest: new(true),
 	}
 	if _, err := DB.NewInsert().Model(ep).Exec(t.Context()); err != nil {
 		t.Fatal(err)

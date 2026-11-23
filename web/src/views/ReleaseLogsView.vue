@@ -266,17 +266,39 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
       </div>
     </div>
 
-    <div class="flex gap-2 mb-3" role="tablist" :aria-label="t('releaseLogs.title')">
+    <div class="inline-flex items-center gap-1 p-1 mb-4 rounded-[9px] border border-glass bg-soft backdrop-blur-md select-none" role="tablist" :aria-label="t('releaseLogs.title')">
       <button
-        role="tab" :aria-selected="logTab === 'release'"
-        class="px-3 py-1.5 rounded-md text-sm border transition-colors"
-        :class="logTab === 'release' ? 'bg-primary text-white border-primary' : 'bg-transparent border-glass text-muted hover:text-primary'"
-        @click="switchLogTab('release')">{{ t('releaseLogs.tabRelease') }}</button>
+        type="button"
+        role="tab"
+        :aria-selected="logTab === 'release'"
+        @click="switchLogTab('release')"
+        class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        :class="logTab === 'release'
+          ? 'bg-primary text-white shadow-xs'
+          : 'text-muted hover:text-[var(--text-main)] hover:bg-[var(--bg-hover-weak)]'"
+      >
+        <span>{{ t('releaseLogs.tabRelease') }}</span>
+      </button>
+
       <button
-        role="tab" :aria-selected="logTab === 'requests'"
-        class="px-3 py-1.5 rounded-md text-sm border transition-colors"
-        :class="logTab === 'requests' ? 'bg-primary text-white border-primary' : 'bg-transparent border-glass text-muted hover:text-primary'"
-        @click="switchLogTab('requests')">{{ t('releaseLogs.tabRequests') }}<span v-if="rtotal > 0" class="ml-1 rounded-full px-1.5 text-xs" :class="logTab === 'requests' ? 'bg-white/20' : 'bg-soft'">{{ rtotal }}</span></button>
+        type="button"
+        role="tab"
+        :aria-selected="logTab === 'requests'"
+        @click="switchLogTab('requests')"
+        class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-[6px] text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        :class="logTab === 'requests'
+          ? 'bg-primary text-white shadow-xs'
+          : 'text-muted hover:text-[var(--text-main)] hover:bg-[var(--bg-hover-weak)]'"
+      >
+        <span>{{ t('releaseLogs.tabRequests') }}</span>
+        <span
+          v-if="rtotal > 0"
+          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums"
+          :class="logTab === 'requests' ? 'bg-white/20 text-white' : 'bg-[var(--bg-card)] text-muted'"
+        >
+          {{ rtotal }}
+        </span>
+      </button>
     </div>
 
     <!-- Stats header — dashboard best practice -->

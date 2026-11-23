@@ -593,6 +593,50 @@ X-Service-Token: <service_token>
 `{id}` 支持 `subscriptionId` 或 `externalOrderNo`；不存在 → `40402 SUBSCRIPTION_NOT_FOUND`；
 已撤销 → `40901 SUBSCRIPTION_REVOKED`（`revoke` 自身重放返回 `200 revoked`，退款/Outbox 重试安全）。
 
+### 5.4.1 按外部订单号撤销 `POST /api/service/subscriptions/cancel-by-external-order-no`
+
+Mall 退款链路在尚未拿到 `subscriptionId`（provision 已受理、Webhook 未回调）时的幂等撤销入口。
+与 `revoke` 的区别：本接口只按 `externalOrderNo` 寻址，不依赖 `subscriptionId`；
+无论业务单从未存在还是已撤销，都返回 `200`，调用方无需先查后删。
+撤销后订阅从待采购池移除，凭证与 Agent 出口期望部署一并撤销，释放占用资源。
+
+**Request**（`X-Service-Token`）
+
+```json
+{
+  "externalOrderNo": "ORD-20261121213917d2e027aa:oi-...",
+  "reason": "buyer_refund"
+}
+```
+
+**Response 200（首次撤销）**
+
+```json
+{
+  "code": 200,
+  "message": "cancelled",
+  "data": {
+    "externalOrderNo": "ORD-20261121213917d2e027aa:oi-...",
+    "subscriptionId": "sub_xxx",
+    "status": "cancelled",
+    "releasedAt": "2026-11-21T21:42:00Z"
+  }
+}
+```
+
+**幂等/未找到**
+
+| 场景 | `message` | `data` |
+|---|---|---|
+| 同一 `externalOrderNo` 重复调用 | `already_cancelled` | 原撤销快照（`subscriptionId` / `status:"cancelled"` / 首次 `releasedAt`） |
+| 业务单不存在或已清理 | `not_found` | `subscriptionId:""`、`status:"not_found"`、`releasedAt:""` |
+
+以上均为 `HTTP 200` + `code:200`，Mall 可安全忽略。`reason` 仅用于审计日志。
+
+> provision 已把 `externalOrderNo` 落入 `access_grants.external_ref` 并建唯一索引
+> `access_grant_external_ref_idx`，本接口据此反查，与现有 `revoke` 共用撤销实现语义。
+> 管理侧 `GET /api/admin/subscriptions/pending?externalOrderNo=...` 可按同一业务单号兜底排查孤儿卡单。
+
 ### 5.5 Noder → Mall 事件（Webhook 契约）
 
 Mall 暴露接收端点 `POST /api/v1/internal/noder/webhook`（Mall 侧实现）。

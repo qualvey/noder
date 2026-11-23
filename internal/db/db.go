@@ -135,6 +135,8 @@ func CreateDBAndTables(ctx context.Context) error {
 	}
 	// D10（权益粒度 = 订单项）：同用户同 endpoint 可有多条 grant（不同出口/多份订阅），
 	// 旧唯一索引 user+endpoint 已弃用（scripts/migrate_d10.sh 负责存量库 DROP）。
+	// 这里也主动 DROP，保证存量库即使未跑脚本也能自愈。
+	_, _ = DB.ExecContext(ctx, "DROP INDEX IF EXISTS access_grant_user_endpoint_idx")
 	// 唯一性按订单约束：external_ref（Mall 的 order_item_id）唯一——防重复交付 + 幂等。
 	// 注意：credential_id 不做全局唯一。legacy 投影里多个 grant 共享同一 credential
 	// （同 UUID 渲染到多个节点）是合法状态；D10 新权益由 activate 语义保证每次新建凭证。

@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ func RegisterNodeRoutes(r chi.Router) {
 }
 
 func CreateNode(w http.ResponseWriter, r *http.Request) {
-	var body map[string]interface{}
+	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return
@@ -169,18 +170,16 @@ func UpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body map[string]interface{}
+	var body map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return
 	}
 
 	existingBytes, _ := json.Marshal(existing)
-	var merged map[string]interface{}
+	var merged map[string]any
 	_ = json.Unmarshal(existingBytes, &merged)
-	for k, v := range body {
-		merged[k] = v
-	}
+	maps.Copy(merged, body)
 
 	tag, _ := merged["tag"].(string)
 	nodeName, _ := merged["node_name"].(string)

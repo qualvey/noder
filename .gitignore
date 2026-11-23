@@ -1,6 +1,6 @@
 # Database & runtime files
 .env
-data.db
+data.db*
 *.sqlite
 *.sqlite3
 *.db

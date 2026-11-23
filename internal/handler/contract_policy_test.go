@@ -27,7 +27,7 @@ func seedValidAgentlessVless(t *testing.T, tag, code string) *model.Node {
 		Security: "reality", SNI: &sni,
 		PublicKey: &pk,
 		ShortID:   &sid, Fingerprint: &fp,
-		Flow: &fl,
+		Flow:         &fl,
 		EndpointCode: &code, IsActive: true, Status: "active", IsAgentless: true,
 	}
 	if _, err := db.DB.NewInsert().Model(n).Exec(context.Background()); err != nil {
@@ -35,7 +35,6 @@ func seedValidAgentlessVless(t *testing.T, tag, code string) *model.Node {
 	}
 	return n
 }
-
 
 // TestSingleGrantSubIsolation 同一用户两份订阅：sub_tok 按单份授权收窄，revoke 后按订单隔离。
 func TestSingleGrantSubIsolation(t *testing.T) {
@@ -47,14 +46,14 @@ func TestSingleGrantSubIsolation(t *testing.T) {
 	b := seedValidAgentlessVless(t, "ISO-B", "ep-iso-b")
 	// 同一 Mall 用户两次按订单交付（场景 B），落在两个不同端点。
 	mk := func(ord, code string) string {
-		w := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]interface{}{
+		w := doAdmin(t, r, "POST", "/api/admin/subscriptions/deliver-to-order", map[string]any{
 			"externalOrderNo": ord, "externalUserId": "mall_u_iso",
 			"endpointId": code, "durationDays": 30, "trafficLimitBytes": 0,
 		})
 		if w.Code != http.StatusOK {
 			t.Fatalf("deliver-to-order %s: %d %s", ord, w.Code, w.Body.String())
 		}
-		return decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+		return decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	}
 	subA := mk("ORD-iso-a", "ep-iso-a")
 	subB := mk("ORD-iso-b", "ep-iso-b")
@@ -64,7 +63,7 @@ func TestSingleGrantSubIsolation(t *testing.T) {
 		if len(evs) != 1 {
 			t.Fatalf("want 1 delivered event for %s, got %d", subID, len(evs))
 		}
-		var p map[string]interface{}
+		var p map[string]any
 		_ = json.Unmarshal([]byte(evs[0].Payload), &p)
 		tok, _ := p["token"].(string)
 		if !strings.HasPrefix(tok, "sub_tok_") {
@@ -94,14 +93,14 @@ func TestSingleGrantSubIsolation(t *testing.T) {
 	}
 	// HTTP 断言：/sub/{tok} 只含自己的节点出参（内建 direct/Proxy/urltest 除外）。
 	outboundTags := func(body string) []string {
-		var cfg map[string]interface{}
+		var cfg map[string]any
 		if err := json.Unmarshal([]byte(body), &cfg); err != nil {
 			t.Fatalf("invalid singbox json: %v", err)
 		}
-		obs, _ := cfg["outbounds"].([]interface{})
+		obs, _ := cfg["outbounds"].([]any)
 		var tags []string
 		for _, o := range obs {
-			m, _ := o.(map[string]interface{})
+			m, _ := o.(map[string]any)
 			if m == nil {
 				continue
 			}
@@ -137,7 +136,7 @@ func TestSingleGrantSubIsolation(t *testing.T) {
 	}
 
 	// revoke A 后 tokA 401，tokB 仍 200（按订单隔离；Mall 自助退款/Outbox 重试安全见矩阵）。
-	w := doService(t, r, "POST", "/api/service/subscriptions/"+subA+"/revoke", map[string]interface{}{"reason": "user_self_refund"})
+	w := doService(t, r, "POST", "/api/service/subscriptions/"+subA+"/revoke", map[string]any{"reason": "user_self_refund"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("revoke A: %d", w.Code)
 	}
@@ -148,7 +147,7 @@ func TestSingleGrantSubIsolation(t *testing.T) {
 		t.Fatalf("tokB should stay 200, got %d", code)
 	}
 	// revoke 重放 200：Mall Outbox 重试安全。
-	w = doService(t, r, "POST", "/api/service/subscriptions/"+subA+"/revoke", map[string]interface{}{})
+	w = doService(t, r, "POST", "/api/service/subscriptions/"+subA+"/revoke", map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("revoke replay should 200, got %d", w.Code)
 	}
@@ -166,7 +165,7 @@ func TestPolicySurfacing(t *testing.T) {
 	_, _ = db.DB.NewInsert().Model(&model.AgentNode{ID: "ag_pol_01", Name: "pol", Status: "online", ControlTokenCiphertext: &agentTok}).Exec(ctx)
 	_, _ = db.DB.NewInsert().Model(&model.EndpointAgentBinding{EndpointID: n.ID, AgentNodeID: "ag_pol_01", Status: "active"}).Exec(ctx)
 
-	w := doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]interface{}{
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", map[string]any{
 		"externalUserId": "mall_u_pol", "externalOrderNo": "ORD-pol-001",
 		"endpointId": "ep-pol-01", "planType": "light_share",
 		"durationDays": 30, "trafficLimitBytes": 100,
@@ -175,7 +174,7 @@ func TestPolicySurfacing(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision: %d %s", w.Code, w.Body.String())
 	}
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 
 	// 落库。
 	var g model.AccessGrant
@@ -184,12 +183,12 @@ func TestPolicySurfacing(t *testing.T) {
 		t.Fatalf("policy not stored: %+v", g)
 	}
 	// delivered 透传（需 Agent 上报 applied 后交付；直接 deliver 走通即可验证透传字段）。
-	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]interface{}{})
+	w = doAdmin(t, r, "POST", "/api/admin/subscriptions/"+subID+"/deliver", map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("deliver: %d %s", w.Code, w.Body.String())
 	}
 	evs := webhookEvents(t, subID, WebhookDelivered)
-	var p map[string]interface{}
+	var p map[string]any
 	_ = json.Unmarshal([]byte(evs[0].Payload), &p)
 	if p["planType"] != "light_share" || p["speedLimitMbps"] != float64(50) || p["clientLimit"] != float64(2) {
 		t.Fatalf("delivered missing policy echo: %s", evs[0].Payload)
@@ -202,14 +201,14 @@ func TestPolicySurfacing(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("deployments: %d %s", rec.Code, rec.Body.String())
 	}
-	var depResp map[string]interface{}
+	var depResp map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &depResp)
-	data, _ := depResp["data"].(map[string]interface{})
-	items, _ := data["items"].([]interface{})
+	data, _ := depResp["data"].(map[string]any)
+	items, _ := data["items"].([]any)
 	found := false
 	for _, it := range items {
-		m, _ := it.(map[string]interface{})
-		grant, _ := m["grant"].(map[string]interface{})
+		m, _ := it.(map[string]any)
+		grant, _ := m["grant"].(map[string]any)
 		if grant == nil || grant["grant_id"] != subID {
 			continue
 		}
@@ -236,12 +235,12 @@ func TestDesensitizationMatrix(t *testing.T) {
 
 	seedV3Node(t, "LONELY-DS", "ep-lonely-ds", "vless") // 无 Agent 绑定 → provision_failed
 	w := doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-ds-001", "ep-lonely-ds"))
-	subID := decodeData(t, w)["data"].(map[string]interface{})["subscriptionId"].(string)
+	subID := decodeData(t, w)["data"].(map[string]any)["subscriptionId"].(string)
 	evs := webhookEvents(t, subID, WebhookProvisionFailed)
 	if len(evs) != 1 {
 		t.Fatalf("want 1 provision_failed, got %d", len(evs))
 	}
-	var p map[string]interface{}
+	var p map[string]any
 	_ = json.Unmarshal([]byte(evs[0].Payload), &p)
 	pub, _ := p["publicReason"].(string)
 	tech, _ := p["technicalDetail"].(string)

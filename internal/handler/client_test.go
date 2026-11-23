@@ -55,9 +55,9 @@ func createClientNode(t *testing.T, tag string) *model.Node {
 	n := &model.Node{
 		Tag: tag, NodeName: tag, Protocol: "vless",
 		ServerAddress: "cdn.example.com", ServerPort: 443,
-		Security: "reality", SNI: strPtr2("cdn.example.com"),
-		PublicKey: strPtr2("MvYkWqSUKK"), ShortID: strPtr2("a854"),
-		Fingerprint: strPtr2("chrome"), IsActive: true,
+		Security: "reality", SNI: new("cdn.example.com"),
+		PublicKey: new("MvYkWqSUKK"), ShortID: new("a854"),
+		Fingerprint: new("chrome"), IsActive: true,
 	}
 	if _, err := db.DB.NewInsert().Model(n).Exec(t.Context()); err != nil {
 		t.Fatalf("insert node: %v", err)
@@ -65,7 +65,8 @@ func createClientNode(t *testing.T, tag string) *model.Node {
 	return n
 }
 
-func strPtr2(s string) *string { return &s }
+//go:fix inline
+func strPtr2(s string) *string { return new(s) }
 
 func setClientLimit(t *testing.T, limit int) {
 	t.Helper()
@@ -77,7 +78,7 @@ func setClientLimit(t *testing.T, limit int) {
 		Exec(t.Context())
 }
 
-func doClientJSON(t *testing.T, r *chi.Mux, method, path string, body interface{}, token string) *httptest.ResponseRecorder {
+func doClientJSON(t *testing.T, r *chi.Mux, method, path string, body any, token string) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
@@ -106,9 +107,9 @@ func TestClientLoginRefreshHeartbeatNodesDevicesKick(t *testing.T) {
 	_ = db.ProjectLegacyUser(t.Context(), u.ID)
 
 	// 1. login
-	rec := doClientJSON(t, r, "POST", "/api/v1/client/auth/login", map[string]interface{}{
+	rec := doClientJSON(t, r, "POST", "/api/v1/client/auth/login", map[string]any{
 		"username": "user1", "password": "P@ssw0rd",
-		"device_id": "550e8400-e29b-41d4-a716-446655440000",
+		"device_id":   "550e8400-e29b-41d4-a716-446655440000",
 		"device_name": "DESKTOP-ABC", "platform": "windows",
 	}, "")
 	if rec.Code != 200 {
@@ -125,7 +126,7 @@ func TestClientLoginRefreshHeartbeatNodesDevicesKick(t *testing.T) {
 	}
 
 	// wrong password -> 401 AUTH_FAILED
-	rec = doClientJSON(t, r, "POST", "/api/v1/client/auth/login", map[string]interface{}{
+	rec = doClientJSON(t, r, "POST", "/api/v1/client/auth/login", map[string]any{
 		"username": "user1", "password": "wrong",
 		"device_id": "other-dev", "platform": "windows",
 	}, "")
@@ -134,7 +135,7 @@ func TestClientLoginRefreshHeartbeatNodesDevicesKick(t *testing.T) {
 	}
 
 	// 2. refresh (rotation)
-	rec = doClientJSON(t, r, "POST", "/api/v1/client/auth/refresh", map[string]interface{}{
+	rec = doClientJSON(t, r, "POST", "/api/v1/client/auth/refresh", map[string]any{
 		"refresh_token": login.RefreshToken, "device_id": "550e8400-e29b-41d4-a716-446655440000",
 	}, "")
 	if rec.Code != 200 {
@@ -149,7 +150,7 @@ func TestClientLoginRefreshHeartbeatNodesDevicesKick(t *testing.T) {
 		t.Fatalf("bad refresh payload %s", rec.Body.String())
 	}
 	// old refresh must be rejected
-	rec = doClientJSON(t, r, "POST", "/api/v1/client/auth/refresh", map[string]interface{}{
+	rec = doClientJSON(t, r, "POST", "/api/v1/client/auth/refresh", map[string]any{
 		"refresh_token": login.RefreshToken, "device_id": "550e8400-e29b-41d4-a716-446655440000",
 	}, "")
 	if rec.Code != 401 {
@@ -157,14 +158,14 @@ func TestClientLoginRefreshHeartbeatNodesDevicesKick(t *testing.T) {
 	}
 
 	// 3. heartbeat connect -> allowed
-	rec = doClientJSON(t, r, "POST", "/api/v1/client/heartbeat", map[string]interface{}{
-		"device_id": "550e8400-e29b-41d4-a716-446655440000",
+	rec = doClientJSON(t, r, "POST", "/api/v1/client/heartbeat", map[string]any{
+		"device_id":   "550e8400-e29b-41d4-a716-446655440000",
 		"app_version": "1.0.0", "xray_version": "25.1.30", "intent": "connect",
 	}, ref.AccessToken)
 	if rec.Code != 200 {
 		t.Fatalf("heartbeat status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	var hb map[string]interface{}
+	var hb map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &hb)
 	if hb["allowed"] != true || hb["reason"] != "OK" {
 		t.Fatalf("bad heartbeat %+v", hb)
@@ -179,8 +180,8 @@ func TestClientLoginRefreshHeartbeatNodesDevicesKick(t *testing.T) {
 		t.Fatalf("nodes status=%d body=%s", nrec.Code, nrec.Body.String())
 	}
 	var nodesResp struct {
-		TemplateVersion int                      `json:"template_version"`
-		Nodes           []map[string]interface{} `json:"nodes"`
+		TemplateVersion int              `json:"template_version"`
+		Nodes           []map[string]any `json:"nodes"`
 	}
 	_ = json.Unmarshal(nrec.Body.Bytes(), &nodesResp)
 	if len(nodesResp.Nodes) == 0 {
@@ -197,12 +198,12 @@ func TestClientLoginRefreshHeartbeatNodesDevicesKick(t *testing.T) {
 	}
 
 	// 6. kick
-	rec = doClientJSON(t, r, "POST", "/api/v1/client/devices/550e8400-e29b-41d4-a716-446655440000/kick", map[string]interface{}{}, ref.AccessToken)
+	rec = doClientJSON(t, r, "POST", "/api/v1/client/devices/550e8400-e29b-41d4-a716-446655440000/kick", map[string]any{}, ref.AccessToken)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("kick status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	// kicked device: heartbeat must be 401 DEVICE_KICKED
-	rec = doClientJSON(t, r, "POST", "/api/v1/client/heartbeat", map[string]interface{}{
+	rec = doClientJSON(t, r, "POST", "/api/v1/client/heartbeat", map[string]any{
 		"device_id": "550e8400-e29b-41d4-a716-446655440000", "intent": "keepalive",
 	}, ref.AccessToken)
 	if rec.Code != 401 {
@@ -216,7 +217,7 @@ func TestClientDeviceLimit(t *testing.T) {
 	createClientUser(t, "user1", "P@ssw0rd", true)
 	setClientLimit(t, 1)
 	login := func(dev string) int {
-		rec := doClientJSON(t, r, "POST", "/api/v1/client/auth/login", map[string]interface{}{
+		rec := doClientJSON(t, r, "POST", "/api/v1/client/auth/login", map[string]any{
 			"username": "user1", "password": "P@ssw0rd", "device_id": dev, "platform": "windows",
 		}, "")
 		return rec.Code
@@ -224,7 +225,7 @@ func TestClientDeviceLimit(t *testing.T) {
 	if code := login("dev-1"); code != 200 {
 		t.Fatalf("first login %d", code)
 	}
-	rec := doClientJSON(t, r, "POST", "/api/v1/client/auth/login", map[string]interface{}{
+	rec := doClientJSON(t, r, "POST", "/api/v1/client/auth/login", map[string]any{
 		"username": "user1", "password": "P@ssw0rd", "device_id": "dev-2", "platform": "windows",
 	}, "")
 	if rec.Code != http.StatusConflict {
