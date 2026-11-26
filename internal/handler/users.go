@@ -345,6 +345,19 @@ func hashLoginPassword(password string) (string, error) {
 func syncManualUserDeployments(ctx context.Context, userID int64) {
 	_ = db.ProjectLegacyUser(ctx, userID)
 	_ = db.SyncLegacyUserCredentials(ctx, userID)
+	removed, _ := db.SyncLegacyUserGrants(ctx, userID)
+	for _, item := range removed {
+		if item.CredentialID == "" || item.EndpointID <= 0 {
+			continue
+		}
+		var node model.Node
+		if err := db.DB.NewSelect().Model(&node).Where("id = ?", item.EndpointID).Scan(ctx); err == nil {
+			if strings.EqualFold(strings.TrimSpace(node.Protocol), "socks5") || node.IsAgentless {
+				continue
+			}
+		}
+		createDesiredDeployments(ctx, item.CredentialID, item.EndpointID, model.CredentialStatusRevoked)
+	}
 	var u model.User
 	userDisabled := false
 	if err := db.DB.NewSelect().Model(&u).Where("id = ?", userID).Scan(ctx); err == nil {
@@ -1348,6 +1361,9 @@ func DeleteUserEndpoint(w http.ResponseWriter, r *http.Request) {
 		if err := db.DB.NewSelect().Model(&m).Where("legacy_endpoint_id = ?", epID).Scan(r.Context()); err == nil && m.CredentialID != "" {
 			createDesiredDeployments(r.Context(), m.CredentialID, *doomed.NodeID, model.CredentialStatusRevoked)
 		}
+	}
+	if doomed.UserID > 0 {
+		_, _ = db.SyncLegacyUserGrants(r.Context(), doomed.UserID)
 	}
 
 	RespondJSON(w, http.StatusOK, map[string]string{

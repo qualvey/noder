@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 	"noder/internal/model"
 )
 
@@ -123,7 +124,7 @@ func projectLegacyEndpoint(ctx context.Context, user *model.User, legacy *model.
 
 	var grant model.AccessGrant
 	grantErr := DB.NewSelect().Model(&grant).
-		Where("user_id = ? AND endpoint_id = ?", user.ID, *legacy.NodeID).Scan(ctx)
+		Where("user_id = ? AND endpoint_id = ? AND external_ref IS NULL", user.ID, *legacy.NodeID).Scan(ctx)
 	var grantID *string
 	if grantErr == nil {
 		// The compatibility endpoint can change its UUID while keeping the
@@ -242,6 +243,103 @@ func SyncLegacyUserCredentials(ctx context.Context, userID int64) error {
 		}
 	}
 	return nil
+}
+
+// RemovedLegacyGrant identifies a legacy access grant that was removed during
+// admin user-binding sync so callers can push revocation to bound Agents.
+type RemovedLegacyGrant struct {
+	CredentialID string
+	EndpointID   int64
+}
+
+// SyncLegacyUserGrants synchronizes explicit admin changes on legacy endpoint
+// bindings to legacy-owned AccessGrant rows (external_ref IS NULL), updating
+// status/is_urltest/display_name/sort_order/remark and removing deleted grants.
+// Mall-provisioned grants (external_ref IS NOT NULL) are never modified.
+func SyncLegacyUserGrants(ctx context.Context, userID int64) ([]RemovedLegacyGrant, error) {
+	var endpoints []*model.Endpoint
+	if err := DB.NewSelect().Model(&endpoints).
+		Where("endpoint.user_id = ?", userID).
+		Order("endpoint.sort_order ASC", "endpoint.id ASC").
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+
+	activeNodeIDs := make(map[int64]bool, len(endpoints))
+	activeEpIDs := make([]int64, 0, len(endpoints))
+	now := time.Now().UTC()
+
+	for _, legacy := range endpoints {
+		if legacy == nil {
+			continue
+		}
+		if legacy.ID > 0 {
+			activeEpIDs = append(activeEpIDs, legacy.ID)
+		}
+		if legacy.NodeID == nil || *legacy.NodeID <= 0 {
+			continue
+		}
+		nodeID := *legacy.NodeID
+		activeNodeIDs[nodeID] = true
+
+		status := model.AccessGrantStatusActive
+		if !legacy.IsActive || (legacy.Status != "" && legacy.Status != model.AccessGrantStatusActive) {
+			status = model.AccessGrantStatusRevoked
+		}
+		isURLTest := legacy.IsURLTest == nil || *legacy.IsURLTest
+
+		if _, err := DB.NewUpdate().Model((*model.AccessGrant)(nil)).
+			Set("status = ?", status).
+			Set("is_urltest = ?", isURLTest).
+			Set("display_name = ?", nullableString(legacy.Tag)).
+			Set("sort_order = ?", legacy.SortOrder).
+			Set("remark = ?", legacy.Remark).
+			Set("updated_at = ?", now).
+			Where("user_id = ? AND endpoint_id = ? AND external_ref IS NULL", userID, nodeID).
+			Exec(ctx); err != nil {
+			return nil, fmt.Errorf("sync access grant for legacy endpoint %d: %w", legacy.ID, err)
+		}
+	}
+
+	var existingGrants []*model.AccessGrant
+	if err := DB.NewSelect().Model(&existingGrants).
+		Where("user_id = ? AND external_ref IS NULL", userID).
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+
+	var removed []RemovedLegacyGrant
+	var doomedGrantIDs []string
+	for _, g := range existingGrants {
+		if g == nil || activeNodeIDs[g.EndpointID] {
+			continue
+		}
+		doomedGrantIDs = append(doomedGrantIDs, g.ID)
+		if g.CredentialID != "" && g.EndpointID > 0 {
+			removed = append(removed, RemovedLegacyGrant{
+				CredentialID: g.CredentialID,
+				EndpointID:   g.EndpointID,
+			})
+		}
+	}
+
+	if len(doomedGrantIDs) > 0 {
+		if _, err := DB.NewDelete().Model((*model.AccessGrant)(nil)).
+			Where("id IN (?) AND external_ref IS NULL", bun.In(doomedGrantIDs)).
+			Exec(ctx); err != nil {
+			return nil, fmt.Errorf("delete removed legacy access grants: %w", err)
+		}
+	}
+
+	mapDel := DB.NewDelete().Model((*model.LegacyMigrationMap)(nil)).Where("legacy_user_id = ?", userID)
+	if len(activeEpIDs) > 0 {
+		mapDel = mapDel.Where("legacy_endpoint_id NOT IN (?)", bun.In(activeEpIDs))
+	}
+	if _, err := mapDel.Exec(ctx); err != nil {
+		return nil, fmt.Errorf("cleanup legacy migration map: %w", err)
+	}
+
+	return removed, nil
 }
 
 // GetActiveDomainEndpoints resolves the dynamic Node object from canonical
