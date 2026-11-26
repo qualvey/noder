@@ -32,6 +32,10 @@ defineProps<{
     <line v-else-if="name === 'files'" x1="16" y1="17" x2="8" y2="17"></line>
     <polyline v-else-if="name === 'files'" points="10 9 9 9 8 9"></polyline>
 
+    <!-- Templates -->
+    <polyline v-else-if="name === 'templates'" points="16 18 22 12 16 6"></polyline>
+    <polyline v-else-if="name === 'templates'" points="8 6 2 12 8 18"></polyline>
+
     <!-- Mall orders -->
     <path v-else-if="name === 'orders'" d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path>
     <line v-else-if="name === 'orders'" x1="3" y1="6" x2="21" y2="6"></line>

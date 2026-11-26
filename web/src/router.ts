@@ -7,6 +7,7 @@ import PendingPoolView from './views/PendingPoolView.vue'
 import ReleaseLogsView from './views/ReleaseLogsView.vue'
 import RequestLogsView from './views/RequestLogsView.vue'
 import SettingsView from './views/SettingsView.vue'
+import TemplatesView from './views/TemplatesView.vue'
 import WebhookEventsView from './views/WebhookEventsView.vue'
 import ToolsView from './views/ToolsView.vue'
 import UsersView from './views/UsersView.vue'
@@ -44,6 +45,12 @@ export const router = createRouter({
       name: 'files',
       component: FilesView,
       meta: { navKey: 'files' },
+    },
+    {
+      path: '/templates',
+      name: 'templates',
+      component: TemplatesView,
+      meta: { navKey: 'templates' },
     },
     {
       path: '/pending',

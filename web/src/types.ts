@@ -119,6 +119,16 @@ export interface Template {
   updated_at: string
 }
 
+export interface TemplateHistory {
+  id: number
+  template_id: number
+  target: string
+  version: number
+  content: string
+  remark?: string
+  created_at: string
+}
+
 export interface UserDownload {
   id: number
   file_id: number

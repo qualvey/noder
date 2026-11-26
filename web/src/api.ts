@@ -1,5 +1,5 @@
 // API 客户端：统一鉴权、错误处理、相对路径（兼容子路径反代）
-import type { AccessGrant, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, Template, TemplateBranch, User, UserDownload } from './types'
+import type { AccessGrant, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, Template, TemplateBranch, TemplateHistory, User, UserDownload } from './types'
 
 const base = import.meta.env.BASE_URL
 // dev 下 BASE_URL 为 '/'，build 后为 './'
@@ -225,6 +225,12 @@ export const api = {
   },
   templates: {
     list: () => request<Template[]>('/api/templates'),
+    get: (id: number) => request<Template>(`/api/templates/${id}`),
+    update: (id: number, body: { content: string; remark?: string }) =>
+      request<Template>(`/api/templates/${id}`, { method: 'PUT', body }),
+    history: (id: number) => request<TemplateHistory[]>(`/api/templates/${id}/history`),
+    rollback: (id: number, version: number) =>
+      request<Template>(`/api/templates/${id}/rollback/${version}`, { method: 'POST' }),
   },
   settings: {
     sharedToken: () => request<{ token: string }>('/api/settings/shared-token'),
