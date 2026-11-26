@@ -7,6 +7,7 @@ import (
 
 	"noder/internal/config"
 	"noder/internal/contract"
+	"noder/internal/db"
 	"noder/internal/jsonutil"
 	"noder/internal/model"
 )
@@ -220,11 +221,17 @@ const DefaultSingboxTemplateJSON = `{
 }`
 
 func LoadSingboxTemplate() (map[string]any, error) {
-	data, err := os.ReadFile(config.SingBoxTemplatePath)
-	if err != nil || len(data) == 0 {
-		var res map[string]any
-		_ = jsonutil.Unmarshal([]byte(DefaultSingboxTemplateJSON), &res)
-		return res, nil
+	var data []byte
+	if content, ok := db.GetTemplateContentByTarget("sing-box"); ok {
+		data = []byte(content)
+	} else {
+		var err error
+		data, err = os.ReadFile(config.SingBoxTemplatePath)
+		if err != nil || len(data) == 0 {
+			var res map[string]any
+			_ = jsonutil.Unmarshal([]byte(DefaultSingboxTemplateJSON), &res)
+			return res, nil
+		}
 	}
 	var res map[string]any
 	if err := jsonutil.Unmarshal(data, &res); err != nil {

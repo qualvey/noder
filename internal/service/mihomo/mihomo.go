@@ -9,6 +9,7 @@ import (
 
 	"noder/internal/config"
 	"noder/internal/contract"
+	"noder/internal/db"
 	"noder/internal/model"
 )
 
@@ -172,9 +173,15 @@ func BuildMihomoProxy(node *model.Node, user *model.User) (map[string]any, error
 }
 
 func LoadMihomoTemplate() map[string]any {
-	if data, err := os.ReadFile(config.MihomoTemplatePath); err == nil && len(data) > 0 {
+	var data []byte
+	if content, ok := db.GetTemplateContentByTarget("mihomo"); ok {
+		data = []byte(content)
+	} else if fileData, err := os.ReadFile(config.MihomoTemplatePath); err == nil {
+		data = fileData
+	}
+	if len(data) > 0 {
 		var res map[string]any
-		if err := yaml.Unmarshal(data, &res); err == nil {
+		if err := yaml.Unmarshal(data, &res); err == nil && len(res) > 0 {
 			return res
 		}
 	}

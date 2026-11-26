@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -537,6 +538,22 @@ func loadXrayTemplateJSON() string {
 		return string(data)
 	}
 	return `{"outbounds": []}`
+}
+
+// GetTemplateContentByTarget returns the template content for the given target
+// from the database when DB is initialized and a non-empty record exists.
+func GetTemplateContentByTarget(target string) (string, bool) {
+	if DB == nil {
+		return "", false
+	}
+	var tpl model.Template
+	if err := DB.NewSelect().Model(&tpl).Where("target = ?", target).Order("id ASC").Limit(1).Scan(context.Background()); err != nil {
+		return "", false
+	}
+	if strings.TrimSpace(tpl.Content) == "" {
+		return "", false
+	}
+	return tpl.Content, true
 }
 
 //go:fix inline

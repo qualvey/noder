@@ -12,6 +12,9 @@ import (
 	"noder/internal/config"
 	"noder/internal/db"
 	"noder/internal/model"
+	"noder/internal/service/mihomo"
+	"noder/internal/service/singbox"
+	"noder/internal/service/xray"
 )
 
 func TestTemplatesLifecycle(t *testing.T) {
@@ -121,5 +124,80 @@ func TestTemplatesLifecycle(t *testing.T) {
 	}
 	if rolledBackTpl.Content != `{"log":{"level":"info"},"outbounds":[]}` {
 		t.Fatalf("expected rolled back content from v1, got: %s", rolledBackTpl.Content)
+	}
+
+	// 7. Reject invalid JSON content
+	badBytes, _ := json.Marshal(TemplateUpdateReq{Content: `{"log": `})
+	reqBad := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/templates/%d", tpl.ID), bytes.NewReader(badBytes))
+	reqBad.Header.Set("X-Admin-Token", config.AdminSecretToken)
+	reqBad.Header.Set("Content-Type", "application/json")
+	wBad := httptest.NewRecorder()
+	r.ServeHTTP(wBad, reqBad)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid json template, got %d: %s", wBad.Code, wBad.Body.String())
+	}
+}
+
+func TestTemplatesDatabaseOverridesFiles(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterTemplateRoutes(r)
+
+	updates := map[string]string{
+		"sing-box": `{"log":{"level":"warn"},"outbounds":[]}`,
+		"xray":     `{"log":{"loglevel":"debug"},"outbounds":[]}`,
+		"mihomo":   "mixed-port: 7891\nmode: rule\n",
+	}
+
+	var mihomoID int64
+	for target, content := range updates {
+		var tpl model.Template
+		if err := db.DB.NewSelect().Model(&tpl).Where("target = ?", target).Limit(1).Scan(t.Context()); err != nil {
+			t.Fatalf("expected seeded template for %s: %v", target, err)
+		}
+		if target == "mihomo" {
+			mihomoID = tpl.ID
+		}
+		body, _ := json.Marshal(TemplateUpdateReq{Content: content, Remark: "test override"})
+		req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/templates/%d", tpl.ID), bytes.NewReader(body))
+		req.Header.Set("X-Admin-Token", config.AdminSecretToken)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 updating %s, got %d: %s", target, w.Code, w.Body.String())
+		}
+	}
+
+	sbCfg, err := singbox.LoadSingboxTemplate()
+	if err != nil {
+		t.Fatalf("LoadSingboxTemplate failed: %v", err)
+	}
+	if logMap, ok := sbCfg["log"].(map[string]any); !ok || logMap["level"] != "warn" {
+		t.Fatalf("expected sing-box template from DB, got: %#v", sbCfg)
+	}
+
+	xrCfg, err := xray.LoadXrayTemplate()
+	if err != nil {
+		t.Fatalf("LoadXrayTemplate failed: %v", err)
+	}
+	if logMap, ok := xrCfg["log"].(map[string]any); !ok || logMap["loglevel"] != "debug" {
+		t.Fatalf("expected xray template from DB, got: %#v", xrCfg)
+	}
+
+	mhCfg := mihomo.LoadMihomoTemplate()
+	if mhCfg["mixed-port"] != 7891 {
+		t.Fatalf("expected mihomo template from DB, got: %#v", mhCfg["mixed-port"])
+	}
+
+	// Invalid YAML should be rejected
+	badYAML, _ := json.Marshal(TemplateUpdateReq{Content: "mixed-port: [unclosed"})
+	reqBad := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/templates/%d", mihomoID), bytes.NewReader(badYAML))
+	reqBad.Header.Set("X-Admin-Token", config.AdminSecretToken)
+	reqBad.Header.Set("Content-Type", "application/json")
+	wBad := httptest.NewRecorder()
+	r.ServeHTTP(wBad, reqBad)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid yaml template, got %d: %s", wBad.Code, wBad.Body.String())
 	}
 }

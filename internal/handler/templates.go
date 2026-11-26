@@ -9,9 +9,36 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"gopkg.in/yaml.v3"
 	"noder/internal/db"
+	"noder/internal/jsonutil"
 	"noder/internal/model"
 )
+
+func validateTemplateContent(format, content string) error {
+	if strings.TrimSpace(content) == "" {
+		return fmt.Errorf("template content cannot be empty")
+	}
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "json":
+		var parsed map[string]any
+		if err := jsonutil.Unmarshal([]byte(content), &parsed); err != nil {
+			return fmt.Errorf("invalid JSON template: %w", err)
+		}
+		if parsed == nil {
+			return fmt.Errorf("invalid JSON template: root object cannot be null")
+		}
+	case "yaml", "yml":
+		var parsed map[string]any
+		if err := yaml.Unmarshal([]byte(content), &parsed); err != nil {
+			return fmt.Errorf("invalid YAML template: %w", err)
+		}
+		if parsed == nil {
+			return fmt.Errorf("invalid YAML template: root mapping cannot be empty")
+		}
+	}
+	return nil
+}
 
 func RegisterTemplateRoutes(r chi.Router) {
 	r.Route("/api/templates", func(r chi.Router) {
@@ -85,6 +112,10 @@ func UpdateTemplate(w http.ResponseWriter, r *http.Request) {
 	var req TemplateUpdateReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
+		return
+	}
+	if err := validateTemplateContent(tpl.ContentFormat, req.Content); err != nil {
+		RespondError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -264,6 +295,10 @@ func CreateTemplateBranch(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusBadRequest, "ContentFormat is required")
 		return
 	}
+	if err := validateTemplateContent(req.ContentFormat, content); err != nil {
+		RespondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	now := time.Now()
 	branch := &model.TemplateBranch{
@@ -325,11 +360,15 @@ func UpdateTemplateBranch(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Name) != "" {
 		branch.Name = req.Name
 	}
-	if req.Content != "" {
-		branch.Content = req.Content
-	}
 	if req.ContentFormat != "" {
 		branch.ContentFormat = req.ContentFormat
+	}
+	if req.Content != "" {
+		if err := validateTemplateContent(branch.ContentFormat, req.Content); err != nil {
+			RespondError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		branch.Content = req.Content
 	}
 	if req.Remark != nil {
 		branch.Remark = req.Remark

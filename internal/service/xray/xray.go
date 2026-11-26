@@ -9,6 +9,7 @@ import (
 
 	"noder/internal/config"
 	"noder/internal/contract"
+	"noder/internal/db"
 	"noder/internal/jsonutil"
 	"noder/internal/model"
 )
@@ -16,11 +17,17 @@ import (
 const DefaultXrayTemplateJSON = `{"outbounds": []}`
 
 func LoadXrayTemplate() (map[string]any, error) {
-	data, err := os.ReadFile(config.XrayTemplatePath)
-	if err != nil || len(data) == 0 {
-		var cfg map[string]any
-		_ = jsonutil.Unmarshal([]byte(DefaultXrayTemplateJSON), &cfg)
-		return cfg, nil
+	var data []byte
+	if content, ok := db.GetTemplateContentByTarget("xray"); ok {
+		data = []byte(content)
+	} else {
+		var err error
+		data, err = os.ReadFile(config.XrayTemplatePath)
+		if err != nil || len(data) == 0 {
+			var cfg map[string]any
+			_ = jsonutil.Unmarshal([]byte(DefaultXrayTemplateJSON), &cfg)
+			return cfg, nil
+		}
 	}
 	var cfg map[string]any
 	if err := jsonutil.Unmarshal(data, &cfg); err != nil {
