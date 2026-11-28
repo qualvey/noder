@@ -60,6 +60,57 @@ func SaveFileContent(dist *model.DistFile, content []byte) error {
 	return os.WriteFile(path, content, 0o644)
 }
 
+// HashStoredFile 流式计算已落盘文件的 SHA-256，不把整个文件读进内存。
+// 上传去重扫描历史文件时用它，避免大文件把内存打满。
+func HashStoredFile(dist *model.DistFile) (string, error) {
+	f, err := os.Open(StoredFilePath(dist))
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// ReplaceStoredFile 把已写入的临时文件原子落盘为正式存储文件。
+// 同盘直接 rename（O(1)，不占额外内存）；跨文件系统时回退为流式拷贝。
+func ReplaceStoredFile(dist *model.DistFile, srcPath string) error {
+	if err := EnsureFilesDir(); err != nil {
+		return err
+	}
+	dst := StoredFilePath(dist)
+	if err := os.Rename(srcPath, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	_, cpyErr := io.Copy(out, in)
+	syncErr := out.Sync()
+	closeErr := out.Close()
+	if cpyErr != nil {
+		_ = os.Remove(dst)
+		return cpyErr
+	}
+	if syncErr != nil {
+		return syncErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	_ = os.Remove(srcPath)
+	return nil
+}
+
 func ReadFileContent(dist *model.DistFile) ([]byte, error) {
 	path := StoredFilePath(dist)
 	return os.ReadFile(path)

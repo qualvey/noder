@@ -163,6 +163,8 @@ export const api = {
         const xhr = new XMLHttpRequest()
         xhr.open('POST', apiBase() + '/api/files')
         xhr.setRequestHeader('X-Admin-Token', adminToken)
+        // 大文件 + 服务端落盘/校验需要时间：10 分钟兜底，避免无限转圈。
+        xhr.timeout = 10 * 60 * 1000
 
         if (xhr.upload && onProgress) {
           xhr.upload.onprogress = (e) => {
@@ -170,6 +172,9 @@ export const api = {
               const percent = Math.min(100, Math.round((e.loaded / e.total) * 100))
               onProgress(percent, e.loaded, e.total)
             }
+          }
+          xhr.upload.onerror = () => {
+            reject(new ApiError(0, '网络异常，上传中断'))
           }
         }
 
@@ -180,9 +185,11 @@ export const api = {
           try {
             const data = JSON.parse(xhr.responseText || '{}')
             if (xhr.status >= 200 && xhr.status < 300) {
-              resolve(data as DistFile)
+              // 兼容裸对象与 { data } 信封两种返回形态
+              const payload = (data as { data?: DistFile })?.data ?? (data as DistFile)
+              resolve(payload)
             } else {
-              reject(new ApiError(xhr.status, data.detail || xhr.statusText || '上传失败'))
+              reject(new ApiError(xhr.status, (data as { detail?: string }).detail || xhr.statusText || '上传失败'))
             }
           } catch {
             reject(new ApiError(xhr.status, xhr.statusText || '上传失败'))
@@ -191,6 +198,14 @@ export const api = {
 
         xhr.onerror = () => {
           reject(new ApiError(0, '网络异常，上传中断'))
+        }
+
+        xhr.ontimeout = () => {
+          reject(new ApiError(408, '上传超时：文件较大或服务器处理较慢，请稍后重试'))
+        }
+
+        xhr.onabort = () => {
+          reject(new ApiError(0, '上传已取消'))
         }
 
         xhr.send(fd)
