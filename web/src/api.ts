@@ -106,6 +106,10 @@ export const api = {
     addBindings: (id: string, body: { endpoint_id?: number; endpoint_ids?: number[] }) => request<import('./types').AgentBinding[]>(`/api/agents/${encodeURIComponent(id)}/bindings`, { method: 'POST', body }).then(r => (r as unknown as { data: import('./types').AgentBinding[] }).data ?? r as unknown as import('./types').AgentBinding[]),
     removeBinding: (id: string, endpointId: number) => request<{ message: string }>(`/api/agents/${encodeURIComponent(id)}/bindings/${endpointId}`, { method: 'DELETE' }),
     deployments: (id: string) => request<AgentDeploymentView[]>(`/api/agents/${encodeURIComponent(id)}/deployments`).then(r => (r as unknown as { data: AgentDeploymentView[] }).data ?? r as unknown as AgentDeploymentView[]),
+    createInstallToken: (id: string, body: { ttl_seconds?: number; endpoints?: { endpoint_id: number; inbound_tag?: string }[]; base_url?: string; release_channel?: string; mode?: 'systemd' | 'binary' }) =>
+      request<import('./types').AgentInstallToken>(`/api/agents/${encodeURIComponent(id)}/install-token`, { method: 'POST', body }).then(r => (r as unknown as { data: import('./types').AgentInstallToken }).data ?? r as unknown as import('./types').AgentInstallToken),
+    listInstallTokens: (id: string) => request<import('./types').AgentInstallToken[]>(`/api/agents/${encodeURIComponent(id)}/install-tokens`).then(r => (r as unknown as { data: import('./types').AgentInstallToken[] }).data ?? r as unknown as import('./types').AgentInstallToken[]),
+    revokeInstallToken: (id: string, tokenId: string) => request<{ message: string }>(`/api/agents/${encodeURIComponent(id)}/install-tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' }),
   },
   endpointBindings: {
     list: (endpointId: number) => request<import('./types').EndpointBinding[]>(`/api/endpoints/${endpointId}/bindings`).then(r => (r as unknown as { data: import('./types').EndpointBinding[] }).data ?? r as unknown as import('./types').EndpointBinding[]),

@@ -29,6 +29,7 @@ func RegisterAgentRoutes(r chi.Router) {
 		r.Post("/traffic/report", AgentReportTraffic)
 		r.Post("/state/sync", AgentSyncState)
 	})
+	RegisterAgentInstallRoutes(r)
 }
 
 type agentHeartbeatReq struct {

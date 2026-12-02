@@ -204,6 +204,26 @@ type AgentNode struct {
 	UpdatedAt              time.Time  `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
 }
 
+// AgentBootstrapToken is a short-lived, one-time credential used to enroll an
+// xray-agent. The plaintext token is never persisted; only TokenHash is kept.
+type AgentBootstrapToken struct {
+	bun.BaseModel `bun:"table:agent_bootstrap_tokens"`
+
+	ID                     string     `bun:"id,pk" json:"id"`
+	AgentNodeID            string     `bun:"agent_node_id,notnull" json:"agent_node_id"`
+	TokenHash              string     `bun:"token_hash,notnull,unique" json:"-"`
+	TokenPrefix            string     `bun:"token_prefix,notnull" json:"token_prefix"`
+	Status                 string     `bun:"status,notnull,default:'active'" json:"status"`
+	ExpiresAt              time.Time  `bun:"expires_at,notnull" json:"expires_at"`
+	ConsumedAt             *time.Time `bun:"consumed_at" json:"consumed_at,omitempty"`
+	ConsumedIP             *string    `bun:"consumed_ip" json:"consumed_ip,omitempty"`
+	CreatedBy              *string    `bun:"created_by" json:"created_by,omitempty"`
+	InstallParams          string     `bun:"install_params,notnull,default:'{}'" json:"install_params"`
+	IssuedControlTokenHash *string    `bun:"issued_control_token_hash" json:"-"`
+	CreatedAt              time.Time  `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
+	UpdatedAt              time.Time  `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
+}
+
 // AgentHealthLog 记录四维巡检状态变更与异常明细（仅在状态变化时写入，保留 30 天）
 type AgentHealthLog struct {
 	bun.BaseModel `bun:"table:agent_health_logs"`

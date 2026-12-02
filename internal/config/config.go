@@ -37,37 +37,55 @@ type Config struct {
 	// 为空时回落到 AdminSecretToken（单二进制部署免配置）。
 	ClientJWTSecret string `env:"CLIENT_JWT_SECRET" default:""`
 	// Mall 回调投递：环境变量做默认值，DB app_settings 同名 key 可覆盖。
-	MallWebhookURL      string `env:"MALL_WEBHOOK_URL" default:""`
-	NoderWebhookSecret string `env:"NODER_WEBHOOK_SECRET" default:""`
+	MallWebhookURL       string `env:"MALL_WEBHOOK_URL" default:""`
+	NoderWebhookSecret   string `env:"NODER_WEBHOOK_SECRET" default:""`
 	AdminAlertWebhookURL string `env:"ADMIN_ALERT_WEBHOOK_URL" default:""`
 	// 单 endpoint 是否允许多 agent 绑定（共享入口 HA）。默认 false：一机一入口。
 	EndpointAllowMultiAgent bool `env:"ENDPOINT_ALLOW_MULTI_AGENT" default:"false"`
+	// xray-agent 安装包发布信息。URL 与 SHA256 按架构分别配置，避免脚本
+	// 在没有完整制品校验信息时静默安装未知二进制。
+	AgentPublicBaseURL      string `env:"NODER_PUBLIC_BASE_URL" default:""`
+	AgentReleaseBaseURL     string `env:"AGENT_RELEASE_BASE_URL" default:""`
+	AgentReleaseVersion     string `env:"AGENT_RELEASE_VERSION" default:""`
+	AgentReleaseURLAMD64    string `env:"AGENT_RELEASE_URL_AMD64" default:""`
+	AgentReleaseURLARM64    string `env:"AGENT_RELEASE_URL_ARM64" default:""`
+	AgentReleaseSHA256AMD64 string `env:"AGENT_RELEASE_SHA256_AMD64" default:""`
+	AgentReleaseSHA256ARM64 string `env:"AGENT_RELEASE_SHA256_ARM64" default:""`
+	AgentSyncIntervalSec    int    `env:"AGENT_SYNC_INTERVAL_SEC" default:"15"`
 }
 
 var (
 	// Cfg 本次启动经 env.Load 解析后的完整配置。
 	Cfg Config
 
-	BaseDir             string
-	DBPath              string
-	DatabaseURL         string
-	SingBoxTemplatePath string
-	XrayTemplatePath    string
-	MihomoTemplatePath  string
-	StaticDir           string
-	FilesDir            string
-	AdminSecretToken    string
-	MallServiceSecret   string
-	MallWebhookURL      string
-	NoderWebhookSecret  string
-	AdminAlertWebhookURL string
+	BaseDir                 string
+	DBPath                  string
+	DatabaseURL             string
+	SingBoxTemplatePath     string
+	XrayTemplatePath        string
+	MihomoTemplatePath      string
+	StaticDir               string
+	FilesDir                string
+	AdminSecretToken        string
+	MallServiceSecret       string
+	MallWebhookURL          string
+	NoderWebhookSecret      string
+	AdminAlertWebhookURL    string
 	EndpointAllowMultiAgent bool
+	AgentPublicBaseURL      string
+	AgentReleaseBaseURL     string
+	AgentReleaseVersion     string
+	AgentReleaseURLAMD64    string
+	AgentReleaseURLARM64    string
+	AgentReleaseSHA256AMD64 string
+	AgentReleaseSHA256ARM64 string
+	AgentSyncIntervalSec    int
 	// ClientAPI* are build-time overridable (ldflags) for the private
 	// Windows GUI (docs/client-api-v1.md §8). The server itself only needs
 	// ClientJWTSecret to sign access tokens.
-	ClientAPIBaseURL string = "https://api.example.com"
-	ClientVersion    string = "dev"
-	ClientJWTSecret  string
+	ClientAPIBaseURL    string = "https://api.example.com"
+	ClientVersion       string = "dev"
+	ClientJWTSecret     string
 	AllowedProtocols          = map[string]bool{"tuic": true, "vless": true, "anytls": true, "socks5": true}
 	AllowedOverrideKeys       = map[string]bool{"route": true, "dns": true}
 	AllowedFileTypes          = map[string]bool{"apk": true, "zip": true, "text": true}
@@ -139,6 +157,17 @@ func syncGlobals(baseDir string) {
 	NoderWebhookSecret = Cfg.NoderWebhookSecret
 	AdminAlertWebhookURL = Cfg.AdminAlertWebhookURL
 	EndpointAllowMultiAgent = Cfg.EndpointAllowMultiAgent
+	AgentPublicBaseURL = Cfg.AgentPublicBaseURL
+	AgentReleaseBaseURL = Cfg.AgentReleaseBaseURL
+	AgentReleaseVersion = Cfg.AgentReleaseVersion
+	AgentReleaseURLAMD64 = Cfg.AgentReleaseURLAMD64
+	AgentReleaseURLARM64 = Cfg.AgentReleaseURLARM64
+	AgentReleaseSHA256AMD64 = Cfg.AgentReleaseSHA256AMD64
+	AgentReleaseSHA256ARM64 = Cfg.AgentReleaseSHA256ARM64
+	AgentSyncIntervalSec = Cfg.AgentSyncIntervalSec
+	if AgentSyncIntervalSec <= 0 {
+		AgentSyncIntervalSec = 15
+	}
 
 	syncDevFallbacks()
 

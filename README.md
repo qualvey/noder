@@ -146,6 +146,12 @@ make deb-all        # 构建 amd64 与 arm64 架构 deb 包
 | `DB_PATH` | SQLite 文件路径 | `<工作目录>/data.db` |
 | `FILES_DIR` | 上传文件目录 | `<工作目录>/data/files` |
 | `ADMIN_SECRET_TOKEN` | 管理员 API 鉴权密钥（用于网页后台 CRUD 操作 header `X-Admin-Token`） | `admin-secret` |
+| `NODER_PUBLIC_BASE_URL` | 生成 Agent 安装命令时使用的公网 Noder 地址；未设置时按请求 Host 推导 | 请求协议 + Host |
+| `AGENT_RELEASE_VERSION` | xray-agent 制品版本标识 | `configured` |
+| `AGENT_RELEASE_BASE_URL` | 按约定文件名拼接制品地址的基础 URL（可用独立 URL 覆盖） | 空 |
+| `AGENT_RELEASE_URL_AMD64` / `AGENT_RELEASE_URL_ARM64` | xray-agent Linux amd64/arm64 下载地址 | 空（需配置） |
+| `AGENT_RELEASE_SHA256_AMD64` / `AGENT_RELEASE_SHA256_ARM64` | 对应下载文件 SHA-256；安装脚本强制校验 | 空（需配置） |
+| `AGENT_SYNC_INTERVAL_SEC` | 下发给 Agent 的同步周期 | `15` |
 
 ---
 

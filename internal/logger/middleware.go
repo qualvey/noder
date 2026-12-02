@@ -66,7 +66,7 @@ func HTTPMiddleware(next http.Handler) http.Handler {
 
 		attrs := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", sanitizeLogPath(r.URL.Path),
 			"status", status,
 			"dur_ms", durMs,
 			"ip", clientIP(r),
@@ -83,6 +83,14 @@ func HTTPMiddleware(next http.Handler) http.Handler {
 			reqLogger.InfoContext(ctx, msg, attrs...)
 		}
 	})
+}
+
+func sanitizeLogPath(path string) string {
+	const prefix = "/api/agent/install/"
+	if strings.HasPrefix(path, prefix) {
+		return prefix + "{bootstrap_token}"
+	}
+	return path
 }
 
 func clientIP(r *http.Request) string {

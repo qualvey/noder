@@ -25,6 +25,7 @@ var tables = []string{
 	"user", "node", "usernodelink", "endpoint", "distfile", "user_download_log",
 	"template", "templatehistory", "template_branch", "appsetting",
 	"credentials", "access_grants", "agent_nodes", "endpoint_agent_bindings",
+	"agent_bootstrap_tokens",
 	"credential_deployments", "legacy_migration_map",
 }
 

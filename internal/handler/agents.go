@@ -84,6 +84,10 @@ func RegisterAgentAdminRoutes(r chi.Router) {
 		r.Post("/{id}/bindings", AddAgentBindings)
 		r.Delete("/{id}/bindings/{endpointId}", RemoveAgentBinding)
 		r.Get("/{id}/deployments", ListAgentDeployments)
+		r.Post("/{id}/install-token", CreateAgentInstallToken)
+		r.Get("/{id}/install-tokens", ListAgentInstallTokens)
+		r.Delete("/{id}/install-tokens/{tokenID}", RevokeAgentInstallToken)
+		r.Delete("/install-tokens/{tokenID}", RevokeAgentInstallToken)
 	})
 	r.Route("/api/endpoints", func(r chi.Router) {
 		r.Use(AdminAuth)
@@ -508,6 +512,10 @@ func DeleteAgent(w http.ResponseWriter, r *http.Request) {
 		// also clean deployments? keep history but remove future deployments
 		_, _ = db.DB.NewDelete().Model((*model.CredentialDeployment)(nil)).Where("agent_node_id = ?", id).Exec(r.Context())
 	}
+	_, _ = db.DB.NewUpdate().Model((*model.AgentBootstrapToken)(nil)).
+		Set("status = ?", string(bootstrapRevoked)).
+		Set("updated_at = ?", time.Now().UTC()).
+		Where("agent_node_id = ? AND status = ?", id, string(bootstrapActive)).Exec(r.Context())
 	if _, err := db.DB.NewDelete().Model((*model.AgentNode)(nil)).Where("id = ?", id).Exec(r.Context()); err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return

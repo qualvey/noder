@@ -32,6 +32,12 @@ const deploymentAgent = ref<Agent | null>(null)
 const deployments = ref<AgentDeploymentView[]>([])
 const deploymentLoading = ref(false)
 const showDeploymentModal = ref(false)
+const installAgent = ref<Agent | null>(null)
+const showInstallModal = ref(false)
+const installing = ref(false)
+const installTTL = ref(900)
+const installSelectedNodes = ref<Set<number>>(new Set())
+const installResult = ref<{ bootstrap_id: string; expires_at: string; command: string; command_url: string; script_url: string } | null>(null)
 
 const { searchQuery, filteredItems: filteredAgents, clear: clearSearch } = useFuzzySearch(agents, (a) => [
   a.id, a.name, a.status, a.state ?? '', a.xray_status ?? '',
@@ -195,6 +201,57 @@ async function openDeployments(a: Agent) {
   }
 }
 
+async function openInstall(a: Agent) {
+  installAgent.value = a
+  installResult.value = null
+  installSelectedNodes.value = new Set()
+  showInstallModal.value = true
+  try {
+    const current = await api.agents.listBindings(a.id)
+    installSelectedNodes.value = new Set(current.map(b => b.endpoint_id))
+  } catch (e) {
+    toast?.((e as Error).message, 'error')
+  }
+}
+
+function toggleInstallNode(id: number) {
+  const selected = new Set(installSelectedNodes.value)
+  if (selected.has(id)) selected.delete(id)
+  else selected.add(id)
+  installSelectedNodes.value = selected
+}
+
+async function generateInstallToken() {
+  if (!installAgent.value) return
+  installing.value = true
+  try {
+    const endpoints = nodes.value
+      .filter(n => installSelectedNodes.value.has(n.id))
+      .map(n => ({ endpoint_id: n.id, inbound_tag: n.inbound_tag || n.tag }))
+    const result = await api.agents.createInstallToken(installAgent.value.id, {
+      ttl_seconds: installTTL.value,
+      endpoints,
+      mode: 'systemd',
+      release_channel: 'stable',
+    })
+    if (!result.bootstrap_id || !result.command || !result.command_url || !result.expires_at) {
+      throw new Error('安装接口返回数据不完整')
+    }
+    installResult.value = {
+      bootstrap_id: result.bootstrap_id,
+      expires_at: result.expires_at,
+      command: result.command,
+      command_url: result.command_url,
+      script_url: result.script_url || '',
+    }
+    toast?.(t('agents.installGenerated'), 'info')
+  } catch (e) {
+    toast?.((e as Error).message, 'error')
+  } finally {
+    installing.value = false
+  }
+}
+
 async function copyToken(token: string) {
   const ok = await copyText(token)
   toast?.(ok ? t('agents.copied') : t('agents.copyFailed'), ok ? 'info' : 'error')
@@ -255,6 +312,7 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
               <div class="flex gap-1.5 justify-center flex-wrap">
                 <button class="btn btn-secondary btn-sm" @click="openBindings(a)">{{ t('agents.bind') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="openDeployments(a)">{{ t('agents.deployments') }}</button>
+                <button class="btn btn-primary btn-sm" @click="openInstall(a)">{{ t('agents.install') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="openEdit(a)">{{ t('agents.edit') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="rotateToken(a, $event.currentTarget as Element)">{{ t('agents.rotateToken') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="toggleStatus(a)">{{ a.status==='disabled'?t('agents.enable'):t('agents.disable') }}</button>
@@ -293,6 +351,53 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
           <button type="submit" class="btn btn-primary" :disabled="creating">{{ creating ? t('agents.submitting') : t('agents.save') }}</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- 一键安装 -->
+  <div class="modal-overlay" :class="{active: showInstallModal}" @mousedown.self="showInstallModal=false">
+    <div class="modal max-w-[720px]">
+      <div class="modal-header">
+        <div class="modal-title">{{ t('agents.installTitle', { id: installAgent?.id, name: installAgent?.name }) }}</div>
+        <button class="modal-close" :aria-label="t('agents.close')" @click="showInstallModal=false">&times;</button>
+      </div>
+      <div class="p-4 px-5">
+        <template v-if="!installResult">
+          <p class="text-sm text-muted mb-4">{{ t('agents.installHint') }}</p>
+          <div class="form-group">
+            <label>{{ t('agents.installTTL') }}</label>
+            <input v-model.number="installTTL" type="number" min="60" max="3600" step="60" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label>{{ t('agents.installEndpoints') }}</label>
+            <div v-if="!nodes.length" class="text-muted text-sm">{{ t('agents.bindEmpty') }}</div>
+            <div v-else class="flex flex-col gap-2 max-h-[260px] overflow-auto border border-glass rounded-lg p-2.5">
+              <label v-for="n in nodes" :key="n.id" class="flex items-center gap-2.5 p-2 rounded-md cursor-pointer" :class="installSelectedNodes.has(n.id) ? 'bg-primary/12' : ''">
+                <input type="checkbox" :checked="installSelectedNodes.has(n.id)" @change="toggleInstallNode(n.id)" />
+                <span class="flex-1">
+                  <span class="font-semibold text-sm">{{ n.tag || n.node_name }}</span>
+                  <span class="text-muted text-xs ml-2">#{{ n.id }} · {{ n.protocol }}</span>
+                </span>
+              </label>
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 mt-4">
+            <button class="btn btn-secondary" @click="showInstallModal=false">{{ t('agents.cancel') }}</button>
+            <button class="btn btn-primary" :disabled="installing" @click="generateInstallToken">{{ installing ? t('agents.installGenerating') : t('agents.installGenerate') }}</button>
+          </div>
+        </template>
+        <template v-else>
+          <div class="text-sm mb-2">{{ t('agents.installCommandLabel') }}</div>
+          <code class="block p-3 bg-[var(--bg-input)] rounded-lg break-all text-xs font-mono select-all">{{ installResult.command }}</code>
+          <div class="text-xs text-muted mt-2">{{ t('agents.installExpires', { expires: formatTime(installResult.expires_at) }) }}</div>
+          <div class="text-sm mt-4 mb-2">{{ t('agents.installFallbackLabel') }}</div>
+          <code class="block p-3 bg-[var(--bg-input)] rounded-lg break-all text-xs font-mono select-all">{{ installResult.command_url }}</code>
+          <div class="flex justify-end gap-2 mt-4">
+            <button class="btn btn-secondary" @click="showInstallModal=false">{{ t('agents.close') }}</button>
+            <button class="btn btn-primary" @click="copyToken(installResult.command)">{{ t('agents.copyInstallCommand') }}</button>
+          </div>
+        </template>
+      </div>
     </div>
   </div>
 
@@ -400,5 +505,3 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
     </div>
   </div>
 </template>
-
-

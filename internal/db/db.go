@@ -31,6 +31,7 @@ func InitDB() (*bun.DB, error) {
 	DB.RegisterModel(
 		(*model.UserNodeLink)(nil), (*model.User)(nil), (*model.Node)(nil), (*model.Endpoint)(nil),
 		(*model.Credential)(nil), (*model.AccessGrant)(nil), (*model.AgentNode)(nil),
+		(*model.AgentBootstrapToken)(nil),
 		(*model.EndpointAgentBinding)(nil), (*model.CredentialDeployment)(nil), (*model.LegacyMigrationMap)(nil),
 		(*model.SubscriptionOperation)(nil), (*model.AgentTrafficReport)(nil),
 		(*model.ServiceReleaseLog)(nil), (*model.AgentHealthLog)(nil),
@@ -97,6 +98,7 @@ func CreateDBAndTables(ctx context.Context) error {
 		(*model.Credential)(nil),
 		(*model.AccessGrant)(nil),
 		(*model.AgentNode)(nil),
+		(*model.AgentBootstrapToken)(nil),
 		(*model.EndpointAgentBinding)(nil),
 		(*model.CredentialDeployment)(nil),
 		(*model.LegacyMigrationMap)(nil),
@@ -246,6 +248,12 @@ func CreateDBAndTables(ctx context.Context) error {
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN xray_status TEXT NOT NULL DEFAULT 'unknown'")
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN xray_updated_at TIMESTAMP")
 	_, _ = DB.ExecContext(ctx, "UPDATE agent_nodes SET xray_status = 'unknown' WHERE xray_status IS NULL")
+	if _, err := DB.NewCreateIndex().Model((*model.AgentBootstrapToken)(nil)).IfNotExists().Index("agent_bootstrap_agent_status_idx").Column("agent_node_id", "status").Exec(ctx); err != nil {
+		return err
+	}
+	if _, err := DB.NewCreateIndex().Model((*model.AgentBootstrapToken)(nil)).IfNotExists().Index("agent_bootstrap_expires_idx").Column("expires_at").Exec(ctx); err != nil {
+		return err
+	}
 	if _, err := DB.NewCreateIndex().Model((*model.AgentHealthLog)(nil)).IfNotExists().Index("agent_health_log_agent_idx").Column("agent_node_id", "created_at").Exec(ctx); err != nil {
 		return err
 	}

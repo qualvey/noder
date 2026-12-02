@@ -89,8 +89,29 @@ Token 下载时进行个性化渲染；远程文件还包含 `source_url`、`cac
 | `GET` | `/api/endpoints/{id}/bindings` | 端点视角：查询绑定的 Agent（含 `state/xray_online`，`is_online` 为就绪语义） |
 | `POST` | `/api/endpoints/{id}/bindings` | 端点视角：绑定 `{"agent_id":"ag_xx"}` 或 `{"agent_ids":[...]}` |
 | `DELETE` | `/api/endpoints/{id}/bindings/{agentId}` | 端点视角：解绑 |
+| `POST` | `/api/agents/{id}/install-token` | 生成 15 分钟内有效、一次性 bootstrap token；响应含推荐安装命令 |
+| `GET` | `/api/agents/{id}/install-tokens` | 查看该 Agent 的 bootstrap token 审计状态，不返回明文 token |
+| `DELETE` | `/api/agents/{id}/install-tokens/{tokenID}` | 撤销尚未消费的 bootstrap token |
 
 详见 `docs/spec/agent-admin-spec.md`。
+
+### Agent 一键安装 Bootstrap API
+
+安装命令默认使用 `curl ... install.sh | sudo bash -s -- --token ...`，长期
+`control_token` 只在交换接口响应中下发一次。bootstrap 明文仅在管理员生成命令
+的响应中出现，服务端只保存 SHA-256，默认 TTL 为 15 分钟。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/api/agent/install.sh` | 无 | 返回通用安装脚本 |
+| `GET` | `/api/agent/install/{bootstrapToken}` | URL token | 返回预填 token 的便捷脚本；URL 形态可能进入访问日志 |
+| `POST` | `/api/agent/bootstrap/exchange` | body token | 一次性交换 Agent 配置、control token、下载地址和 SHA-256 |
+| `POST` | `/api/agent/bootstrap/complete` | bootstrap id | 可选地记录安装结果 |
+
+`exchange` 请求至少包含 `token` 与 `arch`（`amd64`/`arm64`），成功后同一 token
+再次请求返回 `409 TOKEN_CONSUMED`。安装二进制地址与校验值由
+`AGENT_RELEASE_URL_*`、`AGENT_RELEASE_SHA256_*` 环境变量配置，脚本未拿到校验值
+时会拒绝安装。
 
 ### 节点 `/api/nodes`
 

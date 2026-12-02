@@ -7,6 +7,7 @@ export interface Node {
   status?: string
   node_name?: string | null
   protocol: 'tuic' | 'vless' | 'anytls'
+  inbound_tag?: string | null
   server_address: string
   server_port: number
   method?: string | null
@@ -49,6 +50,19 @@ export interface AgentBinding {
   status: string
   last_sync_at?: string | null
   last_error?: string | null
+}
+
+export interface AgentInstallToken {
+  id?: string
+  bootstrap_id?: string
+  token_prefix: string
+  status: string
+  expires_at: string
+  consumed_at?: string | null
+  consumed_ip?: string | null
+  command?: string
+  command_url?: string
+  script_url?: string
 }
 
 export interface EndpointBinding {
