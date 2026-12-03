@@ -53,6 +53,14 @@ type Node struct {
 	Config      *string `bun:"config" json:"config,omitempty"`
 	IsAgentless bool    `bun:"is_agentless,notnull,default:false" json:"is_agentless"`
 
+	NetworkMode        string     `bun:"network_mode,notnull,default:'direct'" json:"network_mode"`
+	AdvertisedAddress  *string    `bun:"advertised_address" json:"advertised_address,omitempty"`
+	AdvertisedPort     *int       `bun:"advertised_port" json:"advertised_port,omitempty"`
+	ListenAddress      *string    `bun:"listen_address" json:"listen_address,omitempty"`
+	ListenPort         *int       `bun:"listen_port" json:"listen_port,omitempty"`
+	VerificationStatus string     `bun:"verification_status,notnull,default:'verified'" json:"verification_status"`
+	LastVerifiedAt     *time.Time `bun:"last_verified_at" json:"last_verified_at,omitempty"`
+
 	Users []*User `bun:"m2m:usernodelink,join:Node=User" json:"-"`
 }
 
@@ -248,7 +256,30 @@ type EndpointAgentBinding struct {
 	LastSyncAt    *time.Time `bun:"last_sync_at" json:"last_sync_at,omitempty"`
 	LastError     *string    `bun:"last_error" json:"last_error,omitempty"`
 	CreatedAt     time.Time  `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
+	VerificationStatus   string     `bun:"verification_status,notnull,default:'active'" json:"verification_status"`
+	ClaimTokenHash       *string    `bun:"claim_token_hash" json:"-"`
+	ClaimTokenExpiresAt  *time.Time `bun:"claim_token_expires_at" json:"claim_token_expires_at,omitempty"`
+	VerifiedAt           *time.Time `bun:"verified_at" json:"verified_at,omitempty"`
+	VerifiedBy           *string    `bun:"verified_by" json:"verified_by,omitempty"`
+	LastVerifyError      *string    `bun:"last_verify_error" json:"last_verify_error,omitempty"`
 }
+
+const (
+	VerificationStatusPending   = "pending"
+	VerificationStatusVerifying = "verifying"
+	VerificationStatusActive    = "active"
+	VerificationStatusRejected  = "rejected"
+	VerificationStatusExpired   = "expired"
+	VerificationStatusLegacy    = "legacy"
+	VerificationStatusVerified  = "verified"
+)
+
+const (
+	EndpointVerificationPending  = "pending"
+	EndpointVerificationVerified = "verified"
+	EndpointVerificationRejected = "rejected"
+	EndpointVerificationLegacy   = "legacy"
+)
 
 type CredentialDeployment struct {
 	bun.BaseModel `bun:"table:credential_deployments"`

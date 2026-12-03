@@ -267,14 +267,55 @@ func CreateAgentInstallToken(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = tx.Rollback() }()
 	if len(normalizedEndpoints) > 0 {
 		for _, endpoint := range normalizedEndpoints {
+			var nd model.Node
+			_ = tx.NewSelect().Model(&nd).Where("id = ?", endpoint.EndpointID).Scan(r.Context())
+			needsVerification := nd.ID != 0 && !nd.IsAgentless && !strings.EqualFold(nd.Protocol, "socks") && !strings.EqualFold(nd.Protocol, "socks5")
+			// 已验证的绑定不应被重签 install-token 降级为 pending
+			if needsVerification {
+				var existing model.EndpointAgentBinding
+				if err := tx.NewSelect().Model(&existing).Where("endpoint_id = ? AND agent_node_id = ?", endpoint.EndpointID, agentID).Scan(r.Context()); err == nil && isBindingVerified(&existing) {
+					// 保持已验证状态，仅激活
+					_, _ = tx.NewUpdate().Model((*model.EndpointAgentBinding)(nil)).
+						Set("status = ?", "active").
+						Where("endpoint_id = ? AND agent_node_id = ?", endpoint.EndpointID, agentID).Exec(r.Context())
+					continue
+				}
+			}
+			verificationStatus := model.VerificationStatusActive
+			var claimHash *string
+			var claimExpires *time.Time
+			if needsVerification {
+				verificationStatus = model.VerificationStatusPending
+				plain := newBindingClaimToken()
+				hash := bindingClaimHash(plain)
+				exp := now.Add(bindingClaimTokenTTL)
+				claimHash = &hash
+				claimExpires = &exp
+			}
 			binding := &model.EndpointAgentBinding{
 				EndpointID: endpoint.EndpointID, AgentNodeID: agentID, Status: "active", CreatedAt: now,
+				VerificationStatus: verificationStatus, ClaimTokenHash: claimHash, ClaimTokenExpiresAt: claimExpires,
+			}
+			if verificationStatus == model.VerificationStatusActive {
+				t := now
+				binding.VerifiedAt = &t
+				binding.VerifiedBy = &agentID
 			}
 			if _, err := tx.NewInsert().Model(binding).
 				On("CONFLICT (endpoint_id, agent_node_id) DO UPDATE").
-				Set("status = ?", "active").Exec(r.Context()); err != nil {
+				Set("status = ?", "active").
+				Set("verification_status = EXCLUDED.verification_status").
+				Set("claim_token_hash = EXCLUDED.claim_token_hash").
+				Set("claim_token_expires_at = EXCLUDED.claim_token_expires_at").
+				Set("verified_at = EXCLUDED.verified_at").
+				Set("verified_by = EXCLUDED.verified_by").Exec(r.Context()); err != nil {
 				RespondError(w, http.StatusInternalServerError, err.Error())
 				return
+			}
+			if needsVerification && verificationStatus == model.VerificationStatusPending {
+				_, _ = tx.NewUpdate().Model((*model.Node)(nil)).
+					Set("verification_status = ?", model.EndpointVerificationPending).
+					Where("id = ? AND verification_status != ?", endpoint.EndpointID, model.EndpointVerificationVerified).Exec(r.Context())
 			}
 		}
 	}

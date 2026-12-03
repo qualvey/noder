@@ -83,6 +83,8 @@ func RegisterAgentAdminRoutes(r chi.Router) {
 		r.Get("/{id}/bindings", ListAgentBindings)
 		r.Post("/{id}/bindings", AddAgentBindings)
 		r.Delete("/{id}/bindings/{endpointId}", RemoveAgentBinding)
+		r.Post("/{id}/bindings/{endpointId}/verify", TriggerAgentBindingVerify)
+		r.Post("/{id}/bindings/{endpointId}/claim", ClaimAgentBinding)
 		r.Get("/{id}/deployments", ListAgentDeployments)
 		r.Post("/{id}/install-token", CreateAgentInstallToken)
 		r.Get("/{id}/install-tokens", ListAgentInstallTokens)
@@ -94,6 +96,8 @@ func RegisterAgentAdminRoutes(r chi.Router) {
 		r.Get("/{id}/bindings", ListEndpointBindings)
 		r.Post("/{id}/bindings", AddEndpointBindings)
 		r.Delete("/{id}/bindings/{agentId}", RemoveEndpointBinding)
+		r.Get("/{id}/verify", GetEndpointVerifyStatus)
+		r.Post("/{id}/verify", TriggerEndpointVerify)
 	})
 }
 
@@ -578,22 +582,25 @@ func ListAgentBindings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type row struct {
-		EndpointID int64      `bun:"endpoint_id"`
-		Status     string     `bun:"status"`
-		LastSyncAt *time.Time `bun:"last_sync_at"`
-		LastError  *string    `bun:"last_error"`
-		Tag        string     `bun:"tag"`
-		NodeName   string     `bun:"node_name"`
-		Protocol   string     `bun:"protocol"`
-		IsActive   bool       `bun:"is_active"`
+		EndpointID         int64      `bun:"endpoint_id"`
+		Status             string     `bun:"status"`
+		VerificationStatus string     `bun:"verification_status"`
+		LastSyncAt         *time.Time `bun:"last_sync_at"`
+		LastError          *string    `bun:"last_error"`
+		LastVerifyError    *string    `bun:"last_verify_error"`
+		VerifiedAt         *time.Time `bun:"verified_at"`
+		Tag                string     `bun:"tag"`
+		NodeName           string     `bun:"node_name"`
+		Protocol           string     `bun:"protocol"`
+		IsActive           bool       `bun:"is_active"`
 	}
 	var rows []row
 	err := db.DB.NewSelect().
 		TableExpr("endpoint_agent_bindings AS b").
 		Join("JOIN node AS n ON n.id = b.endpoint_id").
-		ColumnExpr("b.endpoint_id, b.status, b.last_sync_at, b.last_error").
+		ColumnExpr("b.endpoint_id, b.status, b.verification_status, b.last_sync_at, b.last_error, b.last_verify_error, b.verified_at").
 		ColumnExpr("n.tag, n.node_name, n.protocol, n.is_active").
-		Where("b.agent_node_id = ? AND b.status = ?", agentID, "active").
+		Where("b.agent_node_id = ?", agentID).
 		OrderExpr("b.endpoint_id ASC").
 		Scan(r.Context(), &rows)
 	if err != nil {
@@ -603,14 +610,17 @@ func ListAgentBindings(w http.ResponseWriter, r *http.Request) {
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, map[string]any{
-			"endpoint_id":   row.EndpointID,
-			"endpoint_tag":  row.Tag,
-			"endpoint_name": row.NodeName,
-			"protocol":      row.Protocol,
-			"is_active":     row.IsActive,
-			"status":        row.Status,
-			"last_sync_at":  row.LastSyncAt,
-			"last_error":    row.LastError,
+			"endpoint_id":         row.EndpointID,
+			"endpoint_tag":        row.Tag,
+			"endpoint_name":       row.NodeName,
+			"protocol":            row.Protocol,
+			"is_active":           row.IsActive,
+			"status":              row.Status,
+			"verification_status": row.VerificationStatus,
+			"verified_at":         row.VerifiedAt,
+			"last_sync_at":        row.LastSyncAt,
+			"last_error":          row.LastError,
+			"last_verify_error":   row.LastVerifyError,
 		})
 	}
 	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": items})
@@ -626,6 +636,7 @@ func AddAgentBindings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		EndpointID  *int64  `json:"endpoint_id"`
 		EndpointIDs []int64 `json:"endpoint_ids"`
+		NetworkMode *string `json:"network_mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
@@ -661,24 +672,102 @@ func AddAgentBindings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	claims := make([]map[string]any, 0, len(uniq))
+	now := time.Now().UTC()
 	for _, eid := range uniq {
-		exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("id = ?", eid).Exists(r.Context())
-		if !exists {
+		var node model.Node
+		if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
 			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": fmt.Sprintf("endpoint %d not found", eid)})
 			return
 		}
+		// agentless or socks: direct active verified, no claim needed
+		needsVerification := !node.IsAgentless && !strings.EqualFold(node.Protocol, "socks") && !strings.EqualFold(node.Protocol, "socks5")
+		verificationStatus := model.VerificationStatusActive
+		var claimHash *string
+		var claimExpires *time.Time
+		var claimPlain *string
+		if needsVerification {
+			// check if already verified active, keep it
+			var existing model.EndpointAgentBinding
+			if err := db.DB.NewSelect().Model(&existing).Where("endpoint_id = ? AND agent_node_id = ?", eid, agentID).Scan(r.Context()); err == nil {
+				if isBindingVerified(&existing) {
+					verificationStatus = existing.VerificationStatus
+					if verificationStatus == "" {
+						verificationStatus = model.VerificationStatusActive
+					}
+					claims = append(claims, map[string]any{"endpoint_id": eid, "verification_status": verificationStatus})
+					continue
+				}
+			}
+			verificationStatus = model.VerificationStatusPending
+			plain := newBindingClaimToken()
+			hash := bindingClaimHash(plain)
+			exp := now.Add(bindingClaimTokenTTL)
+			claimHash = &hash
+			claimExpires = &exp
+			claimPlain = &plain
+		}
 		binding := &model.EndpointAgentBinding{
-			EndpointID:  eid,
-			AgentNodeID: agentID,
-			Status:      "active",
+			EndpointID:          eid,
+			AgentNodeID:         agentID,
+			Status:              "active",
+			VerificationStatus:  verificationStatus,
+			ClaimTokenHash:      claimHash,
+			ClaimTokenExpiresAt: claimExpires,
+			LastVerifyError:     nil,
+		}
+		if verificationStatus == model.VerificationStatusActive {
+			t := now
+			binding.VerifiedAt = &t
+			binding.VerifiedBy = &agentID
 		}
 		_, _ = db.DB.NewInsert().Model(binding).
 			On("CONFLICT (endpoint_id, agent_node_id) DO UPDATE").
 			Set("status = ?", "active").
+			Set("verification_status = EXCLUDED.verification_status").
+			Set("claim_token_hash = EXCLUDED.claim_token_hash").
+			Set("claim_token_expires_at = EXCLUDED.claim_token_expires_at").
+			Set("verified_at = EXCLUDED.verified_at").
+			Set("verified_by = EXCLUDED.verified_by").
+			Set("last_verify_error = NULL").
 			Exec(r.Context())
+		entry := map[string]any{"endpoint_id": eid, "verification_status": verificationStatus}
+		if claimPlain != nil {
+			entry["claim_token"] = *claimPlain
+			entry["claim_token_expires_at"] = claimExpires
+		}
+		claims = append(claims, entry)
+		// if needs verification, mark endpoint as pending_verification unless already verified
+		if needsVerification && verificationStatus == model.VerificationStatusPending {
+			_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+				Set("verification_status = ?", model.EndpointVerificationPending).
+				Where("id = ? AND verification_status != ?", eid, model.EndpointVerificationVerified).
+				Exec(r.Context())
+		}
 	}
-	// return updated list
-	ListAgentBindings(w, r)
+	// return updated list plus claim tokens (only once)
+	w.Header().Set("Content-Type", "application/json")
+	// combine: list bindings + claims
+	type listRow struct {
+		EndpointID         int64      `bun:"endpoint_id"`
+		Status             string     `bun:"status"`
+		VerificationStatus string     `bun:"verification_status"`
+		VerifiedAt         *time.Time `bun:"verified_at"`
+		Tag                string     `bun:"tag"`
+		NodeName           string     `bun:"node_name"`
+		Protocol           string     `bun:"protocol"`
+		IsActive           bool       `bun:"is_active"`
+	}
+	var rows []listRow
+	_ = db.DB.NewSelect().
+		TableExpr("endpoint_agent_bindings AS b").
+		Join("JOIN node AS n ON n.id = b.endpoint_id").
+		ColumnExpr("b.endpoint_id, b.status, b.verification_status, b.verified_at").
+		ColumnExpr("n.tag, n.node_name, n.protocol, n.is_active").
+		Where("b.agent_node_id = ?", agentID).
+		OrderExpr("b.endpoint_id ASC").
+		Scan(r.Context(), &rows)
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": rows, "claims": claims})
 }
 
 func RemoveAgentBinding(w http.ResponseWriter, r *http.Request) {
@@ -702,29 +791,32 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusBadRequest, "invalid endpoint id")
 		return
 	}
-	exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("id = ?", eid).Exists(r.Context())
-	if !exists {
+	var node model.Node
+	if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
 		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
 		return
 	}
 	type row struct {
-		AgentID         string     `bun:"agent_id"`
-		AgentName       string     `bun:"agent_name"`
-		AgentStatus     string     `bun:"agent_status"`
-		LastHeartbeatAt *time.Time `bun:"last_heartbeat_at"`
-		XrayStatus      string     `bun:"xray_status"`
-		XrayUpdatedAt   *time.Time `bun:"xray_updated_at"`
-		Status          string     `bun:"status"`
-		LastSyncAt      *time.Time `bun:"last_sync_at"`
-		LastError       *string    `bun:"last_error"`
+		AgentID            string     `bun:"agent_id"`
+		AgentName          string     `bun:"agent_name"`
+		AgentStatus        string     `bun:"agent_status"`
+		LastHeartbeatAt    *time.Time `bun:"last_heartbeat_at"`
+		XrayStatus         string     `bun:"xray_status"`
+		XrayUpdatedAt      *time.Time `bun:"xray_updated_at"`
+		Status             string     `bun:"status"`
+		VerificationStatus string     `bun:"verification_status"`
+		VerifiedAt         *time.Time `bun:"verified_at"`
+		LastSyncAt         *time.Time `bun:"last_sync_at"`
+		LastError          *string    `bun:"last_error"`
+		LastVerifyError    *string    `bun:"last_verify_error"`
 	}
 	var rows []row
 	err = db.DB.NewSelect().
 		TableExpr("endpoint_agent_bindings AS b").
 		Join("JOIN agent_nodes AS a ON a.id = b.agent_node_id").
 		ColumnExpr("a.id AS agent_id, a.name AS agent_name, a.status AS agent_status, a.last_heartbeat_at, a.xray_status, a.xray_updated_at").
-		ColumnExpr("b.status, b.last_sync_at, b.last_error").
-		Where("b.endpoint_id = ? AND b.status = ?", eid, "active").
+		ColumnExpr("b.status, b.verification_status, b.verified_at, b.last_sync_at, b.last_error, b.last_verify_error").
+		Where("b.endpoint_id = ?", eid).
 		OrderExpr("a.id ASC").
 		Scan(r.Context(), &rows)
 	if err != nil {
@@ -740,21 +832,28 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 			LastHeartbeatAt: row.LastHeartbeatAt,
 		}
 		items = append(items, map[string]any{
-			"agent_id":          row.AgentID,
-			"agent_name":        row.AgentName,
-			"agent_status":      row.AgentStatus,
-			"state":             agentDisplayState(tmp),
-			"is_online":         isAgentOnline(tmp),
-			"xray_status":       row.XrayStatus,
-			"xray_online":       isXrayOnline(tmp),
-			"xray_updated_at":   row.XrayUpdatedAt,
-			"last_heartbeat_at": row.LastHeartbeatAt,
-			"status":            row.Status,
-			"last_sync_at":      row.LastSyncAt,
-			"last_error":        row.LastError,
+			"agent_id":            row.AgentID,
+			"agent_name":          row.AgentName,
+			"agent_status":        row.AgentStatus,
+			"state":               agentDisplayState(tmp),
+			"is_online":           isAgentOnline(tmp),
+			"xray_status":         row.XrayStatus,
+			"xray_online":         isXrayOnline(tmp),
+			"xray_updated_at":     row.XrayUpdatedAt,
+			"last_heartbeat_at":   row.LastHeartbeatAt,
+			"status":              row.Status,
+			"verification_status": row.VerificationStatus,
+			"verified_at":         row.VerifiedAt,
+			"last_sync_at":        row.LastSyncAt,
+			"last_error":          row.LastError,
+			"last_verify_error":   row.LastVerifyError,
 		})
 	}
-	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": items})
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": items, "endpoint_verification": map[string]any{
+		"verification_status": node.VerificationStatus,
+		"network_mode":        node.NetworkMode,
+		"last_verified_at":    node.LastVerifiedAt,
+	}})
 }
 
 func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
@@ -821,23 +920,90 @@ func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var node model.Node
+	_ = db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context())
+	needsVerification := !node.IsAgentless && !strings.EqualFold(node.Protocol, "socks") && !strings.EqualFold(node.Protocol, "socks5")
+	claimsEp := make([]map[string]any, 0, len(uniq))
+	now := time.Now().UTC()
 	for _, aid := range uniq {
 		exists, _ := db.DB.NewSelect().Model((*model.AgentNode)(nil)).Where("id = ?", aid).Exists(r.Context())
 		if !exists {
 			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40402, "error": "AGENT_NOT_FOUND", "message": fmt.Sprintf("agent %s not found", aid)})
 			return
 		}
+		verificationStatus := model.VerificationStatusActive
+		var claimHash *string
+		var claimExpires *time.Time
+		var claimPlain *string
+		if needsVerification {
+			var existing model.EndpointAgentBinding
+			if err := db.DB.NewSelect().Model(&existing).Where("endpoint_id = ? AND agent_node_id = ?", eid, aid).Scan(r.Context()); err == nil && isBindingVerified(&existing) {
+				verificationStatus = existing.VerificationStatus
+				if verificationStatus == "" {
+					verificationStatus = model.VerificationStatusActive
+				}
+			} else {
+				verificationStatus = model.VerificationStatusPending
+				plain := newBindingClaimToken()
+				hash := bindingClaimHash(plain)
+				exp := now.Add(bindingClaimTokenTTL)
+				claimHash = &hash
+				claimExpires = &exp
+				claimPlain = &plain
+			}
+		}
 		binding := &model.EndpointAgentBinding{
-			EndpointID:  eid,
-			AgentNodeID: aid,
-			Status:      "active",
+			EndpointID:          eid,
+			AgentNodeID:         aid,
+			Status:              "active",
+			VerificationStatus:  verificationStatus,
+			ClaimTokenHash:      claimHash,
+			ClaimTokenExpiresAt: claimExpires,
+		}
+		if verificationStatus == model.VerificationStatusActive {
+			t := now
+			binding.VerifiedAt = &t
+			binding.VerifiedBy = &aid
 		}
 		_, _ = db.DB.NewInsert().Model(binding).
 			On("CONFLICT (endpoint_id, agent_node_id) DO UPDATE").
 			Set("status = ?", "active").
+			Set("verification_status = EXCLUDED.verification_status").
+			Set("claim_token_hash = EXCLUDED.claim_token_hash").
+			Set("claim_token_expires_at = EXCLUDED.claim_token_expires_at").
+			Set("verified_at = EXCLUDED.verified_at").
+			Set("verified_by = EXCLUDED.verified_by").
+			Set("last_verify_error = NULL").
 			Exec(r.Context())
+		entry := map[string]any{"agent_id": aid, "verification_status": verificationStatus}
+		if claimPlain != nil {
+			entry["claim_token"] = *claimPlain
+			entry["claim_token_expires_at"] = claimExpires
+		}
+		claimsEp = append(claimsEp, entry)
+		if needsVerification && verificationStatus == model.VerificationStatusPending {
+			_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+				Set("verification_status = ?", model.EndpointVerificationPending).
+				Where("id = ? AND verification_status != ?", eid, model.EndpointVerificationVerified).
+				Exec(r.Context())
+		}
 	}
-	ListEndpointBindings(w, r)
+	// respond with claims
+	w.Header().Set("Content-Type", "application/json")
+	// fetch bindings for response compat
+	type row2 struct {
+		AgentID            string     `bun:"agent_id"`
+		AgentName          string     `bun:"agent_name"`
+		VerificationStatus string     `bun:"verification_status"`
+	}
+	var rows2 []row2
+	_ = db.DB.NewSelect().
+		TableExpr("endpoint_agent_bindings AS b").
+		Join("JOIN agent_nodes AS a ON a.id = b.agent_node_id").
+		ColumnExpr("a.id AS agent_id, a.name AS agent_name, b.verification_status").
+		Where("b.endpoint_id = ?", eid).
+		Scan(r.Context(), &rows2)
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": rows2, "claims": claimsEp})
 }
 
 func RemoveEndpointBinding(w http.ResponseWriter, r *http.Request) {
@@ -997,4 +1163,135 @@ func ListAgentDeployments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": items})
+}
+
+func TriggerAgentBindingVerify(w http.ResponseWriter, r *http.Request) {
+	agentID := chi.URLParam(r, "id")
+	eidStr := chi.URLParam(r, "endpointId")
+	eid, _ := strconv.ParseInt(eidStr, 10, 64)
+	var binding model.EndpointAgentBinding
+	if err := db.DB.NewSelect().Model(&binding).Where("endpoint_id = ? AND agent_node_id = ?", eid, agentID).Scan(r.Context()); err != nil {
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "BINDING_NOT_FOUND", "message": "binding not found"})
+		return
+	}
+	now := time.Now().UTC()
+	plain := newBindingClaimToken()
+	hash := bindingClaimHash(plain)
+	exp := now.Add(bindingClaimTokenTTL)
+	_, _ = db.DB.NewUpdate().Model(&binding).
+		Set("verification_status = ?", model.VerificationStatusVerifying).
+		Set("claim_token_hash = ?", hash).
+		Set("claim_token_expires_at = ?", exp).
+		Set("last_verify_error = NULL").
+		Where("endpoint_id = ? AND agent_node_id = ?", eid, agentID).Exec(r.Context())
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": map[string]any{
+		"endpoint_id": eid, "agent_id": agentID, "verification_status": model.VerificationStatusVerifying,
+		"claim_token": plain, "claim_token_expires_at": exp,
+	}})
+}
+
+func ClaimAgentBinding(w http.ResponseWriter, r *http.Request) {
+	agentID := chi.URLParam(r, "id")
+	eidStr := chi.URLParam(r, "endpointId")
+	eid, _ := strconv.ParseInt(eidStr, 10, 64)
+	var req struct {
+		ClaimToken string `json:"claim_token"`
+		InboundTag string `json:"inbound_tag"`
+		ListenAddr string `json:"listen_addr"`
+		ListenPort *int   `json:"listen_port"`
+		ConfigHash string `json:"config_hash"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if strings.TrimSpace(req.ClaimToken) == "" {
+		RespondJSON(w, http.StatusBadRequest, map[string]any{"code": 40001, "error": "CLAIM_TOKEN_REQUIRED", "message": "claim_token is required"})
+		return
+	}
+	var binding model.EndpointAgentBinding
+	if err := db.DB.NewSelect().Model(&binding).Where("endpoint_id = ? AND agent_node_id = ?", eid, agentID).Scan(r.Context()); err != nil {
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "BINDING_NOT_FOUND", "message": "binding not found"})
+		return
+	}
+	var node model.Node
+	if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
+		return
+	}
+	lp := 0
+	if req.ListenPort != nil {
+		lp = *req.ListenPort
+	}
+	ok, errMsg := verifyBindingClaim(r.Context(), &binding, &node, req.ClaimToken, req.InboundTag, req.ListenAddr, lp, req.ConfigHash)
+	now := time.Now().UTC()
+	if !ok {
+		_, _ = db.DB.NewUpdate().Model(&binding).
+			Set("verification_status = ?", model.VerificationStatusRejected).
+			Set("last_verify_error = ?", errMsg).
+			Where("endpoint_id = ? AND agent_node_id = ?", eid, agentID).Exec(r.Context())
+		RespondJSON(w, http.StatusBadRequest, map[string]any{"code": 40002, "error": "VERIFICATION_FAILED", "message": errMsg})
+		return
+	}
+	_, _ = db.DB.NewUpdate().Model(&binding).
+		Set("verification_status = ?", model.VerificationStatusActive).
+		Set("verified_at = ?", now).
+		Set("verified_by = ?", agentID).
+		Set("last_verify_error = NULL").
+		Set("claim_token_hash = NULL").
+		Where("endpoint_id = ? AND agent_node_id = ?", eid, agentID).Exec(r.Context())
+	_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+		Set("verification_status = ?", model.EndpointVerificationVerified).
+		Set("last_verified_at = ?", now).
+		Where("id = ?", eid).Exec(r.Context())
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "verified", "data": map[string]any{"endpoint_id": eid, "agent_id": agentID, "verification_status": model.VerificationStatusActive}})
+}
+
+func GetEndpointVerifyStatus(w http.ResponseWriter, r *http.Request) {
+	eidStr := chi.URLParam(r, "id")
+	eid, _ := strconv.ParseInt(eidStr, 10, 64)
+	var node model.Node
+	if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
+		return
+	}
+	var bindings []*model.EndpointAgentBinding
+	_ = db.DB.NewSelect().Model(&bindings).Where("endpoint_id = ?", eid).Scan(r.Context())
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": map[string]any{
+		"endpoint_id": eid, "verification_status": node.VerificationStatus, "network_mode": node.NetworkMode,
+		"advertised_address": node.AdvertisedAddress, "advertised_port": node.AdvertisedPort,
+		"listen_address": node.ListenAddress, "listen_port": node.ListenPort,
+		"last_verified_at": node.LastVerifiedAt, "bindings": bindings,
+	}})
+}
+
+func TriggerEndpointVerify(w http.ResponseWriter, r *http.Request) {
+	eidStr := chi.URLParam(r, "id")
+	eid, _ := strconv.ParseInt(eidStr, 10, 64)
+	var node model.Node
+	if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
+		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
+		return
+	}
+	if node.IsAgentless || strings.EqualFold(node.Protocol, "socks") || strings.EqualFold(node.Protocol, "socks5") {
+		RespondJSON(w, http.StatusBadRequest, map[string]any{"code": 40001, "error": "AGENTLESS_NO_VERIFY", "message": "agentless endpoint does not require verification"})
+		return
+	}
+	now := time.Now().UTC()
+	_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+		Set("verification_status = ?", model.EndpointVerificationPending).
+		Where("id = ?", eid).Exec(r.Context())
+	var bindings []*model.EndpointAgentBinding
+	_ = db.DB.NewSelect().Model(&bindings).Where("endpoint_id = ?", eid).Scan(r.Context())
+	claims := []map[string]any{}
+	for _, b := range bindings {
+		plain := newBindingClaimToken()
+		hash := bindingClaimHash(plain)
+		exp := now.Add(bindingClaimTokenTTL)
+		_, _ = db.DB.NewUpdate().Model(b).
+			Set("verification_status = ?", model.VerificationStatusVerifying).
+			Set("claim_token_hash = ?", hash).
+			Set("claim_token_expires_at = ?", exp).
+			Set("last_verify_error = NULL").
+			Where("endpoint_id = ? AND agent_node_id = ?", b.EndpointID, b.AgentNodeID).Exec(r.Context())
+		claims = append(claims, map[string]any{"agent_id": b.AgentNodeID, "claim_token": plain, "expires_at": exp})
+	}
+	RespondJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": map[string]any{"endpoint_id": eid, "verification_status": model.EndpointVerificationPending, "claims": claims}})
 }

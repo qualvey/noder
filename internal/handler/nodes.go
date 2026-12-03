@@ -83,6 +83,21 @@ func CreateNode(w http.ResponseWriter, r *http.Request) {
 	if _, ok := body["is_active"]; !ok {
 		body["is_active"] = true
 	}
+	if _, ok := body["network_mode"]; !ok {
+		body["network_mode"] = "direct"
+	}
+	// verification_status: agentless or socks goes verified, otherwise pending verification intent
+	isAgentlessVal := false
+	if v, ok := body["is_agentless"].(bool); ok {
+		isAgentlessVal = v
+	}
+	if _, ok := body["verification_status"]; !ok {
+		if isAgentlessVal || proto == "socks5" {
+			body["verification_status"] = "verified"
+		} else {
+			body["verification_status"] = "pending"
+		}
+	}
 
 	if err := contract.ValidateNodeContract(body, proto, true); err != nil {
 		HandleAPIError(w, err)

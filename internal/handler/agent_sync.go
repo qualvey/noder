@@ -28,6 +28,7 @@ func RegisterAgentRoutes(r chi.Router) {
 		r.Post("/deployments/report", AgentReportDeployments)
 		r.Post("/traffic/report", AgentReportTraffic)
 		r.Post("/state/sync", AgentSyncState)
+		r.Post("/bindings/claim", AgentClaimBinding)
 	})
 	RegisterAgentInstallRoutes(r)
 }
@@ -48,6 +49,10 @@ type agentHeartbeatReq struct {
 		EndpointID int64  `json:"endpoint_id"`
 		InboundTag string `json:"inbound_tag"`
 		Ready      bool   `json:"ready"`
+		ClaimToken string `json:"claim_token"`
+		ListenAddr string `json:"listen_addr"`
+		ListenPort *int   `json:"listen_port"`
+		ConfigHash string `json:"config_hash"`
 	} `json:"endpoints"`
 }
 
@@ -110,18 +115,61 @@ func AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		respondAgentErr(w, http.StatusInternalServerError, "ERR_INTERNAL", "failed to update heartbeat")
 		return
 	}
-	// Update last_sync_at on bound endpoints and auto-project endpoints if ready.
+	// Update last_sync_at on bound endpoints and handle verification via claim_token
 	for _, ep := range req.Endpoints {
 		if ep.InboundTag == "" && ep.EndpointID <= 0 {
 			continue
 		}
 		if ep.EndpointID > 0 {
 			if ep.Ready {
-				_, _ = db.DB.NewUpdate().Model((*model.EndpointAgentBinding)(nil)).
-					Set("last_sync_at = ?", now).
-					Set("last_error = NULL").
-					Where("agent_node_id = ? AND endpoint_id = ?", agent.ID, ep.EndpointID).
-					Exec(r.Context())
+				// Attempt verification if claim_token provided and binding is pending
+				if ep.ClaimToken != "" {
+					var binding model.EndpointAgentBinding
+					if err := db.DB.NewSelect().Model(&binding).Where("agent_node_id = ? AND endpoint_id = ?", agent.ID, ep.EndpointID).Scan(r.Context()); err == nil {
+						if binding.VerificationStatus == model.VerificationStatusPending || binding.VerificationStatus == model.VerificationStatusVerifying {
+							var node model.Node
+							if err := db.DB.NewSelect().Model(&node).Where("id = ?", ep.EndpointID).Scan(r.Context()); err == nil {
+								lp := 0
+								if ep.ListenPort != nil {
+									lp = *ep.ListenPort
+								}
+								ok, errMsg := verifyBindingClaim(r.Context(), &binding, &node, ep.ClaimToken, ep.InboundTag, ep.ListenAddr, lp, ep.ConfigHash)
+								if ok {
+									_, _ = db.DB.NewUpdate().Model(&binding).
+										Set("verification_status = ?", model.VerificationStatusActive).
+										Set("verified_at = ?", now).
+										Set("verified_by = ?", agent.ID).
+										Set("last_verify_error = NULL").
+										Set("claim_token_hash = NULL").
+										Set("last_sync_at = ?", now).
+										Set("last_error = NULL").
+										Where("agent_node_id = ? AND endpoint_id = ?", agent.ID, ep.EndpointID).Exec(r.Context())
+									_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+										Set("verification_status = ?", model.EndpointVerificationVerified).
+										Set("last_verified_at = ?", now).
+										Where("id = ?", ep.EndpointID).Exec(r.Context())
+								} else {
+									_, _ = db.DB.NewUpdate().Model(&binding).
+										Set("verification_status = ?", model.VerificationStatusRejected).
+										Set("last_verify_error = ?", errMsg).
+										Where("agent_node_id = ? AND endpoint_id = ?", agent.ID, ep.EndpointID).Exec(r.Context())
+								}
+							}
+						} else {
+							_, _ = db.DB.NewUpdate().Model((*model.EndpointAgentBinding)(nil)).
+								Set("last_sync_at = ?", now).
+								Set("last_error = NULL").
+								Where("agent_node_id = ? AND endpoint_id = ?", agent.ID, ep.EndpointID).
+								Exec(r.Context())
+						}
+					}
+				} else {
+					_, _ = db.DB.NewUpdate().Model((*model.EndpointAgentBinding)(nil)).
+						Set("last_sync_at = ?", now).
+						Set("last_error = NULL").
+						Where("agent_node_id = ? AND endpoint_id = ?", agent.ID, ep.EndpointID).
+						Exec(r.Context())
+				}
 			}
 			continue
 		}
@@ -257,20 +305,22 @@ func projectInboundToEndpoint(ctx context.Context, agent *model.AgentNode, inbou
 	} else {
 		tagStr := inboundTag
 		newNode := &model.Node{
-			Tag:           inboundTag,
-			InboundTag:    &tagStr,
-			NodeName:      inboundTag,
-			Protocol:      proto,
-			ServerAddress: serverAddr,
-			ServerPort:    port,
-			Security:      security,
-			TransportType: transport,
-			SNI:           sni,
-			PublicKey:     pubKey,
-			ShortID:       shortID,
-			IsActive:      true,
-			Status:        "active",
-			IsAgentless:   false,
+			Tag:                inboundTag,
+			InboundTag:         &tagStr,
+			NodeName:           inboundTag,
+			Protocol:           proto,
+			ServerAddress:      serverAddr,
+			ServerPort:         port,
+			Security:           security,
+			TransportType:      transport,
+			SNI:                sni,
+			PublicKey:          pubKey,
+			ShortID:            shortID,
+			IsActive:           true,
+			Status:             "active",
+			IsAgentless:        false,
+			NetworkMode:        "direct",
+			VerificationStatus: model.EndpointVerificationPending,
 		}
 		if _, err := db.DB.NewInsert().Model(newNode).Exec(ctx); err != nil {
 			logger.WarnContext(ctx, "failed to insert projected node", "inbound_tag", inboundTag, "err", err)
@@ -283,19 +333,33 @@ func projectInboundToEndpoint(ctx context.Context, agent *model.AgentNode, inbou
 		Where("endpoint_id = ? AND agent_node_id = ?", endpointID, agent.ID).
 		Exists(ctx)
 	if exists {
-		_, _ = db.DB.NewUpdate().Model((*model.EndpointAgentBinding)(nil)).
-			Set("status = 'active'").
-			Set("last_sync_at = ?", now).
-			Set("last_error = NULL").
-			Where("endpoint_id = ? AND agent_node_id = ?", endpointID, agent.ID).
-			Exec(ctx)
+		// keep verification pending if not yet verified, otherwise keep active
+		var existingBinding model.EndpointAgentBinding
+		_ = db.DB.NewSelect().Model(&existingBinding).Where("endpoint_id = ? AND agent_node_id = ?", endpointID, agent.ID).Scan(ctx)
+		if isBindingVerified(&existingBinding) {
+			_, _ = db.DB.NewUpdate().Model((*model.EndpointAgentBinding)(nil)).
+				Set("status = 'active'").
+				Set("last_sync_at = ?", now).
+				Set("last_error = NULL").
+				Where("endpoint_id = ? AND agent_node_id = ?", endpointID, agent.ID).
+				Exec(ctx)
+		} else {
+			_, _ = db.DB.NewUpdate().Model((*model.EndpointAgentBinding)(nil)).
+				Set("status = 'active'").
+				Set("verification_status = ?", model.VerificationStatusPending).
+				Set("last_sync_at = ?", now).
+				Set("last_error = NULL").
+				Where("endpoint_id = ? AND agent_node_id = ?", endpointID, agent.ID).
+				Exec(ctx)
+		}
 	} else {
 		binding := &model.EndpointAgentBinding{
-			EndpointID:  endpointID,
-			AgentNodeID: agent.ID,
-			Status:      "active",
-			LastSyncAt:  &now,
-			CreatedAt:   now,
+			EndpointID:         endpointID,
+			AgentNodeID:        agent.ID,
+			Status:             "active",
+			VerificationStatus: model.VerificationStatusPending,
+			LastSyncAt:         &now,
+			CreatedAt:          now,
 		}
 		_, _ = db.DB.NewInsert().Model(binding).Exec(ctx)
 	}
@@ -1323,6 +1387,73 @@ func AgentSyncState(w http.ResponseWriter, r *http.Request) {
 			"server_time":   now.Format(time.RFC3339),
 		},
 	})
+}
+
+func AgentClaimBinding(w http.ResponseWriter, r *http.Request) {
+	agent := AgentNodeFromContext(r.Context())
+	if agent == nil {
+		respondAgentErr(w, http.StatusUnauthorized, "ERR_INVALID_TOKEN", "unauthorized")
+		return
+	}
+	var req struct {
+		EndpointID int64  `json:"endpoint_id"`
+		ClaimToken string `json:"claim_token"`
+		InboundTag string `json:"inbound_tag"`
+		ListenAddr string `json:"listen_addr"`
+		ListenPort *int   `json:"listen_port"`
+		ConfigHash string `json:"config_hash"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondAgentErr(w, http.StatusBadRequest, "ERR_BAD_REQUEST", "invalid JSON body")
+		return
+	}
+	if req.EndpointID <= 0 {
+		respondAgentErr(w, http.StatusBadRequest, "ERR_BAD_REQUEST", "endpoint_id is required")
+		return
+	}
+	if strings.TrimSpace(req.ClaimToken) == "" {
+		respondAgentErr(w, http.StatusBadRequest, "ERR_BAD_REQUEST", "claim_token is required")
+		return
+	}
+	var binding model.EndpointAgentBinding
+	if err := db.DB.NewSelect().Model(&binding).Where("endpoint_id = ? AND agent_node_id = ?", req.EndpointID, agent.ID).Scan(r.Context()); err != nil {
+		respondAgentErr(w, http.StatusNotFound, "ERR_NOT_FOUND", "binding not found")
+		return
+	}
+	var node model.Node
+	if err := db.DB.NewSelect().Model(&node).Where("id = ?", req.EndpointID).Scan(r.Context()); err != nil {
+		respondAgentErr(w, http.StatusNotFound, "ERR_NOT_FOUND", "endpoint not found")
+		return
+	}
+	lp := 0
+	if req.ListenPort != nil {
+		lp = *req.ListenPort
+	}
+	ok, errMsg := verifyBindingClaim(r.Context(), &binding, &node, req.ClaimToken, req.InboundTag, req.ListenAddr, lp, req.ConfigHash)
+	now := time.Now().UTC()
+	if !ok {
+		_, _ = db.DB.NewUpdate().Model(&binding).
+			Set("verification_status = ?", model.VerificationStatusRejected).
+			Set("last_verify_error = ?", errMsg).
+			Where("endpoint_id = ? AND agent_node_id = ?", req.EndpointID, agent.ID).Exec(r.Context())
+		respondAgentErr(w, http.StatusBadRequest, "ERR_VERIFICATION_FAILED", errMsg)
+		return
+	}
+	_, _ = db.DB.NewUpdate().Model(&binding).
+		Set("verification_status = ?", model.VerificationStatusActive).
+		Set("verified_at = ?", now).
+		Set("verified_by = ?", agent.ID).
+		Set("last_verify_error = NULL").
+		Set("claim_token_hash = NULL").
+		Set("last_sync_at = ?", now).
+		Where("endpoint_id = ? AND agent_node_id = ?", req.EndpointID, agent.ID).Exec(r.Context())
+	_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+		Set("verification_status = ?", model.EndpointVerificationVerified).
+		Set("last_verified_at = ?", now).
+		Where("id = ?", req.EndpointID).Exec(r.Context())
+	RespondServiceJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": map[string]any{
+		"endpoint_id": req.EndpointID, "verification_status": model.VerificationStatusActive, "verified_at": now,
+	}})
 }
 
 func respondAgentErr(w http.ResponseWriter, status int, errCode, msg string) {

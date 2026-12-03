@@ -340,7 +340,60 @@ func CreateDBAndTables(ctx context.Context) error {
 	_, _ = DB.ExecContext(ctx, "UPDATE access_grants SET status = 'exhausted' WHERE status = 'traffic_exhausted'")
 	_, _ = DB.ExecContext(ctx, "UPDATE access_grants SET status = 'revoked' WHERE status IN ('disabled','activation_failed')")
 
+	// Endpoint-Agent 绑定验证（2026-12-02）：区分 advertised 与 listen，意图标→验证后置
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN network_mode VARCHAR NOT NULL DEFAULT 'direct'")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN advertised_address VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN advertised_port INTEGER")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN listen_address VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN listen_port INTEGER")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN verification_status VARCHAR NOT NULL DEFAULT 'verified'")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN last_verified_at TIMESTAMP")
+	_, _ = DB.ExecContext(ctx, "UPDATE node SET network_mode='direct' WHERE network_mode IS NULL OR network_mode=''")
+	_, _ = DB.ExecContext(ctx, "UPDATE node SET verification_status='verified' WHERE verification_status IS NULL OR verification_status=''")
+	// agentless endpoints remain verified; pending intended only for newly created non-agentless via hardened path
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN verification_status VARCHAR NOT NULL DEFAULT 'active'")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN claim_token_hash VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN claim_token_expires_at TIMESTAMP")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN verified_at TIMESTAMP")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN verified_by VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN last_verify_error TEXT")
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoint_agent_bindings SET verification_status='active' WHERE verification_status IS NULL OR verification_status=''")
+	// legacy migration: mark existing active bindings as legacy, and corresponding nodes as legacy for observability
+	// legacy is considered verified for delivery (backward compat) but surfaces in UI as needing re-verification
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoint_agent_bindings SET verification_status='legacy' WHERE verification_status='active' AND status='active' AND verified_at IS NULL AND claim_token_hash IS NULL")
+	_, _ = DB.ExecContext(ctx, "UPDATE node SET verification_status='legacy' WHERE verification_status='verified' AND is_agentless = false AND id IN (SELECT endpoint_id FROM endpoint_agent_bindings WHERE verification_status='legacy')")
+	// handle SQLite boolean 0/1 vs false
+	_, _ = DB.ExecContext(ctx, "UPDATE node SET verification_status='legacy' WHERE verification_status='verified' AND (is_agentless = 0) AND id IN (SELECT endpoint_id FROM endpoint_agent_bindings WHERE verification_status='legacy')")
+	// background bulk verification: legacy bindings with recent heartbeat ready auto-promote to verified
+	verifyLegacyBindings(ctx)
+	// expiry: legacy bindings older than 7 days without heartbeat downgrade to pending (configurable, keep pending for manual verify)
+	// we keep legacy effective but log warning for ops; no auto-downgrade yet to avoid breaking prod without explicit flag
+
 	return nil
+}
+
+func verifyLegacyBindings(ctx context.Context) {
+	// auto-promote legacy bindings if agent has recent heartbeat (90s) and xray online
+	cutoff := time.Now().Add(-90 * time.Second)
+	var legacy []*model.EndpointAgentBinding
+	if err := DB.NewSelect().Model(&legacy).Where("verification_status = ?", "legacy").Scan(ctx); err != nil {
+		return
+	}
+	for _, b := range legacy {
+		var agent model.AgentNode
+		if err := DB.NewSelect().Model(&agent).Where("id = ?", b.AgentNodeID).Scan(ctx); err != nil {
+			continue
+		}
+		if agent.LastHeartbeatAt == nil || agent.LastHeartbeatAt.Before(cutoff) {
+			continue
+		}
+		if agent.XrayStatus != "online" || agent.XrayUpdatedAt == nil || agent.XrayUpdatedAt.Before(cutoff) {
+			continue
+		}
+		now := time.Now().UTC()
+		_, _ = DB.NewUpdate().Model(b).Set("verification_status = ?", "active").Set("verified_at = ?", now).Set("verified_by = ?", agent.ID).Where("endpoint_id = ? AND agent_node_id = ?", b.EndpointID, b.AgentNodeID).Exec(ctx)
+		_, _ = DB.ExecContext(ctx, "UPDATE node SET verification_status='verified', last_verified_at = ? WHERE id = ? AND verification_status='legacy'", now, b.EndpointID)
+	}
 }
 
 func randomHex(bytesLen int) string {

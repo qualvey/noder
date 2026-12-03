@@ -14,15 +14,18 @@ type serviceEndpointAgent struct {
 }
 
 type serviceEndpointResponse struct {
-	ID           int64                  `json:"id"`
-	Tag          string                 `json:"tag"`
-	NodeName     string                 `json:"node_name"`
-	Protocol     string                 `json:"protocol"`
-	IsActive     bool                   `json:"is_active"`
-	Status       string                 `json:"status"`
-	IsAgentless  bool                   `json:"is_agentless"`
-	BindingCount int                    `json:"binding_count"`
-	BoundAgents  []serviceEndpointAgent `json:"bound_agents"`
+	ID                 int64                  `json:"id"`
+	Tag                string                 `json:"tag"`
+	NodeName           string                 `json:"node_name"`
+	Protocol           string                 `json:"protocol"`
+	IsActive           bool                   `json:"is_active"`
+	Status             string                 `json:"status"`
+	IsAgentless        bool                   `json:"is_agentless"`
+	VerificationStatus string                 `json:"verification_status"`
+	NetworkMode        string                 `json:"network_mode"`
+	IsVerified         bool                   `json:"is_verified"`
+	BindingCount       int                    `json:"binding_count"`
+	BoundAgents        []serviceEndpointAgent `json:"bound_agents"`
 }
 
 type serviceEndpointBindingRow struct {
@@ -53,6 +56,7 @@ func ListServiceEndpoints(w http.ResponseWriter, r *http.Request) {
 		ColumnExpr("a.name AS agent_name").
 		ColumnExpr("a.status AS agent_status").
 		Where("b.status = ?", "active").
+		Where("(b.verification_status IN (?, ?, ?) OR b.verification_status IS NULL OR b.verification_status = '')", "active", "verified", "legacy").
 		OrderExpr("b.endpoint_id ASC, a.id ASC").
 		Scan(r.Context(), &bindings); err != nil {
 		RespondServiceError(w, http.StatusInternalServerError, "failed to list endpoint bindings")
@@ -77,16 +81,23 @@ func ListServiceEndpoints(w http.ResponseWriter, r *http.Request) {
 		if agents == nil {
 			agents = make([]serviceEndpointAgent, 0)
 		}
+		vs := node.VerificationStatus
+		if vs == "" {
+			vs = "verified"
+		}
 		endpoints = append(endpoints, serviceEndpointResponse{
-			ID:           node.ID,
-			Tag:          node.Tag,
-			NodeName:     node.NodeName,
-			Protocol:     node.Protocol,
-			IsActive:     node.IsActive,
-			Status:       node.Status,
-			IsAgentless:  node.IsAgentless,
-			BindingCount: len(agents),
-			BoundAgents:  agents,
+			ID:                 node.ID,
+			Tag:                node.Tag,
+			NodeName:           node.NodeName,
+			Protocol:           node.Protocol,
+			IsActive:           node.IsActive,
+			Status:             node.Status,
+			IsAgentless:        node.IsAgentless,
+			VerificationStatus: vs,
+			NetworkMode:        node.NetworkMode,
+			IsVerified:         isEndpointVerified(&node),
+			BindingCount:       len(agents),
+			BoundAgents:        agents,
 		})
 	}
 

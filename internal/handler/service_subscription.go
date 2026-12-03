@@ -40,12 +40,20 @@ type revokeReq struct {
 
 func isAgentOnlineForEndpoint(ctx context.Context, endpointID int64) bool {
 	// 就绪语义（决定3：阻塞）：连接心跳 90s 内 && xray_status=online && xray_updated_at 90s 内。
-	// xray unknown/缺失按离线处理。
+	// 同时要求绑定已验证、endpoint 已验证（agentless 除外）。
 	cutoff := time.Now().UTC().Add(-90 * time.Second)
+	// endpoint verification gate
+	var ep model.Node
+	if err := db.DB.NewSelect().Model(&ep).Where("id = ?", endpointID).Scan(ctx); err == nil {
+		if !isEndpointVerified(&ep) {
+			return false
+		}
+	}
 	exists, err := db.DB.NewSelect().
 		TableExpr("endpoint_agent_bindings AS b").
 		Join("JOIN agent_nodes AS a ON a.id = b.agent_node_id").
 		Where("b.endpoint_id = ? AND b.status = ?", endpointID, "active").
+		Where("(b.verification_status IN (?, ?, ?) OR b.verification_status IS NULL OR b.verification_status = '')", model.VerificationStatusActive, model.VerificationStatusVerified, model.VerificationStatusLegacy).
 		Where("a.status != ?", "disabled").
 		Where("a.last_heartbeat_at > ?", cutoff).
 		Where("a.xray_status = ?", "online").
@@ -146,11 +154,21 @@ func createDesiredDeployments(ctx context.Context, credentialID string, endpoint
 			"endpoint_id", endpointID, "desired", desired, "credential_id", credentialID, "error", err)
 		return 0
 	}
-	if len(bindings) == 0 {
-		logger.WarnContext(ctx, "createDesiredDeployments: no active bindings",
+	// filter verified bindings (agentless bypass handled by caller)
+	verified := make([]*model.EndpointAgentBinding, 0, len(bindings))
+	for _, b := range bindings {
+		if isBindingVerified(b) {
+			verified = append(verified, b)
+		}
+	}
+	// if endpoint is agentless, allow all (caller already checks); keep verified nonempty? for agentless provision instant already handled
+	if len(verified) == 0 {
+		// check if endpoint is agentless -> caller will not use this path; log and return 0 to trigger NO_AGENT_BINDING
+		logger.WarnContext(ctx, "createDesiredDeployments: no verified active bindings",
 			"endpoint_id", endpointID, "desired", desired, "credential_id", credentialID)
 		return 0
 	}
+	bindings = verified
 	rev := nextRevision()
 	agentIDs := make([]string, 0, len(bindings))
 	for _, b := range bindings {
@@ -181,7 +199,9 @@ func activeAgentNodeIDs(ctx context.Context, endpointID int64) []string {
 	}
 	ids := make([]string, 0, len(bindings))
 	for _, b := range bindings {
-		ids = append(ids, b.AgentNodeID)
+		if isBindingVerified(b) {
+			ids = append(ids, b.AgentNodeID)
+		}
 	}
 	return ids
 }
