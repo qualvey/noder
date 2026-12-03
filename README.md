@@ -11,9 +11,16 @@ Compose 会先启动 PostgreSQL，再用一次性 `migrate` 服务把现有的
 ```bash
 cp .env.example .env
 # 编辑 .env，至少修改 POSTGRES_PASSWORD 和管理员密钥
+# 网关模式：noder-web 只加入 proxy 外部网络，不 publish 端口到宿主机。
+# 首次启动前确保外部网络已存在：docker network create proxy
 docker compose up -d --build
 docker compose logs -f noder migrate
 ```
+
+> 本地直调：Compose 默认不再映射 `8000` 到宿主机（避免与同机
+> `project2-web:8000` 等业务冲突，所有流量经 Caddy）。本机调试可临时
+> `docker compose run --rm -p 127.0.0.1:8000:8000 noder`，或经 Caddy
+> `reverse_proxy noder-web:8000` 访问。
 
 ### 生产环境：使用 GitHub Actions 发布的镜像
 
@@ -28,6 +35,9 @@ sudo mkdir -p /opt/noder
 sudo cp compose.prod.yaml /opt/noder/compose.prod.yaml
 # 在 /opt/noder/.env 中填写 PostgreSQL 密码及现有服务 Token
 sudo chmod 600 /opt/noder/.env
+# 网关模式：noder-web 通过外部 proxy 网络被 Caddy 反代，
+# Caddy 侧示例：reverse_proxy noder-web:8000
+sudo docker network create proxy 2>/dev/null || true
 
 sudo systemctl stop noder
 sudo systemctl disable noder

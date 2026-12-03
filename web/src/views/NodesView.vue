@@ -136,6 +136,22 @@ function bulkDelete(e: MouseEvent) {
   })
 }
 
+function verificationLabel(node: Node): string {
+  const s = node.verification_status || 'verified'
+  if (s === 'pending') return '待验证'
+  if (s === 'legacy') return 'legacy'
+  if (s === 'rejected') return '验证失败'
+  if (s === 'verified' || s === 'active') return '已验证'
+  return s
+}
+function verificationBadgeClass(node: Node): string {
+  const s = node.verification_status || 'verified'
+  if (s === 'pending' || s === 'legacy') return 'border-amber-500/40 text-amber-400 bg-amber-500/10'
+  if (s === 'rejected') return 'border-red-500/40 text-red-400 bg-red-500/10'
+  if (s === 'verified' || s === 'active') return 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10'
+  return 'border-slate-500/30 text-slate-400'
+}
+
 // 离开动画钩子：记录元素离开瞬间的绝对几何尺寸与位移，保证兄弟卡片丝滑重排 (FLIP)
 function onBeforeLeave(el: Element) {
   const htmlEl = el as HTMLElement
@@ -214,11 +230,25 @@ onMounted(() => fetchNodes())
             <div class="node-title">{{ node.tag || node.node_name }}</div>
           </div>
           <span class="badge" :class="`badge-${node.protocol}`">{{ node.protocol?.toUpperCase() || '' }}</span>
+          <span v-if="!node.is_agentless" class="badge text-xs px-2 py-0.5 rounded-full border" :class="verificationBadgeClass(node)" :title="(node as any).last_verify_error || node.verification_status || ''">{{ verificationLabel(node) }}</span>
+          <span v-if="node.network_mode && node.network_mode !== 'direct'" class="badge text-xs px-1.5 py-px rounded bg-slate-600/30">{{ node.network_mode }}</span>
         </div>
         <div class="node-details">
           <div v-if="node.is_agentless" class="detail-row">
             <span>模式</span>
             <span class="value agentless-value">🛠️ 免 Agent / 手工</span>
+          </div>
+          <div v-if="!node.is_agentless && node.verification_status === 'pending'" class="detail-row">
+            <span>验证</span>
+            <span class="value text-amber-500">待验证 · 等待 Agent claim</span>
+          </div>
+          <div v-else-if="!node.is_agentless && node.verification_status === 'legacy'" class="detail-row">
+            <span>验证</span>
+            <span class="value text-amber-400">legacy · 需重新验证</span>
+          </div>
+          <div v-else-if="!node.is_agentless && node.verification_status === 'rejected'" class="detail-row">
+            <span>验证</span>
+            <span class="value text-red-400" :title="(node as any).last_verify_error || ''">验证失败</span>
           </div>
           <div class="detail-row">
             <span>{{ t('nodes.form.serverAddress') }}</span>

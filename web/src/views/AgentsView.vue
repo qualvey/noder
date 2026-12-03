@@ -26,6 +26,8 @@ const bindings = ref<AgentBinding[]>([])
 const bindingLoading = ref(false)
 const showBindingModal = ref(false)
 const selectedNodes = ref<Set<number>>(new Set())
+const bindingClaims = ref<{ endpoint_id: number; verification_status: string; claim_token?: string; claim_token_expires_at?: string }[]>([])
+const bindingSaving = ref(false)
 
 // deployments
 const deploymentAgent = ref<Agent | null>(null)
@@ -153,10 +155,24 @@ async function removeAgent(a: Agent, el: Element) {
   })
 }
 
+function bindingForEndpoint(endpointId: number): AgentBinding | undefined {
+  return bindings.value.find(b => b.endpoint_id === endpointId)
+}
+function verificationBadgeForBinding(b?: AgentBinding): string {
+  if (!b || !b.verification_status) return 'verified'
+  return b.verification_status
+}
+function verificationBadgeClassForBinding(s: string): string {
+  if (s === 'pending' || s === 'verifying' || s === 'legacy') return 'border-amber-500/40 text-amber-400 bg-amber-500/10'
+  if (s === 'rejected' || s === 'expired') return 'border-red-500/40 text-red-400 bg-red-500/10'
+  return 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10'
+}
+
 async function openBindings(a: Agent) {
   bindingAgent.value = a
   showBindingModal.value = true
   bindingLoading.value = true
+  bindingClaims.value = []
   try {
     bindings.value = await api.agents.listBindings(a.id)
     selectedNodes.value = new Set(bindings.value.map(b => b.endpoint_id))
@@ -172,6 +188,7 @@ function toggleNodeSelect(id: number) {
 
 async function saveBindings() {
   if (!bindingAgent.value) return
+  bindingSaving.value = true
   const current = new Set(bindings.value.map(b => b.endpoint_id))
   const desired = selectedNodes.value
   const toAdd: number[] = []
@@ -179,11 +196,36 @@ async function saveBindings() {
   for (const id of desired) if (!current.has(id)) toAdd.push(id)
   for (const id of current) if (!desired.has(id)) toRemove.push(id)
   try {
-    if (toAdd.length) await api.agents.addBindings(bindingAgent.value.id, { endpoint_ids: toAdd })
+    if (toAdd.length) {
+      const res = await api.agents.addBindingsWithClaims(bindingAgent.value.id, { endpoint_ids: toAdd })
+      const claims = (res as unknown as { claims?: typeof bindingClaims.value }).claims ?? []
+      bindingClaims.value = claims.filter(c => c.claim_token)
+      if (bindingClaims.value.length) {
+        toast?.(`已生成 ${bindingClaims.value.length} 个 claim_token，请复制并等待 Agent 验证`, 'info')
+      }
+    }
     for (const eid of toRemove) await api.agents.removeBinding(bindingAgent.value.id, eid)
-    toast?.(t('agents.bindingsUpdated'), 'info')
-    showBindingModal.value = false
+    if (!bindingClaims.value.length) {
+      toast?.(t('agents.bindingsUpdated'), 'info')
+      showBindingModal.value = false
+    } else {
+      // refresh bindings list to show pending status
+      bindings.value = await api.agents.listBindings(bindingAgent.value.id)
+    }
     await fetchAgents(true)
+  } catch (e) { toast?.((e as Error).message, 'error') } finally { bindingSaving.value = false }
+}
+
+async function reverifyBinding(endpointId: number) {
+  if (!bindingAgent.value) return
+  try {
+    const res = await api.agents.verifyBinding(bindingAgent.value.id, endpointId)
+    const token = (res as unknown as { claim_token?: string }).claim_token ?? (res as unknown as { data?: { claim_token?: string } }).data?.claim_token
+    if (token) {
+      bindingClaims.value = [{ endpoint_id: endpointId, verification_status: 'verifying', claim_token: token }]
+      toast?.('已重新签发 claim_token，等待 Agent 验证', 'info')
+    }
+    bindings.value = await api.agents.listBindings(bindingAgent.value.id)
   } catch (e) { toast?.((e as Error).message, 'error') }
 }
 
@@ -430,6 +472,15 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
       <div class="p-4 px-5">
         <div v-if="bindingLoading" class="text-center p-5 text-muted">{{ t('agents.bindLoading') }}</div>
         <div v-else>
+          <div v-if="bindingClaims.length" class="mb-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
+            <div class="text-sm font-semibold text-amber-400 mb-2">待验证绑定 · claim_token 仅显示一次</div>
+            <div v-for="c in bindingClaims" :key="c.endpoint_id" class="flex items-center gap-2 mb-1.5 text-xs">
+              <span class="text-muted">#{{ c.endpoint_id }}</span>
+              <code class="flex-1 p-1.5 bg-[var(--bg-input)] rounded font-mono break-all">{{ c.claim_token }}</code>
+              <button class="btn btn-secondary btn-sm" @click="copyToken(c.claim_token || '')">复制</button>
+            </div>
+            <div class="text-xs text-muted mt-1">等待 Agent 使用 claim_token 完成验证，过期 {{ 30 }} 分钟</div>
+          </div>
           <div v-if="!nodes.length" class="text-muted text-[0.78rem]">{{ t('agents.bindEmpty') }}</div>
           <div v-else class="flex flex-col gap-2 max-h-[380px] overflow-auto border border-glass rounded-lg p-2.5">
             <label
@@ -440,15 +491,21 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
             >
               <input type="checkbox" :checked="selectedNodes.has(n.id)" @change="toggleNodeSelect(n.id)" />
               <div class="flex-1">
-                <div class="font-semibold text-[0.85rem]">{{ n.tag || n.node_name }} <span class="text-[0.7rem] px-1.5 py-px rounded bg-primary/15 text-blue-300">{{ n.protocol }}</span></div>
+                <div class="font-semibold text-[0.85rem]">{{ n.tag || n.node_name }} <span class="text-[0.7rem] px-1.5 py-px rounded bg-primary/15 text-blue-300">{{ n.protocol }}</span>
+                  <span v-if="bindingForEndpoint(n.id)" class="ml-2 text-[0.68rem] px-1.5 py-px rounded-full border" :class="verificationBadgeClassForBinding(verificationBadgeForBinding(bindingForEndpoint(n.id)))">{{ verificationBadgeForBinding(bindingForEndpoint(n.id)) }}</span>
+                </div>
                 <div class="text-muted text-[0.78rem]">{{ n.server_address }}:{{ n.server_port }} <span v-if="n.is_agentless" class="text-amber-500">{{ t('agents.agentless') }}</span></div>
+                <div v-if="bindingForEndpoint(n.id)?.last_verify_error" class="text-red-400 text-[0.72rem] truncate max-w-[360px]" :title="bindingForEndpoint(n.id)?.last_verify_error || ''">验证失败: {{ bindingForEndpoint(n.id)?.last_verify_error }}</div>
               </div>
-              <span v-if="selectedNodes.has(n.id)" class="text-primary text-[0.8rem]">{{ t('agents.bound') }}</span>
+              <span v-if="selectedNodes.has(n.id)" class="text-primary text-[0.8rem] flex items-center gap-1">
+                {{ t('agents.bound') }}
+                <button v-if="bindingForEndpoint(n.id) && (bindingForEndpoint(n.id)?.verification_status === 'pending' || bindingForEndpoint(n.id)?.verification_status === 'rejected' || bindingForEndpoint(n.id)?.verification_status === 'legacy')" class="btn btn-secondary btn-sm ml-1" @click.prevent="reverifyBinding(n.id)">重新验证</button>
+              </span>
             </label>
           </div>
           <div class="flex justify-end gap-2 mt-4">
             <button class="btn btn-secondary" @click="showBindingModal=false">{{ t('agents.cancel') }}</button>
-            <button class="btn btn-primary" @click="saveBindings">{{ t('agents.saveBindings') }}</button>
+            <button class="btn btn-primary" :disabled="bindingSaving" @click="saveBindings">{{ bindingSaving ? '保存中...' : t('agents.saveBindings') }}</button>
           </div>
         </div>
       </div>

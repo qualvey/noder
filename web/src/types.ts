@@ -23,6 +23,13 @@ export interface Node {
   flow?: string | null
   congestion_control?: string | null
   remark?: string | null
+  network_mode?: 'direct' | 'nat' | 'proxy' | 'load_balancer' | string | null
+  advertised_address?: string | null
+  advertised_port?: number | null
+  listen_address?: string | null
+  listen_port?: number | null
+  verification_status?: 'pending' | 'verified' | 'rejected' | 'legacy' | string | null
+  last_verified_at?: string | null
 }
 
 export interface Agent {
@@ -48,8 +55,13 @@ export interface AgentBinding {
   protocol: string
   is_active: boolean
   status: string
+  verification_status?: string | null
+  verified_at?: string | null
   last_sync_at?: string | null
   last_error?: string | null
+  last_verify_error?: string | null
+  claim_token?: string | null
+  claim_token_expires_at?: string | null
 }
 
 export interface AgentInstallToken {
@@ -76,8 +88,11 @@ export interface EndpointBinding {
   xray_updated_at?: string | null
   last_heartbeat_at?: string | null
   status: string
+  verification_status?: string | null
+  verified_at?: string | null
   last_sync_at?: string | null
   last_error?: string | null
+  last_verify_error?: string | null
 }
 
 export interface Endpoint {

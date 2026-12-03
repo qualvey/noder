@@ -103,8 +103,14 @@ export const api = {
     remove: (id: string, force?: boolean) => request<{ message: string }>(`/api/agents/${encodeURIComponent(id)}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
     rotateToken: (id: string) => request<{ id: string; control_token: string }>(`/api/agents/${encodeURIComponent(id)}/token/rotate`, { method: 'POST' }).then(r => (r as unknown as { data: { id: string; control_token: string } }).data ?? r as unknown as { id: string; control_token: string }),
     listBindings: (id: string) => request<import('./types').AgentBinding[]>(`/api/agents/${encodeURIComponent(id)}/bindings`).then(r => (r as unknown as { data: import('./types').AgentBinding[] }).data ?? r as unknown as import('./types').AgentBinding[]),
-    addBindings: (id: string, body: { endpoint_id?: number; endpoint_ids?: number[] }) => request<import('./types').AgentBinding[]>(`/api/agents/${encodeURIComponent(id)}/bindings`, { method: 'POST', body }).then(r => (r as unknown as { data: import('./types').AgentBinding[] }).data ?? r as unknown as import('./types').AgentBinding[]),
+    addBindings: (id: string, body: { endpoint_id?: number; endpoint_ids?: number[] }) => request<{ data: import('./types').AgentBinding[]; claims?: { endpoint_id: number; verification_status: string; claim_token?: string; claim_token_expires_at?: string }[] }>(`/api/agents/${encodeURIComponent(id)}/bindings`, { method: 'POST', body }).then(r => (r as unknown as { data: import('./types').AgentBinding[]; claims?: { endpoint_id: number; verification_status: string; claim_token?: string }[] }).data ? (r as unknown as { data: import('./types').AgentBinding[] }).data : r as unknown as import('./types').AgentBinding[]),
+    addBindingsWithClaims: (id: string, body: { endpoint_id?: number; endpoint_ids?: number[] }) => request<{ data: import('./types').AgentBinding[]; claims?: { endpoint_id: number; verification_status: string; claim_token?: string; claim_token_expires_at?: string }[] }>(`/api/agents/${encodeURIComponent(id)}/bindings`, { method: 'POST', body }).then(r => {
+      const raw = r as unknown as { data: import('./types').AgentBinding[]; claims?: { endpoint_id: number; verification_status: string; claim_token?: string }[] }
+      return raw.claims ? raw as { data: import('./types').AgentBinding[]; claims: { endpoint_id: number; verification_status: string; claim_token?: string }[] } : { data: raw.data ?? r as unknown as import('./types').AgentBinding[], claims: [] as { endpoint_id: number; verification_status: string; claim_token?: string }[] }
+    }),
     removeBinding: (id: string, endpointId: number) => request<{ message: string }>(`/api/agents/${encodeURIComponent(id)}/bindings/${endpointId}`, { method: 'DELETE' }),
+    verifyBinding: (id: string, endpointId: number) => request<{ verification_status: string; claim_token: string; claim_token_expires_at: string }>(`/api/agents/${encodeURIComponent(id)}/bindings/${endpointId}/verify`, { method: 'POST' }).then(r => (r as unknown as { data: { verification_status: string; claim_token: string } }).data ?? r as unknown as { verification_status: string; claim_token: string }),
+    claimBinding: (id: string, endpointId: number, body: { claim_token: string; inbound_tag?: string; listen_addr?: string; listen_port?: number; config_hash?: string }) => request<{ verification_status: string }>(`/api/agents/${encodeURIComponent(id)}/bindings/${endpointId}/claim`, { method: 'POST', body }).then(r => (r as unknown as { data: { verification_status: string } }).data ?? r as unknown as { verification_status: string }),
     deployments: (id: string) => request<AgentDeploymentView[]>(`/api/agents/${encodeURIComponent(id)}/deployments`).then(r => (r as unknown as { data: AgentDeploymentView[] }).data ?? r as unknown as AgentDeploymentView[]),
     createInstallToken: (id: string, body: { ttl_seconds?: number; endpoints?: { endpoint_id: number; inbound_tag?: string }[]; base_url?: string; release_channel?: string; mode?: 'systemd' | 'binary' }) =>
       request<import('./types').AgentInstallToken>(`/api/agents/${encodeURIComponent(id)}/install-token`, { method: 'POST', body }).then(r => (r as unknown as { data: import('./types').AgentInstallToken }).data ?? r as unknown as import('./types').AgentInstallToken),
@@ -115,6 +121,8 @@ export const api = {
     list: (endpointId: number) => request<import('./types').EndpointBinding[]>(`/api/endpoints/${endpointId}/bindings`).then(r => (r as unknown as { data: import('./types').EndpointBinding[] }).data ?? r as unknown as import('./types').EndpointBinding[]),
     add: (endpointId: number, body: { agent_id?: string; agent_ids?: string[] }) => request<import('./types').EndpointBinding[]>(`/api/endpoints/${endpointId}/bindings`, { method: 'POST', body }).then(r => (r as unknown as { data: import('./types').EndpointBinding[] }).data ?? r as unknown as import('./types').EndpointBinding[]),
     remove: (endpointId: number, agentId: string) => request<{ message: string }>(`/api/endpoints/${endpointId}/bindings/${encodeURIComponent(agentId)}`, { method: 'DELETE' }),
+    verifyStatus: (endpointId: number) => request<{ endpoint_id: number; verification_status: string; network_mode: string; last_verified_at?: string | null; bindings: import('./types').EndpointBinding[] }>(`/api/endpoints/${endpointId}/verify`).then(r => (r as unknown as { data: { endpoint_id: number; verification_status: string } }).data ?? r as unknown as { endpoint_id: number; verification_status: string; network_mode: string; last_verified_at?: string | null; bindings: import('./types').EndpointBinding[] }),
+    triggerVerify: (endpointId: number) => request<{ endpoint_id: number; verification_status: string; claims: { agent_id: string; claim_token: string }[] }>(`/api/endpoints/${endpointId}/verify`, { method: 'POST' }).then(r => (r as unknown as { data: { endpoint_id: number; verification_status: string; claims: { agent_id: string; claim_token: string }[] } }).data ?? r as unknown as { endpoint_id: number; verification_status: string; claims: { agent_id: string; claim_token: string }[] }),
   },
   nodes: {
     list: () => request<Node[]>('/api/nodes'),
@@ -162,9 +170,9 @@ export const api = {
     createWithProgress: (
       fd: FormData,
       onProgress?: (percent: number, loaded: number, total: number) => void
-    ): Promise<DistFile> => {
-      return new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest()
+    ): Promise<DistFile> & { abort(): void; xhr: XMLHttpRequest } => {
+      const xhr = new XMLHttpRequest()
+      const promise = new Promise<DistFile>((resolve, reject) => {
         xhr.open('POST', apiBase() + '/api/files')
         xhr.setRequestHeader('X-Admin-Token', adminToken)
         // 大文件 + 服务端落盘/校验需要时间：10 分钟兜底，避免无限转圈。
@@ -213,7 +221,12 @@ export const api = {
         }
 
         xhr.send(fd)
-      })
+      }) as Promise<DistFile> & { abort(): void; xhr: XMLHttpRequest }
+      promise.abort = () => {
+        try { xhr.abort() } catch { /* ignore */ }
+      }
+      ;(promise as unknown as { xhr: XMLHttpRequest }).xhr = xhr
+      return promise
     },
     update: (id: number, body: Partial<DistFile>) => request<DistFile>(`/api/files/${id}`, { method: 'PUT', body }),
     remove: (id: number) => request<{ message: string }>(`/api/files/${id}`, { method: 'DELETE' }),

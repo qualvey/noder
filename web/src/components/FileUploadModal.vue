@@ -38,6 +38,7 @@ const isUploading = ref(false)
 const uploadProgress = ref(0)
 const uploadedBytes = ref(0)
 const totalBytes = ref(0)
+const abortUpload = ref<(() => void) | null>(null)
 
 const currentStep = computed(() => {
   const isText = form.value.type === 'text'
@@ -73,6 +74,14 @@ function handleFileSelected(file: File) {
 function clearSelectedFile() {
   selectedFile.value = null
   dropzones.value.forEach((d) => d?.clear())
+}
+
+function handleCancel() {
+  if (isUploading.value) {
+    abortUpload.value?.()
+  } else {
+    emit('update:open', false)
+  }
 }
 
 async function submitUpload() {
@@ -136,11 +145,13 @@ async function submitUpload() {
       fd.append('remark', form.value.remark.trim())
 
       if (hasFile) {
-        await api.files.createWithProgress(fd, (pct, loaded, total) => {
+        const p = api.files.createWithProgress(fd, (pct, loaded, total) => {
           uploadProgress.value = pct
           uploadedBytes.value = loaded
           totalBytes.value = total
         })
+        abortUpload.value = () => p.abort()
+        await p
       } else {
         await api.files.create(fd)
       }
@@ -150,15 +161,22 @@ async function submitUpload() {
     emit('update:open', false)
     emit('uploaded')
   } catch (e) {
-    toast?.((e as Error).message, 'error')
+    const msg = (e as Error).message
+    // 用户主动取消不按错误 toast，避免误导；给 info 提示即可
+    if (msg === '上传已取消') {
+      toast?.(msg, 'info')
+    } else {
+      toast?.(msg, 'error')
+    }
   } finally {
     isUploading.value = false
+    abortUpload.value = null
   }
 }
 </script>
 
 <template>
-  <div class="modal-overlay" :class="{ active: open }" @mousedown.self="!isUploading && (emit('update:open', false))">
+  <div class="modal-overlay" :class="{ active: open }" @mousedown.self="handleCancel">
     <div class="modal upload-modal">
       <div class="modal-header">
         <div class="header-left">
@@ -172,7 +190,7 @@ async function submitUpload() {
             <div class="modal-subtitle">{{ t('files.modal.subtitle') }}</div>
           </div>
         </div>
-        <button type="button" class="modal-close" :disabled="isUploading" @click="emit('update:open', false)">&times;</button>
+        <button type="button" class="modal-close" @click="handleCancel">&times;</button>
       </div>
 
       <UploadStepIndicator :current-step="currentStep" />
@@ -296,8 +314,8 @@ async function submitUpload() {
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary btn-cancel" :disabled="isUploading" @click="emit('update:open', false)">
-            {{ t('files.modal.cancelBtn') }}
+          <button type="button" class="btn btn-secondary btn-cancel" @click="handleCancel">
+            {{ isUploading ? t('common.cancel') : t('files.modal.cancelBtn') }}
           </button>
           <button type="submit" class="btn btn-primary btn-distribute" :disabled="isUploading">
             <span v-if="isUploading" class="btn-spinner"></span>

@@ -34,6 +34,7 @@ services:
 
   noder:
     image: ${NODER_IMAGE:-ghcr.io/qualvey/noder}:${NODER_IMAGE_TAG:-latest}
+    container_name: noder-web
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-noder}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-noder}?sslmode=disable
@@ -42,14 +43,23 @@ services:
       ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:-admin-secret}
       MALL_SERVICE_SECRET: ${MALL_SERVICE_SECRET:-service-secret}
       PORT: 8000
-    ports:
-      - "${NODER_PORT:-8000}:8000"
+    expose:
+      - "8000"
     volumes:
       - noder_data:/var/lib/noder
     depends_on:
       migrate:
         condition: service_completed_successfully
+    networks:
+      - default
+      - proxy
 
 volumes:
   postgres_data:
   noder_data:
+
+networks:
+  default:
+  proxy:
+    name: proxy
+    external: true
