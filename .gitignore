@@ -8,6 +8,7 @@ data.db*
 *.db-wal
 data/files/
 
+.playwright-mcp/
 # IDE & Editor files
 .vscode/
 .idea/
@@ -77,3 +78,4 @@ data.db.bak-20261105-192432
 data.db.before-d10
 
 tmp/
+
