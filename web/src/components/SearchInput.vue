@@ -83,7 +83,7 @@ function onClear() {
   background: var(--bg-input);
   border: 1px solid var(--border-glass);
   border-radius: var(--radius-md);
-  padding: 0 10px;
+  padding: 0 12px;
   height: 34px;
   transition: all 0.2s ease;
 }

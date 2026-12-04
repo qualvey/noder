@@ -332,14 +332,15 @@ async function submitUpload() {
 
 <style scoped>
 .upload-modal {
-  max-width: 660px !important;
-  width: min(94vw, 660px) !important;
-  padding: 26px 30px !important;
-  border-radius: 20px !important;
-  border: 1px solid var(--border-glass) !important;
-  background: rgba(15, 23, 42, 0.96) !important;
-  box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.7), 0 0 35px rgba(59, 130, 246, 0.08) !important;
-  box-sizing: border-box !important;
+  max-width: 660px;
+  width: min(94vw, 660px);
+  padding: 26px 30px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-glass);
+  background: var(--bg-elevated);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-lg);
+  box-sizing: border-box;
 }
 
 .upload-flow-form {
@@ -388,9 +389,9 @@ async function submitUpload() {
 }
 
 .details-panel {
-  background: rgba(15, 23, 42, 0.65);
+  background: var(--bg-panel);
   border: 1px solid var(--border-glass);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   padding: 18px 20px;
   margin-bottom: 20px;
 }
@@ -414,15 +415,15 @@ async function submitUpload() {
 }
 
 .subtab-btn.active {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: var(--bg-soft);
+  border-color: var(--border-glass);
+  color: var(--text-main);
 }
 
 
 .panel-divider {
   height: 1px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--border-glass);
   margin: 18px 0;
 }
 
@@ -494,7 +495,7 @@ async function submitUpload() {
 .btn-spinner {
   width: 14px;
   height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
+  border: 2px solid var(--border-glass);
   border-top-color: #fff;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -507,7 +508,7 @@ async function submitUpload() {
 
 @media (max-width: 580px) {
   .upload-modal {
-    padding: 20px 16px !important;
+    padding: 20px 16px;
   }
   .details-bottom-grid {
     grid-template-columns: 1fr;

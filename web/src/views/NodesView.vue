@@ -5,6 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import type { Node } from '../types'
 import NodeFormModal from '../components/NodeFormModal.vue'
+import LoadingSpinner from '../components/LoadingSpinner.vue'
+import EmptyState from '../components/EmptyState.vue'
 import { useFuzzySearch } from '../composables'
 import { ToastKey, PopoverKey, MetricsKey } from '../injectionKeys'
 
@@ -186,8 +188,9 @@ onMounted(() => fetchNodes())
           <input type="checkbox" :checked="isAllFilteredSelected"
             @change="toggleSelectAll" /> {{ t('nodes.selectAll') }}
         </label>
-        <button v-if="selected.size" class="btn btn-danger btn-sm" @click="bulkDelete">
-          🗑️ {{ t('nodes.bulkDelete', { count: selected.size }) }}
+        <button v-if="selected.size" class="btn btn-danger btn-sm inline-flex items-center gap-1" @click="bulkDelete">
+          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+          {{ t('nodes.bulkDelete', { count: selected.size }) }}
         </button>
         <button class="btn btn-primary" @click="openCreate">
           <span class="plus-mark">+</span> {{ t('nodes.addNode') }}
@@ -195,26 +198,9 @@ onMounted(() => fetchNodes())
       </div>
     </div>
 
-    <div v-if="loading && !nodes.length" class="loading-container">
-      <!-- SVG 转圈 -->
-      <svg class="spinner" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-        <circle class="spinner-track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="spinner-head" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
-      </svg>
-      <span class="loading-text">{{ t('nodes.loadingData') }}</span>
-    </div>
-    <div v-else-if="!nodes.length"
-      class="empty-cell-full">
-      {{ t('nodes.emptyText') }}
-    </div>
-    <div v-else-if="!filteredNodes.length"
-      class="no-match-cell">
-      <div class="empty-icon">🔍</div>
-      <div class="empty-text">{{ t('nodes.noMatchingNodes') }}</div>
-      <button class="btn btn-secondary btn-sm" @click="clearSearch">
-        {{ t('common.clearFilter') }}
-      </button>
-    </div>
+    <LoadingSpinner v-if="loading && !nodes.length" :text="t('nodes.loadingData')" />
+    <EmptyState v-else-if="!nodes.length" icon="search" :title="t('nodes.emptyText')" />
+    <EmptyState v-else-if="!filteredNodes.length" icon="search" :title="t('nodes.noMatchingNodes')" :action-label="t('common.clearFilter')" @action="clearSearch" />
     <TransitionGroup
       v-else
       name="node-list"

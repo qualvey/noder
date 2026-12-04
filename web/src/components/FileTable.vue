@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import type { DistFile } from '../types'
 import { formatFileSize, apiLinkPrefix } from '../utils'
 import { ToastKey } from '../injectionKeys'
+import EmptyState from './EmptyState.vue'
 
 defineProps<{
   files: DistFile[]
@@ -31,7 +32,8 @@ function copySharedLink(f: DistFile, sharedToken: string) {
 </script>
 
 <template>
-  <table class="data-table">
+  <!-- 桌面端表格 -->
+  <table class="data-table desktop-table">
     <thead>
       <tr>
         <th>{{ t('files.colId') }}</th>
@@ -48,8 +50,7 @@ function copySharedLink(f: DistFile, sharedToken: string) {
     <tbody>
       <tr v-if="!files.length">
         <td colspan="9" class="empty-cell">
-          <div class="empty-icon">📁</div>
-          <div>{{ t('files.emptyText') }}</div>
+          <EmptyState icon="search" :title="t('files.emptyText')" />
         </td>
       </tr>
       <tr v-for="f in files" :key="f.id">
@@ -93,6 +94,38 @@ function copySharedLink(f: DistFile, sharedToken: string) {
       </tr>
     </tbody>
   </table>
+
+  <!-- 移动端卡片（<640px），复用 node-card 视觉） -->
+  <div class="file-cards">
+    <EmptyState v-if="!files.length" icon="search" :title="t('files.emptyText')" />
+    <div v-for="f in files" :key="'card-' + f.id" class="file-card">
+      <div class="file-card-header">
+        <code class="file-card-name">{{ f.download_name || f.original_name || f.name }}</code>
+        <span class="badge" :class="f.file_type === 'zip' ? 'badge-vless' : f.file_type === 'text' ? 'badge-anytls' : 'badge-tuic'">
+          {{ f.file_type === 'apk' ? t('files.typeRegularShort') : f.file_type.toUpperCase() }}
+        </span>
+      </div>
+      <div v-if="f.remark" class="file-card-remark">{{ f.remark }}</div>
+      <div class="file-card-meta">
+        <span>{{ formatFileSize(f.size) }}</span>
+        <span v-if="f.is_active" class="status-active">{{ t('files.statusActive') }}</span>
+        <span v-else class="status-inactive">{{ t('files.statusInactive') }}</span>
+        <span v-if="f.file_type === 'zip'">{{ f.template_name || '-' }}</span>
+        <span v-else-if="f.source_url" class="source-remote">🔗 {{ t('files.sourceRemote') }}</span>
+        <span v-else class="muted-text">{{ f.file_type === 'text' ? t('files.sourceText') : t('files.sourceLocal') }}</span>
+      </div>
+      <div class="file-card-actions">
+        <button v-if="f.file_type !== 'zip'" class="btn btn-secondary btn-sm" @click="copySharedLink(f, sharedToken)">{{ t('files.copySharedLink') }}</button>
+        <span v-else class="zip-hint">{{ t('files.zipPersonalHint') }}</span>
+        <div class="row-actions">
+          <button v-if="f.file_type === 'text'" class="btn btn-secondary btn-sm" @click="emit('open-text-edit', f)">{{ t('common.edit') }}</button>
+          <button v-if="f.source_url" class="btn btn-secondary btn-sm" @click="emit('refresh-remote', f, $event.currentTarget as HTMLButtonElement)">{{ t('files.refreshRemote') }}</button>
+          <button class="btn btn-secondary btn-sm" @click="emit('toggle-active', f)">{{ f.is_active ? t('files.toggleInactive') : t('files.toggleActive') }}</button>
+          <button class="btn btn-danger btn-sm" @click="emit('delete-file', $event.currentTarget as Element, f)">{{ t('common.delete') }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -113,7 +146,7 @@ function copySharedLink(f: DistFile, sharedToken: string) {
 
 .data-table td {
   padding: 10px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid var(--border-glass);
 }
 
 .badge {
@@ -156,5 +189,49 @@ function copySharedLink(f: DistFile, sharedToken: string) {
 .row-actions {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* 移动端卡片：默认隐藏，<640px 显示 */
+.file-cards { display: none; }
+.file-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.file-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.file-card-name { font-size: 0.85rem; word-break: break-all; }
+.file-card-remark { font-size: 0.72rem; color: var(--text-muted); }
+.file-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.file-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--border-glass);
+  padding-top: 8px;
+}
+
+@media (max-width: 640px) {
+  .desktop-table { display: none; }
+  .file-cards { display: flex; flex-direction: column; gap: 12px; }
+}
+@media (min-width: 641px) {
+  .file-cards { display: none !important; }
 }
 </style>

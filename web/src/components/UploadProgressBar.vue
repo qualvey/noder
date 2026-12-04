@@ -50,7 +50,7 @@ const { t } = useI18n()
 }
 .progress-bar-track {
   height: 6px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-soft);
   border-radius: 9999px;
   overflow: hidden;
   margin: 8px 0;

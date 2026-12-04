@@ -7,10 +7,19 @@ export interface PopoverState {
   onConfirm: () => void
 }
 
+export function clampToViewport(x: number, y: number, w: number, h: number, pad = 10) {
+  const maxX = window.innerWidth - w - pad
+  const maxY = window.innerHeight - h - pad
+  return {
+    x: Math.max(pad, Math.min(x, maxX)),
+    y: Math.max(pad, Math.min(y, maxY)),
+  }
+}
+
 /**
  * 鼠标位置删除确认弹窗状态。
- * 定位逻辑保持简单：紧贴触发按钮上方/下方，视口边缘防溢出。
- * 精确的按钮中心对齐应由消费组件在 nextTick 后根据实际 DOM 测量完成。
+ * 定位逻辑：优先按钮上方，顶部空间不足则翻转到下方，水平居中并 clamp 到视口。
+ * nextTick 后按真实 popover 尺寸二次校正。
  */
 export function usePopover() {
   const popover = ref<PopoverState | null>(null)
@@ -20,23 +29,32 @@ export function usePopover() {
     const rect = el.getBoundingClientRect()
     const targetCenterX = rect.left + rect.width / 2
 
-    const gap = 4
-    const estWidth = 230
-    const estHeight = 82
+    const gap = 8
+    const estWidth = 260
+    const estHeight = 88
 
+    // 优先上方
     let initLeft = Math.round(targetCenterX - estWidth / 2)
     let initTop = Math.round(rect.top - estHeight - gap)
+    // 空间不足翻转到下方
     if (initTop < 10) {
       initTop = Math.round(rect.bottom + gap)
     }
-    if (initLeft < 10) initLeft = 10
-    if (initLeft + estWidth > window.innerWidth - 10) initLeft = window.innerWidth - estWidth - 10
+    const clamped = clampToViewport(initLeft, initTop, estWidth, estHeight, 10)
+    initLeft = clamped.x
+    initTop = clamped.y
 
     popover.value = { title, x: initLeft, y: initTop, onConfirm }
 
     nextTick().then(() => {
       if (!popover.value || popover.value.title !== title) return
-      // 允许消费组件在下一次 tick 进行精确定位校正
+      const popEl = document.querySelector('.delete-confirm-popover') as HTMLElement | null
+      if (!popEl) return
+      const r = popEl.getBoundingClientRect()
+      const c = clampToViewport(popover.value!.x, popover.value!.y, r.width, r.height, 8)
+      if (c.x !== popover.value!.x || c.y !== popover.value!.y) {
+        popover.value = { ...popover.value!, x: c.x, y: c.y }
+      }
     })
   }
 

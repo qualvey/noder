@@ -2,6 +2,8 @@
 import { useI18n } from 'vue-i18n'
 import type { Node, User } from '../types'
 import IconButton from './IconButton.vue'
+import LoadingSpinner from './LoadingSpinner.vue'
+import EmptyState from './EmptyState.vue'
 
 defineProps<{
   users: User[]
@@ -70,27 +72,21 @@ function onBeforeLeave(el: Element) {
       <tbody v-if="loading && !totalCount">
         <tr>
           <td :colspan="7" class="text-center">
-            <div class="flex flex-col items-center justify-center gap-3 py-12 text-muted">
-              <svg class="spinner" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle class="spinner-track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                <path class="spinner-head" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
-              </svg>
-              <span class="loading-text">{{ t('users.loadingData') }}</span>
-            </div>
+            <LoadingSpinner :text="t('users.loadingData')" />
           </td>
         </tr>
       </tbody>
       <tbody v-else-if="!totalCount">
         <tr>
-          <td colspan="7" class="text-center py-6 text-muted">{{ t('users.emptyText') }}</td>
+          <td colspan="7" class="text-center">
+            <EmptyState icon="search" :title="t('users.emptyText')" />
+          </td>
         </tr>
       </tbody>
       <tbody v-else-if="!users.length">
         <tr>
-          <td colspan="7" class="text-center py-10 text-muted">
-            <div class="text-[1.6rem] mb-2">🔍</div>
-            <div class="mb-3">{{ t('users.noMatchingUsers') }}</div>
-            <button class="btn btn-secondary btn-sm" @click="emit('clear-search')">{{ t('common.clearFilter') }}</button>
+          <td colspan="7" class="text-center">
+            <EmptyState icon="search" :title="t('users.noMatchingUsers')" :action-label="t('common.clearFilter')" @action="emit('clear-search')" />
           </td>
         </tr>
       </tbody>
@@ -111,7 +107,7 @@ function onBeforeLeave(el: Element) {
               @click.stop="emit('copy-value', user.uuid, 'UUID')"
             >
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span>
-              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap px-[7px] py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.uuid }}</code>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap px-[7px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.uuid }}</code>
             </div>
             <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60">
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span><code class="font-mono text-[0.76rem]">-</code>
@@ -124,7 +120,7 @@ function onBeforeLeave(el: Element) {
               @click.stop="emit('copy-value', user.password, 'PWD')"
             >
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span>
-              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap px-[7px] py-0.5 rounded bg-white/[0.04] border border-white/[0.08] text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.password }}</code>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap px-[7px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.password }}</code>
             </div>
             <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60 mt-0.5">
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span><code class="font-mono text-[0.76rem]">-</code>
@@ -139,7 +135,7 @@ function onBeforeLeave(el: Element) {
                 <div class="text-xs text-muted font-semibold mb-1.5 pb-1 border-b border-glass">{{ t('users.colBoundNodes') }} ({{ (user.endpoints && user.endpoints.length) || user.node_ids.length }})</div>
                 <div class="flex flex-col gap-1 max-h-[180px] overflow-y-auto">
                   <template v-if="user.endpoints && user.endpoints.length">
-                    <div v-for="(ep, eIdx) in user.endpoints" :key="ep.id || eIdx" class="nodes-popover-item flex items-center justify-between gap-2 text-xs px-1.5 py-1 rounded bg-white/[0.03]">
+                    <div v-for="(ep, eIdx) in user.endpoints" :key="ep.id || eIdx" class="nodes-popover-item flex items-center justify-between gap-2 text-xs px-1.5 py-1 rounded bg-[var(--bg-soft)]">
                       <span v-if="eIdx === 0" class="text-amber-400 text-[0.8rem] leading-none" :title="t('users.form.primaryNodeBadge')">★</span>
                       <span class="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[var(--text-main)]">{{ ep.tag || ep.node?.node_name || getNodeName(nodes, ep.node_id) }}</span>
                       <span v-if="ep.node?.protocol || getNodeProtocol(nodes, ep.node_id)" class="text-[0.65rem] px-[5px] py-px rounded bg-blue-500/20 text-blue-300 font-mono font-semibold shrink-0">
@@ -148,7 +144,7 @@ function onBeforeLeave(el: Element) {
                     </div>
                   </template>
                   <template v-else>
-                    <div v-for="(nid, nIdx) in user.node_ids" :key="nid" class="nodes-popover-item flex items-center justify-between gap-2 text-xs px-1.5 py-1 rounded bg-white/[0.03]">
+                    <div v-for="(nid, nIdx) in user.node_ids" :key="nid" class="nodes-popover-item flex items-center justify-between gap-2 text-xs px-1.5 py-1 rounded bg-[var(--bg-soft)]">
                       <span v-if="nIdx === 0" class="text-amber-400 text-[0.8rem] leading-none" :title="t('users.form.primaryNodeBadge')">★</span>
                       <span class="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[var(--text-main)]">{{ getNodeName(nodes, nid) }}</span>
                       <span v-if="getNodeProtocol(nodes, nid)" class="text-[0.65rem] px-[5px] py-px rounded bg-blue-500/20 text-blue-300 font-mono font-semibold shrink-0">{{ getNodeProtocol(nodes, nid).toUpperCase() }}</span>

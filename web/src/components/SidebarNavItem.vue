@@ -62,7 +62,7 @@ const isActive = computed(() => route.meta.navKey === props.item.key)
 .nav-item:hover {
   background: var(--bg-hover-weak);
   color: var(--text-main);
-  border-color: rgba(255, 255, 255, 0.04);
+  border-color: var(--border-glass);
 }
 
 .nav-item.active {
@@ -70,7 +70,7 @@ const isActive = computed(() => route.meta.navKey === props.item.key)
   color: var(--primary);
   border-color: rgba(59, 130, 246, 0.3);
   font-weight: 600;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 var(--highlight-subtle);
 }
 
 :global([data-theme='light']) .nav-item.active {

@@ -50,7 +50,7 @@ const { t } = useI18n()
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -66,7 +66,7 @@ const { t } = useI18n()
 .step-line {
   flex: 1;
   height: 2px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-soft);
   margin: 0 12px;
   border-radius: 2px;
 }

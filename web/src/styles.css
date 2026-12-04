@@ -1,16 +1,23 @@
 @import 'tailwindcss';
 
-/* Tailwind 4 语义 token：复用上面的 CSS 变量（单一主题来源，明暗主题自动跟随）。
- * 注意：变量是 hex/rgba 裸值，不支持 bg-primary/50 这类透明度修饰符，
- * 需要半透明请直接用 CSS var() 或 rgba。 */
+/* Tailwind 4 语义 token：复用 CSS 变量（单一主题来源，明暗主题自动跟随）。
+ * 使用 rgb 通道 + <alpha-value> 以支持 bg-primary/50 等透明度修饰符。 */
 @theme {
-  --color-primary: var(--primary);
-  --color-primary-hover: var(--primary-hover);
+  --color-primary: rgb(var(--primary-rgb) / <alpha-value>);
+  --color-primary-hover: rgb(var(--primary-hover-rgb) / <alpha-value>);
   --color-muted: var(--text-muted);
   --color-dim: var(--text-dim);
   --color-soft: var(--bg-soft);
   --color-glass: var(--border-glass);
   --color-elevated: var(--bg-elevated);
+  --color-highlight-subtle: var(--highlight-subtle);
+  --color-highlight-soft: var(--highlight-soft);
+  --color-highlight-strong: var(--highlight-strong);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
 }
 
 /* 固定滚动条槽位：Tab/内容切换时滚动条出现/消失不再引起宽度跳变 */
@@ -63,12 +70,19 @@ html {
   --bg-card-hover: rgba(51, 65, 85, 0.8);
   --border-glass: rgba(255, 255, 255, 0.1);
   --primary: #3b82f6;
+  --primary-rgb: 59 130 246;
   --primary-hover: #2563eb;
+  --primary-hover-rgb: 37 99 235;
   --accent-cyan: #06b6d4;
+  --accent-cyan-rgb: 6 182 212;
   --accent-purple: #8b5cf6;
+  --accent-purple-rgb: 139 92 246;
   --accent-emerald: #10b981;
+  --accent-emerald-rgb: 16 185 129;
   --accent-rose: #f43f5e;
+  --accent-rose-rgb: 244 63 94;
   --accent-amber: #f59e0b;
+  --accent-amber-rgb: 245 158 11;
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
   --text-dim: #64748b;
@@ -77,7 +91,14 @@ html {
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.15), 0 2px 4px rgba(0, 0, 0, 0.1);
   --shadow-lg: 0 20px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+  /* 徽章在 primary 上的半透白叠加（非主题泄露，固定白透明） */
+  --on-primary-overlay: rgba(255, 255, 255, 0.2);
+  /* 装饰性高光（滑块/卡片顶部 white inset，非主题边框，已 @theme 令牌化） */
+  --highlight-subtle: rgba(255, 255, 255, 0.1);
+  --highlight-soft: rgba(255, 255, 255, 0.28);
+  --highlight-strong: rgba(255, 255, 255, 0.3);
   --bg-header: rgba(15, 23, 42, 0.8);
   --bg-soft: rgba(30, 41, 59, 0.5);
   --bg-hover: rgba(71, 85, 105, 0.8);
@@ -97,10 +118,18 @@ html {
   --bg-card-hover: rgba(226, 232, 240, 0.9);
   --border-glass: rgba(15, 23, 42, 0.12);
   --primary: #2563eb;
+  --primary-rgb: 37 99 235;
   --primary-hover: #1d4ed8;
+  --primary-hover-rgb: 29 78 216;
+  --accent-cyan-rgb: 6 182 212;
+  --accent-purple-rgb: 139 92 246;
+  --accent-emerald-rgb: 16 185 129;
+  --accent-rose-rgb: 244 63 94;
+  --accent-amber-rgb: 245 158 11;
   --text-main: #0f172a;
   --text-muted: #475569;
   --text-dim: #64748b;
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.06);
   --shadow-lg: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.08);
   --bg-header: rgba(255, 255, 255, 0.85);
   --bg-soft: rgba(226, 232, 240, 0.7);
@@ -132,6 +161,14 @@ body {
   font-family: var(--font-sans);
   min-height: 100vh;
   line-height: 1.5;
+}
+
+/* 降低透明度偏好：关闭毛玻璃，避免低端机/省电模式卡顿 */
+@media (prefers-reduced-transparency: reduce), (prefers-reduced-motion: reduce) {
+  .header, .app-sidebar, .metric-card, .node-card, .table-container, .modal, .delete-confirm-popover {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }
 
 .container {
@@ -318,7 +355,7 @@ body {
 
 .btn-secondary:hover {
   background: var(--bg-hover);
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: var(--border-glass);
 }
 
 .btn-danger {
@@ -516,10 +553,10 @@ body {
   font-size: 0.8rem;
   text-align: right;
   word-break: break-all;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--bg-soft);
   padding: 2px 7px;
   border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-glass);
 }
 
 :global([data-theme='light']) .node-details .value {
@@ -537,7 +574,7 @@ body {
   margin-top: auto;
 }
 
-/* 表格 Data Table Style */
+/* 表格 Data Table Style — 横滑阴影提示 + 圆角统一 */
 .table-container {
   background: var(--bg-card);
   border: 1px solid var(--border-glass);
@@ -546,6 +583,28 @@ body {
   overflow-y: hidden;
   backdrop-filter: blur(8px);
   position: relative;
+}
+/* 右侧渐变阴影暗示可横滑（仅当内容溢出时可见） */
+.table-container::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 24px;
+  background: linear-gradient(to right, transparent, rgba(0,0,0,0.08));
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.table-container:hover::after {
+  opacity: 1;
+}
+[data-theme='light'] .table-container::after {
+  background: linear-gradient(to right, transparent, rgba(0,0,0,0.06));
+}
+@media (max-width: 640px) {
+  .table-container::after { opacity: 1; }
 }
 
 /* 用户表格行过渡与移位动画 (FLIP) */

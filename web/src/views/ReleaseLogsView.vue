@@ -294,7 +294,7 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
         <span
           v-if="rtotal > 0"
           class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums"
-          :class="logTab === 'requests' ? 'bg-white/20 text-white' : 'bg-[var(--bg-card)] text-muted'"
+          :class="logTab === 'requests' ? 'bg-[var(--on-primary-overlay)] text-white' : 'bg-[var(--bg-card)] text-muted'"
         >
           {{ rtotal }}
         </span>

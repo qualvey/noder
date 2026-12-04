@@ -181,29 +181,29 @@ onMounted(() => {
     </div>
 
     <div v-if="stats" class="grid grid-cols-2 md:grid-cols-5 gap-2 mb-4">
-      <div class="rounded-xl border border-white/10 p-3">
+      <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-3">
         <div class="text-xs opacity-60">{{ t('webhooks.statsTotal') }}</div>
         <div class="text-xl font-semibold">{{ stats.total }}</div>
       </div>
-      <div class="rounded-xl border border-white/10 p-3">
+      <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-3">
         <div class="text-xs opacity-60">{{ t('webhooks.statsPending') }}</div>
         <div class="text-xl font-semibold text-sky-300">{{ stats.pending }}</div>
       </div>
-      <div class="rounded-xl border border-white/10 p-3">
+      <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-3">
         <div class="text-xs opacity-60">{{ t('webhooks.statsRetry') }}</div>
         <div class="text-xl font-semibold text-amber-300">{{ stats.retry }}</div>
       </div>
-      <div class="rounded-xl border border-white/10 p-3">
+      <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-3">
         <div class="text-xs opacity-60">{{ t('webhooks.statsSent') }}</div>
         <div class="text-xl font-semibold text-emerald-400">{{ stats.sent }}</div>
       </div>
-      <div class="rounded-xl border border-white/10 p-3">
+      <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-3">
         <div class="text-xs opacity-60">{{ t('webhooks.statsFailed') }}</div>
         <div class="text-xl font-semibold text-red-400">{{ stats.failed }}</div>
       </div>
     </div>
 
-    <div class="rounded-xl border border-white/10 p-3 mb-4 grid gap-2 md:grid-cols-4">
+    <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-3 mb-4 grid gap-2 md:grid-cols-4">
       <label class="flex flex-col gap-1 text-xs">
         <span class="opacity-60">{{ t('webhooks.filterStatus') }}</span>
         <select v-model="filters.status" class="form-control">
@@ -244,7 +244,7 @@ onMounted(() => {
     <div v-if="loading" class="text-sm opacity-70 py-8 text-center">{{ t('common.loading') }}</div>
     <div v-else-if="!items.length" class="text-sm opacity-70 py-8 text-center">{{ t('webhooks.empty') }}</div>
     <div v-else class="grid gap-2">
-      <div v-for="ev in items" :key="ev.id" class="rounded-xl border border-white/10 p-3">
+      <div v-for="ev in items" :key="ev.id" class="rounded-xl border border-glass bg-[var(--bg-card)] p-3">
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-xs px-2 py-0.5 rounded-full border" :class="statusCls(ev.status)">{{ ev.status }} · #{{ ev.attempts }}</span>
           <code class="text-xs opacity-80">{{ ev.event_type }}</code>
@@ -267,7 +267,7 @@ onMounted(() => {
             {{ retryingId === ev.id ? t('common.submitting') : t('webhooks.retry') }}
           </button>
         </div>
-        <div v-if="expandedId === ev.id" class="mt-2 rounded-lg border border-white/10 p-3 bg-black/20">
+        <div v-if="expandedId === ev.id" class="mt-2 rounded-lg border border-glass p-3 bg-[var(--bg-soft)]">
           <div v-if="detailLoading === ev.id" class="text-xs opacity-70">{{ t('webhooks.loadingDetail') }}</div>
           <template v-else-if="detailParsed[ev.id]">
             <div v-if="ev.event_type === 'subscription.delivered'" class="grid gap-2 text-xs">

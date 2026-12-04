@@ -203,13 +203,13 @@ const {
   gap: 8px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bg-soft);
+  border: 1px solid var(--border-glass);
   transition: all 0.2s ease;
 }
 .endpoint-card:hover {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.15);
+  background: var(--bg-hover-weak);
+  border-color: var(--border-glass);
 }
 .endpoint-card.is-primary {
   border-color: rgba(59, 130, 246, 0.45);
@@ -301,7 +301,7 @@ const {
   align-items: center;
   gap: 12px;
   padding-top: 4px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.05);
+  border-top: 1px dashed var(--border-glass);
   flex-wrap: wrap;
 }
 .endpoint-active-toggle,
@@ -357,8 +357,8 @@ const {
   flex-shrink: 0;
 }
 .btn-sort-action {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--bg-soft);
+  border: 1px solid var(--border-glass);
   color: var(--text-base);
   border-radius: 4px;
   padding: 2px 7px;
@@ -368,8 +368,8 @@ const {
   transition: all 0.15s ease;
 }
 .btn-sort-action:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.3);
+  background: var(--bg-hover);
+  border-color: var(--border-glass);
 }
 .btn-sort-action:disabled {
   opacity: 0.3;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import AppIcon from './AppIcon.vue'
 
 defineProps<{
   nodes: number
@@ -16,14 +17,14 @@ const { t } = useI18n()
         <h4>{{ t('nav.nodesOnline') }}</h4>
         <div class="value">{{ nodes }}</div>
       </div>
-      <div class="metric-icon icon-node">🌐</div>
+      <div class="metric-icon icon-node"><AppIcon name="globe" :size="18" /></div>
     </div>
     <div class="metric-card">
       <div class="metric-info">
         <h4>{{ t('nav.usersActive') }}</h4>
         <div class="value">{{ users }}</div>
       </div>
-      <div class="metric-icon icon-user">👤</div>
+      <div class="metric-icon icon-user"><AppIcon name="user" :size="18" /></div>
     </div>
   </div>
 

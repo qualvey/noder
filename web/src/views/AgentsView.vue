@@ -3,6 +3,8 @@ import { inject, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import type { Agent, AgentBinding, AgentDeploymentView, Node } from '../types'
+import LoadingSpinner from '../components/LoadingSpinner.vue'
+import EmptyState from '../components/EmptyState.vue'
 import { useFuzzySearch } from '../composables'
 import { copyText } from '../utils'
 import { ToastKey, PopoverKey } from '../injectionKeys'
@@ -315,16 +317,9 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
       </div>
     </div>
 
-    <div v-if="loading && !agents.length" class="loading-container">
-      <svg class="spinner" viewBox="0 0 24 24" fill="none"><circle class="spinner-track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="spinner-head" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"/></svg>
-      <span class="loading-text">{{ t('agents.loading') }}</span>
-    </div>
-    <div v-else-if="!agents.length" class="text-center py-10 text-muted">{{ t('agents.empty') }}</div>
-    <div v-else-if="!filteredAgents.length" class="text-center py-10 text-muted">
-      <div class="text-[1.6rem] mb-2">🔍</div>
-      <div class="mb-3">{{ t('agents.noMatch') }}</div>
-      <button class="btn btn-secondary btn-sm" @click="clearSearch">{{ t('agents.clearSearch') }}</button>
-    </div>
+    <LoadingSpinner v-if="loading && !agents.length" :text="t('agents.loading')" />
+    <EmptyState v-else-if="!agents.length" icon="search" :title="t('agents.empty')" />
+    <EmptyState v-else-if="!filteredAgents.length" icon="search" :title="t('agents.noMatch')" :action-label="t('agents.clearSearch')" @action="clearSearch" />
 
     <div v-else class="table-container">
       <table class="data-table">
@@ -369,28 +364,28 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
 
   <!-- 创建/编辑 -->
   <div class="modal-overlay" :class="{active: showModal}" @mousedown.self="showModal=false">
-    <div class="modal max-w-[420px]">
+    <div class="modal max-w-[440px]">
       <div class="modal-header">
         <div class="modal-title">{{ editingAgent ? t('agents.editTitle') : t('agents.createTitle') }}</div>
-        <button class="modal-close" @click="showModal=false">&times;</button>
+        <button class="modal-close" :aria-label="t('agents.close')" @click="showModal=false">&times;</button>
       </div>
-      <form @submit.prevent="submitModal" class="modal-form p-4 px-5">
-        <div v-if="!editingAgent" class="form-group">
-          <label>{{ t('agents.idOptionalLabel') }}</label>
-          <input v-model="form.id" class="form-control" :placeholder="t('agents.idPlaceholder')" />
-          <div class="text-[0.72rem] text-muted mt-1">{{ t('agents.idHint') }}</div>
+      <form @submit.prevent="submitModal" class="flex flex-col gap-4">
+        <div v-if="!editingAgent" class="flex flex-col gap-1.5">
+          <label class="block text-[0.82rem] font-medium text-muted leading-none">{{ t('agents.idOptionalLabel') }}</label>
+          <input v-model="form.id" class="form-control" :placeholder="t('agents.idPlaceholder')" autocomplete="off" maxlength="64" />
+          <p class="text-[0.72rem] leading-relaxed text-dim">{{ t('agents.idHint') }}</p>
         </div>
-        <div v-else class="form-group">
-          <label>{{ t('agents.idLabel') }}</label>
-          <input :value="form.id" class="form-control" disabled />
+        <div v-else class="flex flex-col gap-1.5">
+          <label class="block text-[0.82rem] font-medium text-muted leading-none">{{ t('agents.idLabel') }}</label>
+          <input :value="form.id" class="form-control opacity-70" disabled />
         </div>
-        <div class="form-group">
-          <label>{{ t('agents.nameLabel') }}</label>
-          <input v-model="form.name" class="form-control" :placeholder="t('agents.namePlaceholder')" required maxlength="64" />
+        <div class="flex flex-col gap-1.5">
+          <label class="block text-[0.82rem] font-medium text-muted leading-none">{{ t('agents.nameLabel') }}</label>
+          <input v-model="form.name" class="form-control" :placeholder="t('agents.namePlaceholder')" required maxlength="64" autocomplete="off" />
         </div>
-        <div class="flex justify-end gap-2 mt-4">
-          <button type="button" class="btn btn-secondary" @click="showModal=false">{{ t('agents.cancel') }}</button>
-          <button type="submit" class="btn btn-primary" :disabled="creating">{{ creating ? t('agents.submitting') : t('agents.save') }}</button>
+        <div class="flex justify-end gap-3 pt-4 mt-1 border-t border-glass">
+          <button type="button" class="btn btn-secondary min-w-[84px]" @click="showModal=false">{{ t('agents.cancel') }}</button>
+          <button type="submit" class="btn btn-primary min-w-[84px]" :disabled="creating">{{ creating ? t('agents.submitting') : t('agents.save') }}</button>
         </div>
       </form>
     </div>

@@ -90,7 +90,7 @@ const { t } = useI18n()
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--bg-soft);
   display: flex;
   align-items: center;
   justify-content: center;

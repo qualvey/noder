@@ -25,7 +25,8 @@ withDefaults(
     class="icon-btn"
     :class="[`icon-btn-${variant}`, `icon-btn-${size}`]"
     :disabled="disabled"
-    :aria-label="tip"
+    :aria-label="tip || icon"
+    :title="tip"
   >
     <span class="icon-btn-icon">
       <slot>
@@ -122,7 +123,7 @@ withDefaults(
 .icon-btn-secondary {
   background: var(--bg-soft, rgba(30, 41, 59, 0.5));
   color: var(--text-muted, #94a3b8);
-  border-color: var(--border-glass, rgba(255, 255, 255, 0.1));
+  border-color: var(--border-glass);
 }
 
 .icon-btn-secondary:hover:not(:disabled) {
@@ -181,7 +182,7 @@ withDefaults(
   visibility: hidden;
   transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--border-glass);
   backdrop-filter: blur(8px);
   z-index: 9999;
 }
@@ -217,9 +218,16 @@ withDefaults(
   border-color: transparent transparent rgba(15, 23, 42, 0.95) transparent;
 }
 
-.icon-btn:hover .icon-btn-tooltip {
+.icon-btn:hover .icon-btn-tooltip,
+.icon-btn:focus-visible .icon-btn-tooltip,
+.icon-btn:active .icon-btn-tooltip {
   opacity: 1;
   visibility: visible;
   transform: translateX(-50%) translateY(0);
+}
+
+.icon-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 </style>

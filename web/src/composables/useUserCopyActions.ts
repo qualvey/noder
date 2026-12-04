@@ -125,10 +125,10 @@ export function useUserCopyActions(
 
   const ctxMenuItems = (): ContextMenuItem[] => {
     const items: ContextMenuItem[] = [
-      { label: t('users.menu.copyToken'), icon: '🔑', onClick: copyToken },
-      { label: t('users.menu.copySingbox'), icon: '📋', onClick: copySubLink },
-      { label: t('users.menu.copyMihomo'), icon: '🔄', onClick: copyMihomoLink },
-      { label: t('users.menu.copyXray'), icon: '⚡', onClick: copyXrayLink },
+      { label: t('users.menu.copyToken'), icon: 'key', onClick: copyToken },
+      { label: t('users.menu.copySingbox'), icon: 'copy', onClick: copySubLink },
+      { label: t('users.menu.copyMihomo'), icon: 'refresh', onClick: copyMihomoLink },
+      { label: t('users.menu.copyXray'), icon: 'bolt', onClick: copyXrayLink },
       { label: t('users.menu.copyNodes'), icon: '📄', onClick: copyNodes },
       { label: t('users.menu.copyUser'), icon: '👤', onClick: copyUser },
       { label: t('users.menu.copyXrayUser'), icon: '🛠️', onClick: copyXrayUser },

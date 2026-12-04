@@ -211,7 +211,7 @@ onMounted(() => { fetchPage(1); fetchStats() })
         <span>{{ t('requestLogs.tabMall') }}</span>
         <span
           v-if="total > 0 && logTab === 'mall'"
-          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums bg-white/20 text-white"
+          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums bg-[var(--on-primary-overlay)] text-white"
         >
           {{ total }}
         </span>
@@ -230,7 +230,7 @@ onMounted(() => { fetchPage(1); fetchStats() })
         <span>{{ t('requestLogs.tabAgent') }}</span>
         <span
           v-if="total > 0 && logTab === 'agent'"
-          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums bg-white/20 text-white"
+          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums bg-[var(--on-primary-overlay)] text-white"
         >
           {{ total }}
         </span>
@@ -249,7 +249,7 @@ onMounted(() => { fetchPage(1); fetchStats() })
         <span>{{ t('requestLogs.tabNoder') }}</span>
         <span
           v-if="total > 0 && logTab === 'noder'"
-          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums bg-white/20 text-white"
+          class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums bg-[var(--on-primary-overlay)] text-white"
         >
           {{ total }}
         </span>

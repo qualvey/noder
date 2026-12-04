@@ -211,7 +211,7 @@ onBeforeUnmount(() => { window.clearInterval(autoTimer) })
         <span
           v-if="dtotal > 0"
           class="inline-flex items-center justify-center min-w-4.5 h-4.5 px-1.5 rounded-full text-[10px] font-bold leading-none tabular-nums"
-          :class="tab === 'dispatch' ? 'bg-white/20 text-white' : 'bg-[var(--bg-card)] text-muted'"
+          :class="tab === 'dispatch' ? 'bg-[var(--on-primary-overlay)] text-white' : 'bg-[var(--bg-card)] text-muted'"
         >
           {{ dtotal }}
         </span>

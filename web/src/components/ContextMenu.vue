@@ -3,6 +3,10 @@
 // 契约：props { x, y, items, title? }，emits { close }
 // 打开方需在触发元素上 @contextmenu.prevent + stopPropagation，避免被文档级监听立即关闭
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import AppIcon from './AppIcon.vue'
+
+const appIcons = new Set(['node','user','users','globe','bolt','key','sun','moon','trash','delete','edit','copy','refresh','search','status','protocol'])
+function isAppIcon(n?: string) { return !!n && appIcons.has(n) }
 
 export interface ContextMenuItem {
   label: string
@@ -91,7 +95,7 @@ onUnmounted(() => {
         :class="{ danger: item.danger }"
         @click="item.onClick()"
       >
-        <span v-if="item.icon" class="context-menu-icon">{{ item.icon }}</span>
+        <span v-if="item.icon" class="context-menu-icon"><AppIcon v-if="isAppIcon(item.icon)" :name="item.icon" :size="14" /><span v-else>{{ item.icon }}</span></span>
         {{ item.label }}
       </button>
     </template>

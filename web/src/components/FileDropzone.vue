@@ -101,13 +101,13 @@ defineExpose({ openPicker, clear })
 
 <style scoped>
 .dropzone {
-  border: 1.5px dashed rgba(255, 255, 255, 0.14);
+  border: 1.5px dashed var(--border-glass);
   border-radius: 14px;
   padding: 30px 20px;
   text-align: center;
   cursor: pointer;
   transition: all 0.22s ease;
-  background: rgba(15, 23, 42, 0.4);
+  background: var(--bg-panel);
 }
 .dropzone:hover,
 .dropzone.is-dragging {
@@ -149,7 +149,7 @@ defineExpose({ openPicker, clear })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: rgba(30, 41, 59, 0.6);
+  background: var(--bg-soft);
   border: 1px solid rgba(59, 130, 246, 0.3);
   border-radius: 12px;
   padding: 12px 16px;

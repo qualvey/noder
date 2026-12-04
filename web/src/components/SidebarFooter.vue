@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import AppIcon from './AppIcon.vue'
 
 defineProps<{
   isExpanded: boolean
@@ -25,9 +26,10 @@ const { t, locale } = useI18n()
         type="button"
         class="icon-btn-action"
         :title="t('nav.switchLang')"
+        aria-label="switch language"
         @click="emit('toggleLocale')"
       >
-        🌐
+        <AppIcon name="globe" :size="14" />
         <span class="action-text" v-show="isExpanded">{{ locale === 'zh' ? 'EN' : '中文' }}</span>
       </button>
 
@@ -35,9 +37,10 @@ const { t, locale } = useI18n()
         type="button"
         class="icon-btn-action"
         :title="theme === 'light' ? t('nav.themeDark') : t('nav.themeLight')"
+        :aria-label="theme === 'light' ? t('nav.themeDark') : t('nav.themeLight')"
         @click="emit('toggleTheme')"
       >
-        <span>{{ theme === 'light' ? '☀️' : '🌙' }}</span>
+        <AppIcon :name="theme === 'light' ? 'sun' : 'moon'" :size="14" />
         <span class="action-text" v-show="isExpanded">{{ theme === 'light' ? 'Light' : 'Dark' }}</span>
       </button>
 
@@ -45,9 +48,10 @@ const { t, locale } = useI18n()
         type="button"
         class="icon-btn-action token-action-btn"
         :title="t('nav.adminToken')"
+        aria-label="admin token"
         @click="openTokenModal"
       >
-        🔑
+        <AppIcon name="key" :size="14" />
         <span class="action-text" v-show="isExpanded">Token</span>
       </button>
     </div>

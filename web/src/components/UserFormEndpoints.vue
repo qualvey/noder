@@ -207,7 +207,7 @@ function removeEndpoint(index: number) {
   padding: 24px;
   color: var(--text-muted);
   font-size: 0.82rem;
-  border: 1px dashed rgba(255, 255, 255, 0.1);
+  border: 1px dashed var(--border-glass);
   border-radius: 8px;
 }
 .endpoints-list {

@@ -3,7 +3,8 @@
 
 set -euo pipefail
 
-DB_FILE="/var/lib/noder/data.db"
+#DB_FILE="/var/lib/noder/data.db"
+DB_FILE="../noder.db"
 SERVICE_NAME="noder.service"
 NEW_TOKEN=""
 NO_RESTART=false

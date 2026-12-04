@@ -45,9 +45,9 @@ const tabSliderInnerStyle = computed(() => ({
   grid-template-columns: repeat(6, 1fr);
   margin: 18px 0 20px;
   padding: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-glass);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--bg-soft);
   backdrop-filter: blur(12px);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
   isolation: isolate;
@@ -69,7 +69,7 @@ const tabSliderInnerStyle = computed(() => ({
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 :global([data-theme='light']) .tab-navigation.pinned {
-  background: rgba(255, 255, 255, 0.85);
+  background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
   border-color: rgba(37, 99, 235, 0.2);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
 }
@@ -81,7 +81,7 @@ const tabSliderInnerStyle = computed(() => ({
   border-radius: 12px;
   overflow: hidden;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 1px 0 var(--highlight-strong),
     0 4px 16px rgba(79, 70, 229, 0.35);
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
@@ -96,7 +96,7 @@ const tabSliderInnerStyle = computed(() => ({
   height: 100%;
   background: linear-gradient(90deg, #6366f1 0%, #8b5cf6 30%, #38bdf8 70%, #06b6d4 100%);
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0 var(--highlight-soft);
 }
 .tab-btn {
   position: relative;

@@ -107,21 +107,21 @@ onMounted(fetchEffective)
     <div v-if="loading" class="text-sm opacity-70 py-8 text-center">{{ t('common.loading') }}</div>
 
     <div v-else class="grid gap-4 max-w-3xl">
-      <div class="rounded-xl border border-white/10 p-4">
+      <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-4">
         <label class="block text-sm font-medium mb-1">{{ t('settings.mallUrl') }}</label>
         <input
           v-model="mallUrl"
           type="url"
           placeholder="https://mall.example.com/api/v1/internal/noder/webhook"
-          class="w-full rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm outline-none focus:border-indigo-400"
+          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-indigo-400"
         />
         <div class="flex items-center gap-2 mt-2 text-xs opacity-70">
-          <span class="px-2 py-0.5 rounded-full border border-white/10">{{ sourceBadge('mall_webhook_url') }}</span>
+          <span class="px-2 py-0.5 rounded-full border border-glass">{{ sourceBadge('mall_webhook_url') }}</span>
           <code>MALL_WEBHOOK_URL</code>
         </div>
       </div>
 
-      <div class="rounded-xl border border-white/10 p-4">
+      <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-4">
         <label class="block text-sm font-medium mb-1">{{ t('settings.secret') }}</label>
         <div class="flex gap-2">
           <input
@@ -129,40 +129,40 @@ onMounted(fetchEffective)
             :type="showSecret ? 'text' : 'password'"
             autocomplete="new-password"
             placeholder="HMAC secret"
-            class="flex-1 rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm outline-none focus:border-indigo-400 font-mono"
+            class="flex-1 rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-indigo-400 font-mono"
           />
           <button class="btn btn-secondary btn-sm shrink-0" @click="showSecret = !showSecret">
             {{ showSecret ? t('settings.hide') : t('settings.show') }}
           </button>
         </div>
         <div class="flex items-center gap-2 mt-2 text-xs opacity-70">
-          <span class="px-2 py-0.5 rounded-full border border-white/10">{{ sourceBadge('noder_webhook_secret') }}</span>
+          <span class="px-2 py-0.5 rounded-full border border-glass">{{ sourceBadge('noder_webhook_secret') }}</span>
           <code>NODER_WEBHOOK_SECRET</code>
         </div>
       </div>
 
-      <div class="rounded-xl border border-white/10 p-4">
+      <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-4">
         <label class="block text-sm font-medium mb-1">{{ t('settings.alertUrl') }} <span class="opacity-60">({{ t('settings.optional') }})</span></label>
         <input
           v-model="alertUrl"
           type="url"
           placeholder="https://alert.example.com/hook"
-          class="w-full rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm outline-none focus:border-indigo-400"
+          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-indigo-400"
         />
         <div class="flex items-center gap-2 mt-2 text-xs opacity-70">
-          <span class="px-2 py-0.5 rounded-full border border-white/10">{{ sourceBadge('admin_alert_webhook_url') }}</span>
+          <span class="px-2 py-0.5 rounded-full border border-glass">{{ sourceBadge('admin_alert_webhook_url') }}</span>
           <code>ADMIN_ALERT_WEBHOOK_URL</code>
         </div>
       </div>
 
-      <div class="rounded-xl border border-white/10 p-4">
+      <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-4">
         <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
           <input v-model="allowMultiAgent" type="checkbox" class="h-4 w-4 accent-indigo-500" />
           {{ t('settings.multiAgent') }}
         </label>
         <p class="mt-1 text-xs opacity-70">{{ t('settings.multiAgentDesc') }}</p>
         <div class="flex items-center gap-2 mt-2 text-xs opacity-70">
-          <span class="px-2 py-0.5 rounded-full border border-white/10">{{ sourceBadge('endpoint_allow_multi_agent') }}</span>
+          <span class="px-2 py-0.5 rounded-full border border-glass">{{ sourceBadge('endpoint_allow_multi_agent') }}</span>
           <code>ENDPOINT_ALLOW_MULTI_AGENT</code>
         </div>
       </div>

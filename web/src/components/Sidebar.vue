@@ -162,7 +162,7 @@ function openTokenModal() {
 }
 
 :global([data-theme='light']) .app-sidebar.is-floating {
-  background: rgba(255, 255, 255, 0.98);
+  background: var(--bg-elevated);
   box-shadow: 12px 0 36px rgba(0, 0, 0, 0.12);
 }
 
@@ -220,10 +220,10 @@ function openTokenModal() {
 
 .sidebar-nav {
   flex: 1;
-  padding: 14px 10px;
+  padding: 12px 8px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   overflow-y: auto;
   overflow-x: hidden;
 }

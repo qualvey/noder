@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import AppIcon from './AppIcon.vue'
 
 defineProps<{
   theme: 'light' | 'dark'
@@ -18,7 +19,7 @@ const { t } = useI18n()
   <header class="mobile-topbar">
     <div class="mobile-topbar-inner">
       <div class="mobile-topbar-brand">
-        <div class="mobile-brand-icon">⚡</div>
+        <div class="mobile-brand-icon"><AppIcon name="bolt" :size="14" /></div>
         <div class="mobile-brand-name">Sing-Box Sub</div>
         <span class="mobile-status-dot" :title="t('nav.systemOnline')"></span>
       </div>
@@ -28,25 +29,28 @@ const { t } = useI18n()
           type="button"
           class="mobile-action-btn"
           :title="t('nav.switchLang')"
+          aria-label="switch language"
           @click="emit('toggle-locale')"
         >
-          🌐
+          <AppIcon name="globe" :size="14" />
         </button>
         <button
           type="button"
           class="mobile-action-btn"
           :title="theme === 'light' ? t('nav.themeDark') : t('nav.themeLight')"
+          :aria-label="theme === 'light' ? t('nav.themeDark') : t('nav.themeLight')"
           @click="emit('toggle-theme')"
         >
-          {{ theme === 'light' ? '☀️' : '🌙' }}
+          <AppIcon :name="theme === 'light' ? 'sun' : 'moon'" :size="14" />
         </button>
         <button
           type="button"
           class="mobile-action-btn"
           :title="t('nav.adminToken')"
+          aria-label="admin token"
           @click="emit('open-token')"
         >
-          🔑
+          <AppIcon name="key" :size="14" />
         </button>
       </div>
     </div>
