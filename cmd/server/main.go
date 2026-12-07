@@ -83,6 +83,7 @@ func main() {
 	handler.RegisterFileRoutes(r)
 	handler.RegisterDownloadRoutes(r)
 	handler.RegisterSingboxReleaseRoutes(r)
+	handler.RegisterXrayReleaseRoutes(r)
 	handler.RegisterSubscriptionRoutes(r)
 	handler.RegisterServiceRoutes(r)
 	handler.RegisterServiceAdminRoutes(r)

@@ -10,3 +10,9 @@ var SingLauncherPS1 string
 
 //go:embed templates/sing-launcher/start.bat
 var SingLauncherBat string
+
+//go:embed templates/xray-launcher/launch.ps1
+var XrayLauncherPS1 string
+
+//go:embed templates/xray-launcher/start.bat
+var XrayLauncherBat string

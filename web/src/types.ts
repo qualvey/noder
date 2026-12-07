@@ -324,6 +324,8 @@ export interface SingboxRelease {
   updated_at: string
 }
 
+export type XrayRelease = SingboxRelease
+
 export interface ServiceReleaseLog {
   id: number
   subscription_id: string

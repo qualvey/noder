@@ -1,5 +1,5 @@
 // API 客户端：统一鉴权、错误处理、相对路径（兼容子路径反代）
-import type { AccessGrant, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, SingboxRelease, Template, TemplateBranch, TemplateHistory, User, UserDownload } from './types'
+import type { AccessGrant, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, SingboxRelease, Template, TemplateBranch, TemplateHistory, User, UserDownload, XrayRelease } from './types'
 
 const base = import.meta.env.BASE_URL
 // dev 下 BASE_URL 为 '/'，build 后为 './'
@@ -83,6 +83,67 @@ async function request<T>(path: string, options: Omit<RequestInit, 'body'> & { b
     throw new ApiError(res.status, (data as { detail?: string }).detail || res.statusText)
   }
   return res.json() as Promise<T>
+}
+
+// 内核上传共用 XHR（真实上传进度 + 取消 + 超时，与 files.createWithProgress 同构）。
+// 语义：onProgress 0-99% = 浏览器→服务端字节进度；100% 回调后进入服务端落盘/校验阶段，
+// 此时发请求方应显示“服务端处理中…”直到 promise resolve。
+function uploadWithProgress<T>(
+  path: string,
+  fd: FormData,
+  onProgress?: (percent: number, loaded: number, total: number) => void
+): Promise<T> & { abort(): void; xhr: XMLHttpRequest } {
+  const xhr = new XMLHttpRequest()
+  const promise = new Promise<T>((resolve, reject) => {
+    xhr.open('POST', apiBase() + path)
+    xhr.setRequestHeader('X-Admin-Token', adminToken)
+    xhr.timeout = 10 * 60 * 1000
+
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const percent = Math.min(99, Math.round((e.loaded / e.total) * 100))
+          onProgress(percent, e.loaded, e.total)
+        }
+      }
+      xhr.upload.onerror = () => {
+        reject(new ApiError(0, '网络异常，上传中断'))
+      }
+    }
+
+    xhr.onload = () => {
+      if (xhr.status === 401) {
+        return reject(new ApiError(401, '鉴权失败：Admin Token 无效'))
+      }
+      try {
+        const data = JSON.parse(xhr.responseText || '{}')
+        if (xhr.status >= 200 && xhr.status < 300) {
+          const payload = (data as { data?: T })?.data ?? (data as T)
+          resolve(payload)
+        } else {
+          reject(new ApiError(xhr.status, (data as { detail?: string }).detail || xhr.statusText || '上传失败'))
+        }
+      } catch {
+        reject(new ApiError(xhr.status, xhr.statusText || '上传失败'))
+      }
+    }
+
+    xhr.onerror = () => {
+      reject(new ApiError(0, '网络异常，上传中断'))
+    }
+    xhr.ontimeout = () => {
+      reject(new ApiError(408, '上传超时：文件较大或服务器处理较慢，请稍后重试'))
+    }
+    xhr.onabort = () => {
+      reject(new ApiError(0, '上传已取消'))
+    }
+    xhr.send(fd)
+  }) as Promise<T> & { abort(): void; xhr: XMLHttpRequest }
+  promise.abort = () => {
+    try { xhr.abort() } catch { /* ignore */ }
+  }
+  ;(promise as unknown as { xhr: XMLHttpRequest }).xhr = xhr
+  return promise
 }
 
 export const api = {
@@ -272,12 +333,32 @@ export const api = {
     update: (body: Record<string, string>) => request<{ message: string }>('/api/settings/', { method: 'PUT', body }),
   },
   // sing-box 内核制品库（独立通道，手动上传自编译 exe）
+  // upload 走 XHR 以便显示真实进度（与 files.createWithProgress 同构）：
+  // 0-99% 为浏览器上传进度，100% 后等待服务端落盘/校验入库。
   singbox: {
     list: () => request<SingboxRelease[]>('/api/singbox/releases'),
     upload: (fd: FormData) => request<SingboxRelease>('/api/singbox/releases', { method: 'POST', body: fd }),
+    uploadWithProgress: (
+      fd: FormData,
+      onProgress?: (percent: number, loaded: number, total: number) => void
+    ): Promise<SingboxRelease> & { abort(): void; xhr: XMLHttpRequest } =>
+      uploadWithProgress<SingboxRelease>('/api/singbox/releases', fd, onProgress),
     update: (id: number, body: { is_active?: boolean; remark?: string; channel?: string }) =>
       request<SingboxRelease>(`/api/singbox/releases/${id}`, { method: 'PUT', body }),
     remove: (id: number) => request<{ message: string }>(`/api/singbox/releases/${id}`, { method: 'DELETE' }),
+  },
+  // xray 内核制品库（独立表，与 singbox 对等）
+  xray: {
+    list: () => request<XrayRelease[]>('/api/xray/releases'),
+    upload: (fd: FormData) => request<XrayRelease>('/api/xray/releases', { method: 'POST', body: fd }),
+    uploadWithProgress: (
+      fd: FormData,
+      onProgress?: (percent: number, loaded: number, total: number) => void
+    ): Promise<XrayRelease> & { abort(): void; xhr: XMLHttpRequest } =>
+      uploadWithProgress<XrayRelease>('/api/xray/releases', fd, onProgress),
+    update: (id: number, body: { is_active?: boolean; remark?: string; channel?: string }) =>
+      request<XrayRelease>(`/api/xray/releases/${id}`, { method: 'PUT', body }),
+    remove: (id: number) => request<{ message: string }>(`/api/xray/releases/${id}`, { method: 'DELETE' }),
   },
   // 用户侧下载（无需 Admin Token）：ZIP 个性化渲染走用户 token
   downloadZip: async (id: number, token: string): Promise<Blob> => {

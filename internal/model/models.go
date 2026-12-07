@@ -668,3 +668,22 @@ type SingboxRelease struct {
 	CreatedAt  time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
 	UpdatedAt  time.Time `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
 }
+
+// XrayRelease xray 内核制品库（与 singbox_release 独立结构对等）。
+// windows/amd64，stable/beta 双通道，内核公开匿名下载 + sha256 校验。
+type XrayRelease struct {
+	bun.BaseModel `bun:"table:xray_release"`
+
+	ID         int64     `bun:"id,pk,autoincrement" json:"id"`
+	Version    string    `bun:"version,notnull" json:"version"`
+	Arch       string    `bun:"arch,notnull,default:'amd64'" json:"arch"`
+	Platform   string    `bun:"platform,notnull,default:'windows'" json:"platform"`
+	Channel    string    `bun:"channel,notnull,default:'stable'" json:"channel"`
+	StoredName string    `bun:"stored_name,notnull" json:"-"`
+	SHA256     string    `bun:"sha256,notnull" json:"sha256"`
+	Size       int64     `bun:"size,notnull" json:"size"`
+	IsActive   bool      `bun:"is_active,notnull,default:true" json:"is_active"`
+	Remark     *string   `bun:"remark" json:"remark,omitempty"`
+	CreatedAt  time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
+	UpdatedAt  time.Time `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
+}

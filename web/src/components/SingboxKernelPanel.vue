@@ -6,6 +6,7 @@ import type { SingboxRelease } from '../types'
 import { formatFileSize } from '../utils'
 import { ToastKey, PopoverKey } from '../injectionKeys'
 import EmptyState from './EmptyState.vue'
+import UploadProgressBar from './UploadProgressBar.vue'
 
 const { t } = useI18n()
 const toast = inject(ToastKey)
@@ -21,6 +22,12 @@ const uploadRemark = ref('')
 const uploadForce = ref(false)
 const uploadFile = ref<File | null>(null)
 const uploading = ref(false)
+// 真实进度：0-99 = 浏览器上传字节进度；100 = 等服务端落盘/校验（processing=true）
+const uploadProgress = ref(0)
+const uploadedBytes = ref(0)
+const totalBytes = ref(0)
+const processing = ref(false)
+let abortFn: (() => void) | null = null
 
 async function fetchData() {
   loading.value = true
@@ -43,6 +50,10 @@ function onFileChange(e: Event) {
   }
 }
 
+function cancelUpload() {
+  abortFn?.()
+}
+
 async function submitUpload() {
   if (!uploadFile.value) {
     toast?.(t('files.modal.selectFileFirst'), 'error')
@@ -57,6 +68,10 @@ async function submitUpload() {
     return
   }
   uploading.value = true
+  processing.value = false
+  uploadProgress.value = 0
+  uploadedBytes.value = 0
+  totalBytes.value = uploadFile.value.size
   try {
     const fd = new FormData()
     fd.append('file', uploadFile.value)
@@ -64,7 +79,15 @@ async function submitUpload() {
     fd.append('channel', uploadChannel.value)
     fd.append('remark', uploadRemark.value.trim())
     if (uploadForce.value) fd.append('force', 'true')
-    await api.singbox.upload(fd)
+    const p = api.singbox.uploadWithProgress(fd, (pct, loaded, total) => {
+      uploadProgress.value = pct
+      uploadedBytes.value = loaded
+      totalBytes.value = total
+      if (pct >= 99) processing.value = true
+    })
+    abortFn = () => p.abort()
+    await p
+    uploadProgress.value = 100
     toast?.(t('files.successUploaded'), 'info')
     showUpload.value = false
     uploadVersion.value = ''
@@ -73,9 +96,12 @@ async function submitUpload() {
     uploadFile.value = null
     await fetchData()
   } catch (e) {
-    toast?.((e as Error).message, 'error')
+    const msg = (e as Error).message
+    toast?.(msg === '上传已取消' ? msg : msg, msg === '上传已取消' ? 'info' : 'error')
   } finally {
     uploading.value = false
+    processing.value = false
+    abortFn = null
   }
 }
 
@@ -112,7 +138,7 @@ onMounted(fetchData)
 <template>
   <section class="kernel-panel">
     <div class="section-header">
-      <div class="section-title">内核管理 <span class="muted-text">windows/amd64 · stable/beta</span></div>
+      <div class="section-title">sing-box 内核管理 <span class="muted-text">windows/amd64 · stable/beta</span></div>
       <div class="section-actions">
         <button class="btn btn-secondary btn-sm" :disabled="loading" @click="fetchData">{{ t('common.refresh') }}</button>
         <button class="btn btn-primary btn-sm" @click="showUpload = !showUpload"><span>+</span> 上传内核</button>
@@ -123,29 +149,39 @@ onMounted(fetchData)
       <div class="upload-grid">
         <div class="form-group">
           <label>内核文件 (.exe)</label>
-          <input type="file" accept=".exe" class="form-control" @change="onFileChange" />
+          <input type="file" accept=".exe" class="form-control" :disabled="uploading" @change="onFileChange" />
         </div>
         <div class="form-group">
           <label>版本（如 1.12.0）</label>
-          <input v-model="uploadVersion" class="form-control" placeholder="1.12.0" />
+          <input v-model="uploadVersion" class="form-control" :disabled="uploading" placeholder="1.12.0" />
         </div>
         <div class="form-group">
           <label>通道</label>
-          <select v-model="uploadChannel" class="form-control">
+          <select v-model="uploadChannel" class="form-control" :disabled="uploading">
             <option value="stable">stable</option>
             <option value="beta">beta</option>
           </select>
         </div>
         <div class="form-group">
           <label>{{ t('files.modal.remarks') }}</label>
-          <input v-model="uploadRemark" class="form-control" :placeholder="t('files.modal.remarksPlaceholder')" />
+          <input v-model="uploadRemark" class="form-control" :disabled="uploading" :placeholder="t('files.modal.remarksPlaceholder')" />
         </div>
       </div>
+      <UploadProgressBar
+        v-if="uploading"
+        :percent="uploadProgress"
+        :uploaded-bytes="uploadedBytes"
+        :total-bytes="totalBytes"
+      />
+      <div v-if="processing && uploading" class="processing-hint">服务端校验入库中…请稍候</div>
       <div class="upload-foot">
-        <label class="force-check"><input type="checkbox" v-model="uploadForce" /> 同版本覆盖上传</label>
-        <button class="btn btn-primary btn-sm" :disabled="uploading" @click="submitUpload">
-          {{ uploading ? t('files.modal.distributingBtn', { pct: 0 }) : t('files.modal.distributeBtn') }}
-        </button>
+        <label class="force-check"><input type="checkbox" v-model="uploadForce" :disabled="uploading" /> 同版本覆盖上传</label>
+        <div class="foot-actions">
+          <button v-if="uploading" class="btn btn-secondary btn-sm" @click="cancelUpload">{{ t('common.cancel') }}</button>
+          <button class="btn btn-primary btn-sm" :disabled="uploading" @click="submitUpload">
+            {{ uploading ? t('files.modal.distributingBtn', { pct: uploadProgress }) : t('files.modal.distributeBtn') }}
+          </button>
+        </div>
       </div>
       <div class="input-hint">自编译 exe 手动上传；同版本+通道重复上传需勾选覆盖。客户端按 channel 经 /api/singbox/manifest 匿名拉取。</div>
     </div>
@@ -235,12 +271,21 @@ onMounted(fetchData)
   align-items: center;
   margin-top: 12px;
 }
+.foot-actions {
+  display: flex;
+  gap: 8px;
+}
 .force-check {
   font-size: 0.8rem;
   color: var(--text-muted);
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.processing-hint {
+  font-size: 0.78rem;
+  color: var(--primary);
+  margin-top: 8px;
 }
 .table-container {
   overflow: auto;

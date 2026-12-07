@@ -8,6 +8,7 @@ import { ToastKey, PopoverKey } from '../injectionKeys'
 import SearchInput from '../components/SearchInput.vue'
 import SharedTokenBar from '../components/SharedTokenBar.vue'
 import SingboxKernelPanel from '../components/SingboxKernelPanel.vue'
+import XrayKernelPanel from '../components/XrayKernelPanel.vue'
 import FileTable from '../components/FileTable.vue'
 import FileUploadModal from '../components/FileUploadModal.vue'
 import FileTextEditModal from '../components/FileTextEditModal.vue'
@@ -157,6 +158,8 @@ onMounted(fetchData)
   <FileUploadModal :open="showModal" @update:open="(val) => (showModal = val)" @uploaded="fetchData" />
 
   <SingboxKernelPanel />
+
+  <XrayKernelPanel />
 
   <FileTextEditModal :open="showTextModal" :edit-file="textEdit" @update:open="(val) => (showTextModal = val)" @saved="fetchData" />
 </template>

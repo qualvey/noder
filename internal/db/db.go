@@ -37,7 +37,7 @@ func InitDB() (*bun.DB, error) {
 		(*model.ServiceReleaseLog)(nil), (*model.AgentHealthLog)(nil),
 		(*model.ClientDevice)(nil), (*model.WebhookEvent)(nil), (*model.MallOrder)(nil),
 		(*model.ServiceRequestLog)(nil), (*model.RequestLog)(nil),
-		(*model.SingboxRelease)(nil),
+		(*model.SingboxRelease)(nil), (*model.XrayRelease)(nil),
 	)
 
 	ctx := context.Background()
@@ -113,6 +113,7 @@ func CreateDBAndTables(ctx context.Context) error {
 		(*model.ServiceRequestLog)(nil),
 		(*model.RequestLog)(nil),
 		(*model.SingboxRelease)(nil),
+		(*model.XrayRelease)(nil),
 	}
 
 	for _, m := range models {
@@ -121,6 +122,9 @@ func CreateDBAndTables(ctx context.Context) error {
 		}
 	}
 	if _, err := DB.NewCreateIndex().Model((*model.SingboxRelease)(nil)).IfNotExists().Index("singbox_release_version_idx").Unique().Column("version", "arch", "platform", "channel").Exec(ctx); err != nil {
+		return err
+	}
+	if _, err := DB.NewCreateIndex().Model((*model.XrayRelease)(nil)).IfNotExists().Index("xray_release_version_idx").Unique().Column("version", "arch", "platform", "channel").Exec(ctx); err != nil {
 		return err
 	}
 	if _, err := DB.NewCreateIndex().Model((*model.UserDownloadLog)(nil)).IfNotExists().Index("user_download_log_user_time_idx").Column("user_id", "downloaded_at").Exec(ctx); err != nil {
