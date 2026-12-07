@@ -35,9 +35,8 @@ sudo mkdir -p /opt/noder
 sudo cp compose.prod.yaml /opt/noder/compose.prod.yaml
 # 在 /opt/noder/.env 中填写 PostgreSQL 密码及现有服务 Token
 sudo chmod 600 /opt/noder/.env
-# 网关模式：noder-web 通过外部 proxy 网络被 Caddy 反代，
-# Caddy 侧示例：reverse_proxy noder-web:8000
-sudo docker network create proxy 2>/dev/null || true
+# 宿主机 nginx（systemd）经 127.0.0.1:8000 反代（compose 已 publish 到 loopback），
+# nginx 侧示例：proxy_pass http://127.0.0.1:8000;
 
 sudo systemctl stop noder
 sudo systemctl disable noder

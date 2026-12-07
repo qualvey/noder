@@ -45,6 +45,10 @@ services:
       PORT: 8000
     expose:
       - "8000"
+    ports:
+      # Host nginx (systemd) reverse-proxies via 127.0.0.1:8000.
+      # Bound to loopback only: never exposed to the public internet.
+      - "127.0.0.1:8000:8000"
     volumes:
       - noder_data:/var/lib/noder
     depends_on:
@@ -52,7 +56,6 @@ services:
         condition: service_completed_successfully
     networks:
       - default
-      - proxy
 
 volumes:
   postgres_data:
@@ -60,6 +63,3 @@ volumes:
 
 networks:
   default:
-  proxy:
-    name: proxy
-    external: true
