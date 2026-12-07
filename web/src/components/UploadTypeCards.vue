@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 
-export type UploadFileType = 'apk' | 'zip' | 'text'
+export type UploadFileType = 'apk' | 'text'
 
 defineProps<{
   current: UploadFileType
@@ -27,16 +27,6 @@ const { t } = useI18n()
       <div class="card-desc">{{ t('files.modal.typeRegularDesc') }}</div>
     </div>
 
-    <div class="type-card" :class="{ active: current === 'zip' }" @click="emit('pick', 'zip')">
-      <div class="card-icon-box">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-        </svg>
-      </div>
-      <div class="card-title">{{ t('files.modal.typeZip') }}</div>
-      <div class="card-desc">{{ t('files.modal.typeZipDesc') }}</div>
-    </div>
-
     <div class="type-card" :class="{ active: current === 'text' }" @click="emit('pick', 'text')">
       <div class="card-icon-box">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -60,7 +50,7 @@ const { t } = useI18n()
 }
 .type-cards-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 12px;
   margin-bottom: 20px;
 }

@@ -142,7 +142,7 @@ func TestUploadFileZipValidation(t *testing.T) {
 		t.Fatalf("bad zip status = %d, want 400 body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 含 yaml 的 zip → 200
+	// ZIP 本地上传已下线：含 yaml 的 zip 同样拒绝，瘦包唯一出口是 /dl/sing-pack
 	var good bytes.Buffer
 	zw2 := zip.NewWriter(&good)
 	fw2, _ := zw2.Create("config.yaml")
@@ -150,11 +150,8 @@ func TestUploadFileZipValidation(t *testing.T) {
 	_ = zw2.Close()
 	rec2 := httptest.NewRecorder()
 	router.ServeHTTP(rec2, newUploadRequest(t, "pack.zip", good.Bytes(), nil))
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("good zip status = %d, body=%s", rec2.Code, rec2.Body.String())
-	}
-	if got := decodeDistFile(t, rec2); got.FileType != "zip" {
-		t.Fatalf("file_type = %q, want zip", got.FileType)
+	if rec2.Code != http.StatusBadRequest {
+		t.Fatalf("good zip status = %d, want 400 body=%s", rec2.Code, rec2.Body.String())
 	}
 }
 

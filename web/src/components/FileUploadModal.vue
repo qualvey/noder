@@ -42,14 +42,11 @@ const abortUpload = ref<(() => void) | null>(null)
 
 const currentStep = computed(() => {
   const isText = form.value.type === 'text'
-  const isZip = form.value.type === 'zip'
   const hasFileOrContent = isText
     ? form.value.contentText.trim().length > 0
-    : isZip
-      ? !!selectedFile.value
-      : regularSourceTab.value === 'remote'
-        ? form.value.sourceUrl.trim().length > 0
-        : !!selectedFile.value
+    : regularSourceTab.value === 'remote'
+      ? form.value.sourceUrl.trim().length > 0
+      : !!selectedFile.value
   if (!hasFileOrContent) return 2
   return 3
 })
@@ -61,10 +58,6 @@ function pickType(t: UploadFileType) {
 }
 
 function handleFileSelected(file: File) {
-  if (form.value.type === 'zip' && !file.name.toLowerCase().endsWith('.zip')) {
-    toast?.(t('files.modal.selectZipFirst'), 'error')
-    return
-  }
   selectedFile.value = file
   if (!form.value.downloadName.trim()) {
     form.value.downloadName = file.name
@@ -88,7 +81,6 @@ async function submitUpload() {
   if (isUploading.value) return
 
   const isText = form.value.type === 'text'
-  const isZip = form.value.type === 'zip'
   const isRegular = form.value.type === 'apk'
 
   const hasFile = !!selectedFile.value
@@ -98,11 +90,6 @@ async function submitUpload() {
   if (isText) {
     if (!hasContent) {
       toast?.(t('files.modal.fillContentFirst'), 'error')
-      return
-    }
-  } else if (isZip) {
-    if (!hasFile) {
-      toast?.(t('files.modal.selectZipFirst'), 'error')
       return
     }
   } else if (isRegular) {
@@ -243,30 +230,6 @@ async function submitUpload() {
                 :placeholder="t('files.modal.remoteUrlPlaceholder')"
               />
               <div class="input-hint">{{ t('files.modal.remoteUrlHint') }}</div>
-            </div>
-          </template>
-
-          <template v-else-if="form.type === 'zip'">
-            <FileDropzone
-              ref="dropzones"
-              accept=".zip"
-              badge-icon="📦"
-              :drop-text="t('files.modal.dropzoneText')"
-              :drop-sub="t('files.modal.dropzoneZipSub')"
-              :selected-file="selectedFile"
-              :remove-title="t('files.modal.removeFile')"
-              :ready-text="t('files.modal.readyBadge')"
-              @file-selected="handleFileSelected"
-              @clear="clearSelectedFile"
-            />
-
-            <div class="form-group template-name-group">
-              <label>{{ t('files.modal.templateNameLabel') }}</label>
-              <input
-                v-model="form.templateName"
-                class="form-control"
-                :placeholder="t('files.modal.templateNamePlaceholder')"
-              />
             </div>
           </template>
 
@@ -520,9 +483,6 @@ async function submitUpload() {
 }
 .remote-url-group {
   margin-top: 12px;
-}
-.template-name-group {
-  margin-top: 14px;
 }
 .code-textarea {
   font-family: var(--font-mono);

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -123,44 +122,11 @@ func UploadFile(w http.ResponseWriter, r *http.Request) {
 	forceStr := r.FormValue("force")
 	force := forceStr == "true" || forceStr == "1"
 
+	// ZIP 本地上传已下线：瘦包唯一出口是服务端渲染的 /dl/sing-pack；
+	// 远程拉取的 zip 仅作普通文件原样代理，不做模板渲染。
 	if fileType == "zip" {
-		// 直接在临时文件上校验 ZIP：不再全量加载到内存。
-		zr, err := zip.OpenReader(tmpName)
-		if err != nil {
-			RespondError(w, http.StatusBadRequest, "无效的 ZIP 文件")
-			return
-		}
-		var names []string
-		for _, f := range zr.File {
-			names = append(names, f.Name)
-		}
-		_ = zr.Close()
-		if templateName == "" {
-			for _, n := range names {
-				lower := strings.ToLower(n)
-				if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") || strings.HasSuffix(lower, ".json") {
-					templateName = n
-					break
-				}
-			}
-			if templateName == "" {
-				RespondError(w, http.StatusBadRequest, "ZIP 内未找到 .yaml/.yml 模板，请指定模板文件名")
-				return
-			}
-		} else {
-			matched := false
-			baseTpl := filepath.Base(templateName)
-			for _, n := range names {
-				if filepath.Base(n) == baseTpl || n == templateName {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				RespondError(w, http.StatusBadRequest, fmt.Sprintf("ZIP 中不存在模板文件: %s", templateName))
-				return
-			}
-		}
+		RespondError(w, http.StatusBadRequest, "ZIP 上传已下线：请使用内核管理上传内核，用户端改用订阅瘦包下载")
+		return
 	}
 
 	// 重复检查：流式比对历史同名文件的哈希，不再全量读入内存。

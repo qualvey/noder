@@ -1,5 +1,5 @@
 // API 客户端：统一鉴权、错误处理、相对路径（兼容子路径反代）
-import type { AccessGrant, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, Template, TemplateBranch, TemplateHistory, User, UserDownload } from './types'
+import type { AccessGrant, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, SingboxRelease, Template, TemplateBranch, TemplateHistory, User, UserDownload } from './types'
 
 const base = import.meta.env.BASE_URL
 // dev 下 BASE_URL 为 '/'，build 后为 './'
@@ -270,6 +270,14 @@ export const api = {
     list: () => request<Record<string, string>>('/api/settings/'),
     effective: () => request<Record<string, { value: string; source: 'db' | 'env' | '' }>>('/api/settings/effective'),
     update: (body: Record<string, string>) => request<{ message: string }>('/api/settings/', { method: 'PUT', body }),
+  },
+  // sing-box 内核制品库（独立通道，手动上传自编译 exe）
+  singbox: {
+    list: () => request<SingboxRelease[]>('/api/singbox/releases'),
+    upload: (fd: FormData) => request<SingboxRelease>('/api/singbox/releases', { method: 'POST', body: fd }),
+    update: (id: number, body: { is_active?: boolean; remark?: string; channel?: string }) =>
+      request<SingboxRelease>(`/api/singbox/releases/${id}`, { method: 'PUT', body }),
+    remove: (id: number) => request<{ message: string }>(`/api/singbox/releases/${id}`, { method: 'DELETE' }),
   },
   // 用户侧下载（无需 Admin Token）：ZIP 个性化渲染走用户 token
   downloadZip: async (id: number, token: string): Promise<Blob> => {

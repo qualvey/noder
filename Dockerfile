@@ -30,6 +30,8 @@ COPY --from=builder /src/static ./static
 COPY --from=builder /src/templates/sing-box.json /app/templates/sing-box.json
 COPY --from=builder /src/templates/xray.json /app/templates/xray.json
 COPY --from=builder /src/templates/mihomo.yml /app/templates/mihomo.yml
+COPY --from=builder /src/templates/sing-launcher/launch.ps1 /app/templates/sing-launcher/launch.ps1
+COPY --from=builder /src/templates/sing-launcher/start.bat /app/templates/sing-launcher/start.bat
 COPY --chown=65532:65532 --from=builder /src/templates/mihomo.yml /var/lib/noder/.keep
 
 ENTRYPOINT ["/usr/local/bin/noder"]

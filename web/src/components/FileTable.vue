@@ -76,12 +76,7 @@ function copySharedLink(f: DistFile, sharedToken: string) {
           <span v-else class="status-inactive">{{ t('files.statusInactive') }}</span>
         </td>
         <td>
-          <template v-if="f.file_type === 'zip'">
-            <span class="zip-hint">{{ t('files.zipPersonalHint') }}</span>
-          </template>
-          <template v-else>
-            <button class="btn btn-secondary btn-sm" @click="copySharedLink(f, sharedToken)">{{ t('files.copySharedLink') }}</button>
-          </template>
+          <button class="btn btn-secondary btn-sm" @click="copySharedLink(f, sharedToken)">{{ t('files.copySharedLink') }}</button>
         </td>
         <td>
           <div class="row-actions">
@@ -115,8 +110,7 @@ function copySharedLink(f: DistFile, sharedToken: string) {
         <span v-else class="muted-text">{{ f.file_type === 'text' ? t('files.sourceText') : t('files.sourceLocal') }}</span>
       </div>
       <div class="file-card-actions">
-        <button v-if="f.file_type !== 'zip'" class="btn btn-secondary btn-sm" @click="copySharedLink(f, sharedToken)">{{ t('files.copySharedLink') }}</button>
-        <span v-else class="zip-hint">{{ t('files.zipPersonalHint') }}</span>
+        <button class="btn btn-secondary btn-sm" @click="copySharedLink(f, sharedToken)">{{ t('files.copySharedLink') }}</button>
         <div class="row-actions">
           <button v-if="f.file_type === 'text'" class="btn btn-secondary btn-sm" @click="emit('open-text-edit', f)">{{ t('common.edit') }}</button>
           <button v-if="f.source_url" class="btn btn-secondary btn-sm" @click="emit('refresh-remote', f, $event.currentTarget as HTMLButtonElement)">{{ t('files.refreshRemote') }}</button>
@@ -181,10 +175,6 @@ function copySharedLink(f: DistFile, sharedToken: string) {
 }
 .status-inactive {
   color: var(--accent-rose);
-}
-.zip-hint {
-  font-size: 0.75rem;
-  color: var(--text-muted);
 }
 .row-actions {
   display: flex;

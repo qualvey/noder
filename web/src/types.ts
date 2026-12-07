@@ -308,6 +308,22 @@ export interface DistFile {
   created_at: string
 }
 
+export type SingboxChannel = 'stable' | 'beta'
+
+export interface SingboxRelease {
+  id: number
+  version: string
+  arch: string
+  platform: string
+  channel: SingboxChannel
+  sha256: string
+  size: number
+  is_active: boolean
+  remark?: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface ServiceReleaseLog {
   id: number
   subscription_id: string

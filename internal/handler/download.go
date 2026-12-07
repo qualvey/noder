@@ -14,8 +14,6 @@ import (
 	"noder/internal/db"
 	"noder/internal/model"
 	"noder/internal/service/file"
-	"noder/internal/service/loading"
-	"noder/internal/service/template"
 )
 
 func RegisterDownloadRoutes(r chi.Router) {
@@ -107,16 +105,8 @@ func HandleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	downloadParam := r.URL.Query().Get("download")
-	rawParam := r.URL.Query().Get("raw")
-	isDirectDownload := downloadParam == "1" || downloadParam == "true" || rawParam == "1" || rawParam == "true"
-	if matchedUser != nil && dist.FileType == "zip" && !isDirectDownload {
-		html := loading.RenderLoadingPage(&dist, matchedUser)
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(html))
-		return
-	}
+	// 说明：ZIP 不再做按用户模板渲染。瘦包唯一出口是 /dl/sing-pack；
+	// 存量/远程 zip 均按普通文件原样下载（plain proxy）。
 	progressID := progressIDFromRequest(r)
 	if progressID != "" {
 		publishDownloadProgress(progressID, 3, "准备下载文件", false)
@@ -151,50 +141,6 @@ func HandleDownload(w http.ResponseWriter, r *http.Request) {
 		outFileName = *dist.DownloadName
 	}
 
-	// 用户下载 ZIP：进行模板渲染
-	if matchedUser != nil && dist.FileType == "zip" {
-		templateType := template.TemplateTypeSing
-		templateName := ""
-		if dist.TemplateName != nil {
-			templateName = *dist.TemplateName
-		}
-		if detected, detectErr := template.DetectTemplateTypeFromZip(data, templateName); detectErr == nil && detected != "" {
-			templateType = detected
-		}
-		if progressID != "" {
-			publishDownloadProgress(progressID, 10, "准备模板与用户数据", false)
-		}
-		var allUsers []*model.User
-		_ = db.DB.NewSelect().Model(&allUsers).Column("token").Scan(r.Context())
-		var knownTokens []string
-		for _, au := range allUsers {
-			if au.Token != "" {
-				knownTokens = append(knownTokens, au.Token)
-			}
-		}
-
-		renderedZip, err := template.RenderZipForUserWithProgressFromEndpointsForTargetAndBaseURL(data, dist.TemplateName, matchedUser, getUserActiveEndpoints(matchedUser), knownTokens, templateType, getBaseURL(r), func(processed, total uint64) {
-			if progressID == "" {
-				return
-			}
-			percent := 10
-			if total > 0 {
-				percent += int(float64(processed) / float64(total) * 80)
-			}
-			publishDownloadProgress(progressID, percent, fmt.Sprintf("正在处理压缩包文件（%d/%d）", processed, total), false)
-		})
-		if err != nil {
-			if progressID != "" {
-				publishDownloadProgress(progressID, 10, "配置包生成失败", true)
-			}
-			RespondError(w, http.StatusInternalServerError, "渲染个性化 ZIP 失败: "+err.Error())
-			return
-		}
-		data = renderedZip
-		if progressID != "" {
-			publishDownloadProgress(progressID, 95, "配置包已生成，启动下载", false)
-		}
-	}
 	contentType := "application/octet-stream"
 	switch dist.FileType {
 	case "apk":

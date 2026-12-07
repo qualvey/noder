@@ -47,6 +47,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	// 瘦包上线：清理全部存量 zip 分发包（记录 + 磁盘文件），幂等。
+	// 用户 ZIP 唯一出口是 /dl/sing-pack；远程拉取的新 zip 仅作普通文件代理。
+	if purged, freed, perr := handler.PurgeDeprecatedZips(context.Background()); perr != nil {
+		logger.Warn("Failed to purge deprecated zip packs", "err", perr)
+	} else if purged > 0 {
+		logger.Info("Purged deprecated zip packs", "count", purged, "freed_bytes", freed)
+	}
+
 	r := chi.NewRouter()
 
 	// 基础中间件
@@ -74,6 +82,7 @@ func main() {
 	handler.RegisterSettingsRoutes(r)
 	handler.RegisterFileRoutes(r)
 	handler.RegisterDownloadRoutes(r)
+	handler.RegisterSingboxReleaseRoutes(r)
 	handler.RegisterSubscriptionRoutes(r)
 	handler.RegisterServiceRoutes(r)
 	handler.RegisterServiceAdminRoutes(r)

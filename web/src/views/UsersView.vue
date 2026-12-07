@@ -3,7 +3,7 @@
 import { computed, inject, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
-import type { DistFile, Node, User, UserDownload } from '../types'
+import type { Node, User, UserDownload } from '../types'
 import UserFormModal from '../components/UserFormModal.vue'
 import UserCredentialsModal from '../components/UserCredentialsModal.vue'
 import TemplateBranchModal from '../components/TemplateBranchModal.vue'
@@ -21,7 +21,6 @@ const updateMetrics = inject(MetricsKey)
 
 const users = ref<User[]>([])
 const nodes = ref<Node[]>([])
-const zipFiles = ref<DistFile[]>([])
 const selected = ref<Set<number>>(new Set())
 const showModal = ref(false)
 const editingUser = ref<User | null>(null)
@@ -47,7 +46,6 @@ function closeCtxMenu() {
 
 const { copyValue, ctxMenuItems } = useUserCopyActions(
   ctxMenu,
-  zipFiles,
   closeCtxMenu,
   openTemplateBranchModal,
 )
@@ -84,10 +82,9 @@ async function fetchData(silent = false) {
     loading.value = true
   }
   try {
-    const [u, n, f] = await Promise.all([api.users.list(), api.nodes.list(), api.files.list()])
+    const [u, n] = await Promise.all([api.users.list(), api.nodes.list()])
     users.value = u
     nodes.value = n
-    zipFiles.value = f.filter((x) => x.file_type === 'zip' && x.is_active)
     updateMetrics?.(n.length, u.length)
   } catch (e) {
     toast?.((e as Error).message, 'error')

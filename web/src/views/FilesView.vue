@@ -7,6 +7,7 @@ import { useFuzzySearch } from '../composables'
 import { ToastKey, PopoverKey } from '../injectionKeys'
 import SearchInput from '../components/SearchInput.vue'
 import SharedTokenBar from '../components/SharedTokenBar.vue'
+import SingboxKernelPanel from '../components/SingboxKernelPanel.vue'
 import FileTable from '../components/FileTable.vue'
 import FileUploadModal from '../components/FileUploadModal.vue'
 import FileTextEditModal from '../components/FileTextEditModal.vue'
@@ -151,23 +152,11 @@ onMounted(fetchData)
         <button class="btn btn-secondary btn-sm" @click="clearSearch">{{ t('common.clearFilter') }}</button>
       </div>
     </div>
-
-    <div class="template-hint">
-      <b>{{ t('files.templateHintTitle') }}</b>
-      <code>&#123;&#123;uuid&#125;&#125;</code>
-      <code>&#123;&#123;password&#125;&#125;</code>
-      <code>&#123;&#123;token&#125;&#125;</code>
-      <code>&#123;&#123;name&#125;&#125;</code>
-      <code>&#123;&#123;node_list_yaml&#125;&#125;</code>
-      <code>&#123;&#123;node_list_json&#125;&#125;</code>
-      <code>&#123;&#123;outbounds_yaml&#125;&#125;</code>
-      <code>&#123;&#123;outbounds_json&#125;&#125;</code>
-      <code>&#123;&#123;mihomo_proxies_yaml&#125;&#125;</code>
-      — {{ t('files.templateHintDesc') }}
-    </div>
   </section>
 
   <FileUploadModal :open="showModal" @update:open="(val) => (showModal = val)" @uploaded="fetchData" />
+
+  <SingboxKernelPanel />
 
   <FileTextEditModal :open="showTextModal" :edit-file="textEdit" @update:open="(val) => (showTextModal = val)" @saved="fetchData" />
 </template>
@@ -198,14 +187,5 @@ onMounted(fetchData)
 }
 .empty-text {
   margin-bottom: 12px;
-}
-.template-hint {
-  margin-top: 14px;
-  background: var(--bg-card);
-  padding: 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-glass);
-  font-size: 0.82rem;
-  color: var(--text-muted);
 }
 </style>

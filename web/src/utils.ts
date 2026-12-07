@@ -155,3 +155,8 @@ export function buildXrayLink(token: string): string {
 export function buildDownloadLink(fileId: number, token: string): string {
   return `${location.origin}${apiLinkPrefix()}/dl/${fileId}?token=${encodeURIComponent(token)}`
 }
+
+// 瘦包下载链接（服务端按用户渲染：内核 + launcher + config.yaml）
+export function buildSingPackLink(token: string, channel: 'stable' | 'beta' = 'stable'): string {
+  return `${location.origin}${apiLinkPrefix()}/dl/sing-pack?token=${encodeURIComponent(token)}&channel=${channel}`
+}

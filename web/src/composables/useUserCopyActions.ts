@@ -1,8 +1,8 @@
 import { inject, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
-import type { DistFile, User } from '../types'
-import { buildDownloadLink, buildMihomoLink, buildSubLink, buildXrayLink, copyText } from '../utils'
+import type { User } from '../types'
+import { buildMihomoLink, buildSingPackLink, buildSubLink, buildXrayLink, copyText } from '../utils'
 import { ToastKey } from '../injectionKeys'
 import type { ContextMenuItem } from '../components/ContextMenu.vue'
 
@@ -18,7 +18,6 @@ export interface UserCtxMenu {
  */
 export function useUserCopyActions(
   ctxMenu: Ref<UserCtxMenu | null>,
-  zipFiles: Ref<DistFile[]>,
   closeCtxMenu: () => void,
   openTemplateBranchModal: () => void,
 ) {
@@ -112,14 +111,14 @@ export function useUserCopyActions(
     })
   }
 
-  // 复制 ZIP 配置包下载链接
-  function copyZipLink(f: DistFile) {
+  // 复制瘦包下载链接（服务端按用户渲染：内核 + launcher + config.yaml）
+  function copySingPackLink(channel: 'stable' | 'beta') {
     const user = ctxMenu.value?.user
     if (!user) return
     closeCtxMenu()
-    const url = buildDownloadLink(f.id, user.token)
+    const url = buildSingPackLink(user.token, channel)
     copyText(url).then((ok) => {
-      toast?.(ok ? t('users.downloadLinkCopied', { name: f.name }) : t('common.copyFailed'), ok ? 'info' : 'error')
+      toast?.(ok ? t('users.singPackLinkCopied', { channel }) : t('common.copyFailed'), ok ? 'info' : 'error')
     })
   }
 
@@ -133,15 +132,12 @@ export function useUserCopyActions(
       { label: t('users.menu.copyUser'), icon: '👤', onClick: copyUser },
       { label: t('users.menu.copyXrayUser'), icon: '🛠️', onClick: copyXrayUser },
     ]
-    if (zipFiles.value.length) {
-      items.push({ label: t('users.menu.configDlHeader'), icon: '📦', divider: true, onClick: () => {} })
-      for (const z of zipFiles.value) {
-        items.push({ label: t('users.menu.copyDl', { name: z.name }), icon: '🔗', onClick: () => copyZipLink(z) })
-      }
-    }
+    items.push({ label: t('users.menu.configDlHeader'), icon: '📦', divider: true, onClick: () => {} })
+    items.push({ label: t('users.menu.copySingPack', { channel: 'stable' }), icon: '🔗', onClick: () => copySingPackLink('stable') })
+    items.push({ label: t('users.menu.copySingPack', { channel: 'beta' }), icon: '🔗', onClick: () => copySingPackLink('beta') })
     items.push({ label: t('users.menu.templateBranch'), icon: '📝', divider: true, onClick: openTemplateBranchModal })
     return items
   }
 
-  return { copySubLink, copyMihomoLink, copyXrayLink, copyNodes, copyUser, copyXrayUser, copyValue, copyToken, copyZipLink, ctxMenuItems }
+  return { copySubLink, copyMihomoLink, copyXrayLink, copyNodes, copyUser, copyXrayUser, copyValue, copyToken, copySingPackLink, ctxMenuItems }
 }
