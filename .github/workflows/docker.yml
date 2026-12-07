@@ -114,10 +114,18 @@ jobs:
             # The old systemd service owns port 8000 until the first cutover.
             sudo systemctl stop noder 2>/dev/null || true
             sudo systemctl disable noder 2>/dev/null || true
+            # Gateway mode: noder-web joins the external proxy network (used by Caddy).
+            # Ensure it exists: fresh hosts or `docker network prune` remove it,
+            # otherwise `up` fails with "network proxy declared as external, but could not be found".
+            sudo docker network create proxy 2>/dev/null || true
             sudo env NODER_IMAGE_TAG="$IMAGE_TAG" docker compose --project-directory /opt/noder --env-file /opt/noder/.env -f /opt/noder/compose.prod.yaml up -d --remove-orphans
 
+            # NOTE: compose.prod.yaml only exposes 8000 inside docker networks
+            # (no published host port, distroless image has no curl/wget),
+            # so probe the container IP from the host.
             for i in $(seq 1 30); do
-              if curl --fail --silent http://127.0.0.1:8000/ >/dev/null; then
+              NODER_IP=$(sudo docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' noder-web 2>/dev/null || true)
+              if [ -n "$NODER_IP" ] && curl --fail --silent "http://${NODER_IP}:8000/" >/dev/null; then
                 exit 0
               fi
               sleep 2
