@@ -20,9 +20,10 @@ services:
     entrypoint: ["/usr/local/bin/noder-migrate"]
     command: ["--sqlite", "/migration/data.db", "--files-source", "/migration/data/files", "--files-destination", "/var/lib/noder/files"]
     environment:
+      APP_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER:-noder}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-noder}?sslmode=disable
-      ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:-admin-secret}
-      MALL_SERVICE_SECRET: ${MALL_SERVICE_SECRET:-service-secret}
+      ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:?set ADMIN_SECRET_TOKEN in .env}
+      MALL_SERVICE_SECRET: ${MALL_SERVICE_SECRET:?set MALL_SERVICE_SECRET in .env}
     # Mount the directory rather than only data.db: SQLite may need the WAL
     # and SHM sidecars (data.db-wal/data.db-shm) to read the latest snapshot.
     volumes:
@@ -39,11 +40,12 @@ services:
       dockerfile: Dockerfile
     container_name: noder-web
     environment:
+      APP_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER:-noder}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-noder}?sslmode=disable
       DB_PATH: /var/lib/noder/data.db
       FILES_DIR: /var/lib/noder/files
-      ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:-admin-secret}
-      MALL_SERVICE_SECRET: ${MALL_SERVICE_SECRET:-service-secret}
+      ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:?set ADMIN_SECRET_TOKEN in .env}
+      MALL_SERVICE_SECRET: ${MALL_SERVICE_SECRET:?set MALL_SERVICE_SECRET in .env}
       PORT: 8000
     expose:
       - "8000"
