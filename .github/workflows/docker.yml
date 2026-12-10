@@ -16,8 +16,26 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
 jobs:
+  # 门禁：测试不过不发镜像、不部署（此前 publish/deploy 与测试完全脱钩）
+  test:
+    name: Vet and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -count=1 ./...
+
   publish:
     name: Build and publish image
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read
