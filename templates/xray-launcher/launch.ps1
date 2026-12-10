@@ -1,5 +1,5 @@
-﻿# xray launcher: config 优先从服务端拉取（失败回退本地），内核每启动检查更新。
-# 瘦包：本目录不再内置 xray.exe，首次启动自动按 channel 从服务端下载。
+# xray launcher: fetch config from server first (fall back to local), check kernel for updates on every start.
+# Slim package: xray.exe is no longer bundled; downloaded from the server by channel on first start.
 Param(
     [string]$JsonPath = "config.json"
 )
@@ -24,7 +24,7 @@ if (-not $channel) { $channel = "stable" }
 $upstream = Get-ConfigValue $JsonPath "upstream_url"
 $token = Get-ConfigValue $JsonPath "token"
 
-# ---------- 内核检查更新（独立通道，每次启动） ----------
+# ---------- Kernel update check (independent channel, every start) ----------
 $manifestUrl = $null
 if ($upstream) {
     $base = $upstream.TrimEnd("/")

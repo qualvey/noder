@@ -1,12 +1,12 @@
-﻿# sing-box launcher: config 优先从服务端拉取（失败回退本地），内核每启动检查更新。
-# 瘦包：本目录不再内置 sing-box.exe，首次启动自动按 channel 从服务端下载。
+# sing-box launcher: fetch config from server first (fall back to local), check kernel for updates on every start.
+# Slim package: sing-box.exe is no longer bundled; downloaded from the server by channel on first start.
 Param(
     [string]$YamlPath = "config.yaml"
 )
 
 $ErrorActionPreference = "Stop"
 
-# ---------- YAML 解析（无外部依赖） ----------
+# ---------- YAML parsing (no external dependencies) ----------
 function Parse-SimpleYaml {
     param ([string]$Path)
 
@@ -40,7 +40,7 @@ if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 Set-Location $ScriptDir
 if (-not (Test-Path $YamlPath)) { $YamlPath = Join-Path $ScriptDir "config.yaml" }
 
-# ---------- 1. 读配置 ----------
+# ---------- 1. Read configuration ----------
 Write-Host "[*] Reading configuration from $YamlPath..." -ForegroundColor Cyan
 $config = Parse-SimpleYaml -Path $YamlPath
 
@@ -51,7 +51,7 @@ $singBoxBin = if ($config["sing_box_bin"]) { $config["sing_box_bin"] } else { ".
 $channel = if ($config["channel"]) { $config["channel"] } else { "stable" }
 $versionFile = if ($config["version_file"]) { $config["version_file"] } else { "version.json" }
 
-# manifest_url 显式优先，否则从 upstream_url 派生 base（取 scheme://host 部分）。
+# manifest_url takes precedence if set; otherwise derive the base (scheme://host) from upstream_url.
 $manifestUrl = $config["manifest_url"]
 if (-not $manifestUrl -and $upstreamUrl) {
     if ($upstreamUrl -match '^(https?://[^/]+)') {
@@ -59,7 +59,7 @@ if (-not $manifestUrl -and $upstreamUrl) {
     }
 }
 
-# ---------- 2. 拉取服务端配置到临时文件（先不杀旧进程） ----------
+# ---------- 2. Fetch server config to a temp file (do not kill the old process yet) ----------
 $configTmp = "$configFile.tmp"
 $newConfigReady = $false
 
@@ -96,7 +96,7 @@ if (-not $newConfigReady) {
     }
 }
 
-# ---------- 3. 内核检查更新（独立通道，每次启动） ----------
+# ---------- 3. Kernel update check (independent channel, every start) ----------
 $kernelUpdated = $false
 $localVersion = ""
 $localSha = ""
@@ -132,7 +132,7 @@ if ($manifestUrl) {
         } elseif ($remoteVersion -ne $localVersion -or $remoteSha -ne $localSha) {
             $needKernel = $true
         } else {
-            # 版本文件缺失但二进制存在时，用二进制 sha 做二次确认
+            # version file matches, but verify the binary itself by sha256
             try {
                 $binSha = Get-FileSha256 $singBoxBin
                 if ($binSha -ne $remoteSha) { $needKernel = $true }
@@ -154,7 +154,7 @@ if ($manifestUrl) {
             }
             Write-Host "[+] Kernel SHA256 verified." -ForegroundColor Green
 
-            # 用新内核预检配置（新配置优先，失败则回退用旧配置预检）
+            # Pre-check the config with the new kernel (new config first, fall back to old config)
             $checkTarget = if ($newConfigReady) { $configTmp } else { $configFile }
             if (Test-Path $checkTarget) {
                 & $kernelTmp check -c $checkTarget
@@ -166,7 +166,7 @@ if ($manifestUrl) {
                 Write-Host "[+] New kernel passed 'check -c'." -ForegroundColor Green
             }
 
-            # 旧进程此时才停，保证 check 失败不影响线上
+            # Only now stop the old process, so a failed check does not affect the running instance
             $procName = [System.IO.Path]::GetFileNameWithoutExtension($singBoxBin)
             if (-not $procName) { $procName = "sing-box" }
             $existing = Get-Process -Name $procName -ErrorAction SilentlyContinue
@@ -192,7 +192,7 @@ if ($manifestUrl) {
     Write-Warning "No manifest_url and cannot derive from upstream_url; skip kernel update."
 }
 
-# ---------- 4. 内核存在性兜底 ----------
+# ---------- 4. Kernel presence fallback ----------
 $cmd = Get-Command $singBoxBin -ErrorAction SilentlyContinue
 if ((-not $cmd) -and (-not (Test-Path $singBoxBin))) {
     Write-Warning "Executable '$singBoxBin' was not found."
@@ -202,7 +202,7 @@ if ((-not $cmd) -and (-not (Test-Path $singBoxBin))) {
     exit 1
 }
 
-# ---------- 5. 配置校验（原子替换前必须通过 check -c） ----------
+# ---------- 5. Config validation (must pass check -c before atomic replace) ----------
 $effectiveConfig = if ($newConfigReady) { $configTmp } else { $configFile }
 try {
     & $singBoxBin check -c $effectiveConfig
@@ -227,11 +227,11 @@ try {
     exit 1
 }
 
-# ---------- 6. 停旧进程 + 原子替换配置 + 启动 ----------
+# ---------- 6. Stop old process + atomically replace config + start ----------
 $procName = [System.IO.Path]::GetFileNameWithoutExtension($singBoxBin)
 if (-not $procName) { $procName = "sing-box" }
 
-# 内核已更新时旧进程已停；否则现在停
+# Old process already stopped during kernel update; stop it now otherwise
 $existingProcesses = Get-Process -Name $procName -ErrorAction SilentlyContinue
 if ($existingProcesses) {
     Write-Host "[*] Found running instance of '$procName'. Terminating..." -ForegroundColor Yellow

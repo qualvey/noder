@@ -252,15 +252,19 @@ func TestUploadRejectsZip(t *testing.T) {
 }
 
 func TestEmbeddedLauncherScripts(t *testing.T) {
-	// launch.ps1 含中文注释，必须带 UTF-8 BOM：Windows PowerShell 5.1 无 BOM 时
-	// 按系统 ANSI 代码页（如中文 CP936）解码，字节错位会吞掉换行、把代码吞进
-	// 注释并报 ParserError（Win10 客户机实测）；有 BOM 时 5.1 按 UTF-8 解码。
+	// launch.ps1 must stay pure ASCII (English comments only): Windows
+	// PowerShell 5.1 decodes BOM-less scripts with the system ANSI codepage
+	// (e.g. CP936 on zh-CN Windows 10), which mangles non-ASCII bytes and
+	// can swallow newlines, breaking parsing (seen on a customer machine:
+	// ParserError at 138:10 / 185:1). ASCII decodes identically everywhere.
 	for name, ps1 := range map[string]string{
 		"singbox": noder.SingLauncherPS1,
 		"xray":    noder.XrayLauncherPS1,
 	} {
-		if !strings.HasPrefix(ps1, "\xEF\xBB\xBF") {
-			t.Fatalf("%s launch.ps1 missing UTF-8 BOM (required for PowerShell 5.1 on non-UTF8 locales)", name)
+		for i := 0; i < len(ps1); i++ {
+			if ps1[i] > 0x7F {
+				t.Fatalf("%s launch.ps1 is not pure ASCII at byte %d; keep its comments in English", name, i)
+			}
 		}
 	}
 	if !strings.Contains(noder.SingLauncherPS1, "manifest") {
