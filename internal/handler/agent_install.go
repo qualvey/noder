@@ -696,6 +696,7 @@ with open(sys.argv[4], "w", encoding="utf-8") as f:
     for key, value in {
       "AGENT_ID": data.get("agent_id"),
       "AGENT_NAME": data.get("agent_name"),
+      "BOOTSTRAP_ID": data.get("bootstrap_id"),
       "CONTROL_TOKEN": data.get("control_token"),
       "DOWNLOAD_URL": download.get("url"),
       "DOWNLOAD_SHA256": download.get("sha256"),
@@ -722,6 +723,31 @@ with open(sys.argv[5], "w", encoding="utf-8") as f:
                 (int(endpoint.get("endpoint_id") or 0), json.dumps(endpoint.get("inbound_tag") or "")))
 PY
 . "$META_FILE"
+# BOOTSTRAP_ID comes from exchange response (best-effort reporting only,
+# never fails the install). xray-core itself is provisioned by xray-agent
+# supervisor on first start, no need to pre-install xray on the machine.
+BOOTSTRAP_REPORTED=0
+report_complete() {
+  [ "${BOOTSTRAP_REPORTED:-0}" -eq 1 ] && return 0
+  BOOTSTRAP_REPORTED=1
+  [ -z "${BOOTSTRAP_ID:-}" ] && return 0
+  [ -z "${NODER_BASE_URL:-}" ] && return 0
+  python3 - "$NODER_BASE_URL" "$BOOTSTRAP_ID" "${1:-unknown}" "${DOWNLOAD_VERSION:-}" "${2:-}" <<'PY' 2>/dev/null || true
+import json, sys, urllib.request
+base, bid, status, version, message = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+body = json.dumps({"bootstrap_id": bid, "status": status, "version": version, "message": message[:500]}).encode()
+req = urllib.request.Request(base.rstrip("/") + "/api/agent/bootstrap/complete",
+    data=body, headers={"Content-Type": "application/json"}, method="POST")
+try:
+    urllib.request.urlopen(req, timeout=10).read()
+except Exception:
+    pass
+PY
+}
+report_failure() {
+  report_complete "failed" "${1:-install failed}"
+}
+trap 'report_failure "install failed (line $LINENO, exit $?)"' ERR
 if [ -z "${DOWNLOAD_URL:-}" ]; then echo "Noder has no xray-agent release URL for this architecture" >&2; exit 1; fi
 if [ -z "${DOWNLOAD_SHA256:-}" ]; then echo "Noder has no SHA256 for this xray-agent release" >&2; exit 1; fi
 if [ -e "$CONFIG_PATH" ] && [ "$FORCE" -ne 1 ]; then
@@ -730,14 +756,14 @@ fi
 
 ARCHIVE="$WORK_DIR/agent.download"
 curl -fsSL --retry 3 --connect-timeout 10 "$DOWNLOAD_URL" -o "$ARCHIVE" ||
-  { echo "xray-agent download failed" >&2; exit 1; }
+  { report_failure "xray-agent download failed"; echo "xray-agent download failed" >&2; exit 1; }
 printf '%s  %s\n' "$DOWNLOAD_SHA256" "$ARCHIVE" | sha256sum -c - >/dev/null ||
-  { echo "xray-agent SHA256 verification failed" >&2; exit 1; }
+  { report_failure "SHA256 verification failed"; echo "xray-agent SHA256 verification failed" >&2; exit 1; }
 AGENT_BINARY="$WORK_DIR/xray-agent"
 if tar -tzf "$ARCHIVE" >/dev/null 2>&1; then
   tar -xzf "$ARCHIVE" -C "$WORK_DIR"
   FOUND_BINARY="$(find "$WORK_DIR" -type f -name xray-agent -perm -u+x | head -n 1)"
-  [ -n "$FOUND_BINARY" ] || { echo "archive does not contain executable xray-agent" >&2; exit 1; }
+  [ -n "$FOUND_BINARY" ] || { report_failure "archive has no xray-agent binary"; echo "archive does not contain executable xray-agent" >&2; exit 1; }
   cp "$FOUND_BINARY" "$AGENT_BINARY"
 else
   cp "$ARCHIVE" "$AGENT_BINARY"
@@ -770,10 +796,14 @@ UNIT
   systemctl daemon-reload
   if [ "$NO_START" -ne 1 ]; then
     systemctl enable --now xray-agent
-    systemctl is-active --quiet xray-agent || { echo "xray-agent service failed to start" >&2; exit 1; }
+    systemctl is-active --quiet xray-agent || { report_failure "xray-agent service failed to start"; echo "xray-agent service failed to start" >&2; exit 1; }
   fi
 fi
+trap - ERR
+report_complete "success" "installed mode=$MODE"
 echo "xray-agent installed: agent_id=$AGENT_ID version=$DOWNLOAD_VERSION mode=$MODE"
+echo "xray-core will be provisioned automatically by xray-agent supervisor on first start"
+echo "verify: systemctl is-active xray-agent && journalctl -u xray-agent -n 50 --no-pager"
 if [ "$MODE" = "binary" ]; then
   echo "start manually: /usr/local/bin/xray-agent -config $CONFIG_PATH"
 elif [ "$NO_START" -eq 1 ]; then
