@@ -1,4 +1,4 @@
-# sing-box launcher: config 优先从服务端拉取（失败回退本地），内核每启动检查更新。
+﻿# sing-box launcher: config 优先从服务端拉取（失败回退本地），内核每启动检查更新。
 # 瘦包：本目录不再内置 sing-box.exe，首次启动自动按 channel 从服务端下载。
 Param(
     [string]$YamlPath = "config.yaml"

@@ -1,4 +1,4 @@
-# xray launcher: config 优先从服务端拉取（失败回退本地），内核每启动检查更新。
+﻿# xray launcher: config 优先从服务端拉取（失败回退本地），内核每启动检查更新。
 # 瘦包：本目录不再内置 xray.exe，首次启动自动按 channel 从服务端下载。
 Param(
     [string]$JsonPath = "config.json"

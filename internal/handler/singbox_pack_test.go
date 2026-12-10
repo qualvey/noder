@@ -252,6 +252,17 @@ func TestUploadRejectsZip(t *testing.T) {
 }
 
 func TestEmbeddedLauncherScripts(t *testing.T) {
+	// launch.ps1 含中文注释，必须带 UTF-8 BOM：Windows PowerShell 5.1 无 BOM 时
+	// 按系统 ANSI 代码页（如中文 CP936）解码，字节错位会吞掉换行、把代码吞进
+	// 注释并报 ParserError（Win10 客户机实测）；有 BOM 时 5.1 按 UTF-8 解码。
+	for name, ps1 := range map[string]string{
+		"singbox": noder.SingLauncherPS1,
+		"xray":    noder.XrayLauncherPS1,
+	} {
+		if !strings.HasPrefix(ps1, "\xEF\xBB\xBF") {
+			t.Fatalf("%s launch.ps1 missing UTF-8 BOM (required for PowerShell 5.1 on non-UTF8 locales)", name)
+		}
+	}
 	if !strings.Contains(noder.SingLauncherPS1, "manifest") {
 		t.Fatal("embedded launch.ps1 missing kernel manifest logic")
 	}
