@@ -1,5 +1,12 @@
 # 对接 Noder：代理订阅交付设计定稿
 
+> ⛔ **已归档（2026-12-07）**：本文已被 Mall ↔ Noder 通信契约 v3.0 替代，
+> 以 `docs/api.md` §5 为准。§13 P0 经核验在 noder 侧均已落地
+> （socks 到期过滤 `service_socks5.go`、注册幂等 `service.go:65-82`、
+> `tag_override #N` 单测覆盖、D10 脚本 `scripts/migrate_d10.sh`）；
+> P2/P3（Mall 建表/`fulfillment`/`dispatcher`/worker）是商城仓库事项。
+> 本文保留为历史设计参考，正文不再更新。
+>
 > ⚠️ **本文已被 Mall ↔ Noder 通信契约 v3.0（对称解耦架构，2026-11-20）替代**：
 > 以 `docs/api.md` §5 为准。核心变更：`activate`/`release` 两阶段取消，改为
 > `provision` 统一 `202` 异步受理 + Noder Webhook 回调结案；端点寻址改为 `endpoint_code`

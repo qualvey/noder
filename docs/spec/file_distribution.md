@@ -132,14 +132,15 @@ nodes:
 - 文件表格：ID / 名称(+备注) / 类型 / 大小 / 模板文件 / 状态灯 / 下载链接（用户下拉 + 一键复制带 token 链接）/ 操作（启停、删除）。
 - 删除复用鼠标位置 Popover 二次确认。
 
-## 7. 测试
+## 7. 测试（Go 仓，`internal/handler`）
 
-`uv run python test_file_dist.py`（23 项断言，覆盖）：
-1. APK 上传 → 内容原样下载 + Content-Disposition。
-2. ZIP 上传 → 自动识别模板 → 下载后模板按用户渲染、公共文件原样。
-3. 无效 token 401、停用文件 404、列表/删除/磁盘清理、管理端无 token 401。
+> 历史 Python 回归链（`test_file_dist.py` 等）已随 Go 重写下线，以以下 Go 单测为准。
 
-回归：`uv run python test_verification.py`、`test_config_override.py`、`test_e2e_http.py` 均通过。
+- `files_upload_test.go`：APK 上传 → 内容原样下载 + Content-Disposition；
+  ZIP 上传 → 自动识别模板 → 下载后模板按用户渲染、公共文件原样；
+  无效 token 401、停用文件 404、列表/删除/磁盘清理、管理端无 token 401。
+- `singbox_pack_test.go`（`TestPurgeDeprecatedZips`）：存量 zip 清理幂等。
+- 跑法：`go test -count=1 -run 'TestFiles|TestPurgeDeprecatedZips' ./internal/handler/`
 
 ### 文本组件 (file_type=text)
 
@@ -149,7 +150,6 @@ nodes:
 
 ## 8. 版本
 
-- pyproject: 0.7.0 → 0.7.1
-- FastAPI app version: 0.9.0 → 0.9.1
-- 修正：text 类型改为死字符原样分发（不渲染占位符/不替换凭证）
-- 新依赖：`python-multipart`（上传）、`pyyaml`（YAML 渲染）；dev 依赖：`httpx2`（TestClient）
+- Go 仓：`go.mod` 为准；上传/渲染/清理逻辑见 `internal/handler/files.go`、`download.go`、`singbox_pack.go`、`xray_pack.go`。
+- 修正（沿用）：text 类型死字符原样分发（不渲染占位符/不替换凭证）。
+- 历史版本（Python 时代，仅备查）：pyproject 0.7.0 → 0.7.1；FastAPI app 0.9.0 → 0.9.1。
