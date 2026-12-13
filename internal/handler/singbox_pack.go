@@ -17,11 +17,12 @@ import (
 	"noder/internal/service/file"
 )
 
-// 瘦包：内核 + launcher 脚本 + 按用户渲染的 config.yaml，打成 ZIP 给外部用户下载。
-// 其他 zip 一律拿掉：本地上传 zip 直接 400，远程拉取的 zip 仅作普通文件原样代理
-// （download.go 不再做模板渲染），存量 zip 包由 PurgeDeprecatedZips 在启动期清理。
+// Slim pack: kernel + launcher scripts + per-user rendered config.yaml, zipped for external download.
+// All other zips are dropped: locally uploaded zips get a direct 400, remotely
+// fetched zips are proxied as-is (download.go no longer renders templates),
+// legacy zip packs are cleaned up at startup by PurgeDeprecatedZips.
 
-// HandleSingPack 按用户动态打出瘦包：
+// HandleSingPack builds a per-user slim pack:
 // GET /dl/sing-pack?token={user_token|sub_tok_*}&channel=stable|beta
 func HandleSingPack(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
@@ -29,7 +30,7 @@ func HandleSingPack(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusUnauthorized, "缺少鉴权 Token (请使用 ?token=xxx)")
 		return
 	}
-	user, err := getActiveUser(r.Context(), token)
+	_, err := getActiveUser(r.Context(), token)
 	if err != nil {
 		HandleAPIError(w, err)
 		return
@@ -60,15 +61,14 @@ func HandleSingPack(w http.ResponseWriter, r *http.Request) {
 	}
 
 	upstream := requestBaseURL(r) + "/sub"
-	configYAML := fmt.Sprintf("# sing-box 一键启动包（服务端按用户渲染，token 请勿外传）\n"+
-		"# user: %s\n"+
+	configYAML := fmt.Sprintf("# sing-box slim package (rendered per user, keep token private)\n"+
 		"upstream_url: \"%s\"\n"+
 		"token: \"%s\"\n"+
 		"config_file: \"config.json\"\n"+
 		"sing_box_bin: \"./sing-box.exe\"\n"+
 		"channel: \"%s\"\n"+
 		"version_file: \"version.json\"\n",
-		user.Name, upstream, token, channel)
+		upstream, token, channel)
 	versionJSON := fmt.Sprintf("{\"version\":%q,\"sha256\":%q,\"channel\":%q}\n", rel.Version, rel.SHA256, rel.Channel)
 
 	var buf bytes.Buffer
@@ -122,8 +122,8 @@ func HandleSingPack(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-// PurgeDeprecatedZips 删除全部存量 zip 分发包（记录 + 磁盘文件），幂等。
-// 瘦包上线后唯一的用户 ZIP 出口是 /dl/sing-pack；远程拉取的新 zip 仅作普通文件代理。
+// PurgeDeprecatedZips removes all legacy zip distribution packs (DB rows + files on disk), idempotent.
+// Only user ZIP exit after slim packs went live is /dl/sing-pack; newly fetched remote zips are proxied as-is.
 func PurgeDeprecatedZips(ctx context.Context) (count int, freedBytes int64, err error) {
 	var zips []model.DistFile
 	if err := db.DB.NewSelect().Model(&zips).Where("file_type = ?", "zip").Scan(ctx); err != nil {

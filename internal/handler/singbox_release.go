@@ -19,9 +19,9 @@ import (
 	"noder/internal/service/file"
 )
 
-// RegisterSingboxReleaseRoutes 内核独立通道：
-//   - Admin: /api/singbox/releases CRUD（手动上传自编译 exe）
-//   - Public: /api/singbox/manifest（ETag/sha256 + 304）+ /dl/kernel/{id}（匿名下载）
+// RegisterSingboxReleaseRoutes standalone kernel channel:
+//   - Admin: /api/singbox/releases CRUD (manually upload self-built exe)
+//   - Public: /api/singbox/manifest (ETag/sha256 + 304) + /dl/kernel/{id} (anonymous download)
 func RegisterSingboxReleaseRoutes(r chi.Router) {
 	r.Route("/api/singbox", func(r chi.Router) {
 		r.Get("/manifest", GetSingboxManifest)
@@ -34,7 +34,7 @@ func RegisterSingboxReleaseRoutes(r chi.Router) {
 		})
 	})
 	r.Get("/dl/kernel/{id}", DownloadSingboxKernel)
-	// 瘦包：内核 + launcher + 按用户渲染的 config.yaml，用户 token 鉴权
+	// Slim pack: kernel + launcher + per-user rendered config.yaml, user token auth
 	r.Get("/dl/sing-pack", HandleSingPack)
 }
 
@@ -62,7 +62,7 @@ func ListSingboxReleases(w http.ResponseWriter, r *http.Request) {
 	RespondJSON(w, http.StatusOK, rows)
 }
 
-// UploadSingboxRelease 纯手动上传（D6：用户自编译，不做远端 URL 拉取）。
+// UploadSingboxRelease manual upload only (D6: user builds the binary, no remote URL fetch).
 // multipart: file(*.exe) + version + channel(stable|beta) + remark? + force?
 func UploadSingboxRelease(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, config.MaxFileSize+10<<20)
@@ -81,7 +81,7 @@ func UploadSingboxRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	defer mrFile.Close()
 
-	// 首版仅 windows/amd64（D4），其他值直接 400，避免误传。
+	// First release supports windows/amd64 only (D4); anything else is a direct 400 to avoid wrong uploads.
 	arch := strings.TrimSpace(r.FormValue("arch"))
 	if arch == "" {
 		arch = "amd64"
@@ -101,7 +101,7 @@ func UploadSingboxRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	version := strings.TrimSpace(r.FormValue("version"))
 	if version == "" {
-		// 兼容：文件名兜底（如 sing-box-1.12.0.exe），否则要求显式传 version。
+		// Compat: fall back to the file name (e.g. sing-box-1.12.0.exe), otherwise require an explicit version.
 		base := strings.TrimSuffix(header.Filename, filepath.Ext(header.Filename))
 		base = strings.TrimPrefix(strings.ToLower(base), "sing-box-")
 		base = strings.TrimPrefix(base, "sing_box-")
@@ -158,7 +158,7 @@ func UploadSingboxRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	sha := hex.EncodeToString(hasher.Sum(nil))
 
-	// 幂等：同版本+arch+platform+channel 视为同一制品。
+	// Idempotent: same version+arch+platform+channel counts as the same artifact.
 	var existing model.SingboxRelease
 	found := false
 	if err := db.DB.NewSelect().Model(&existing).
@@ -173,7 +173,7 @@ func UploadSingboxRelease(w http.ResponseWriter, r *http.Request) {
 		}
 		dst := singboxStoredPath(existing.StoredName)
 		if err := os.Rename(tmpName, dst); err != nil {
-			// 跨盘回退：流式拷贝
+			// Cross-disk fallback: streaming copy
 			in, oerr := os.Open(tmpName)
 			if oerr != nil {
 				RespondError(w, http.StatusInternalServerError, "Failed to write file: "+oerr.Error())
@@ -320,9 +320,9 @@ func DeleteSingboxRelease(w http.ResponseWriter, r *http.Request) {
 	RespondJSON(w, http.StatusOK, map[string]string{"message": "deleted"})
 }
 
-// GetSingboxManifest 公开匿名（D5，CDN 友好）：
+// GetSingboxManifest public anonymous (D5, CDN friendly):
 // GET /api/singbox/manifest?arch=amd64&platform=windows&channel=stable
-// 返回最新一条 is_active=1，ETag = sha256，支持 If-None-Match → 304。
+// Returns the latest is_active=1 row, ETag = sha256, supports If-None-Match -> 304.
 func GetSingboxManifest(w http.ResponseWriter, r *http.Request) {
 	arch := strings.TrimSpace(r.URL.Query().Get("arch"))
 	if arch == "" {
@@ -365,7 +365,7 @@ func GetSingboxManifest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// DownloadSingboxKernel 公开匿名下载（D5）：仅 is_active=1 可下。
+// DownloadSingboxKernel public anonymous download (D5): only is_active=1 is downloadable.
 func DownloadSingboxKernel(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {

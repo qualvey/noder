@@ -111,6 +111,11 @@ func TestHandleSingPack(t *testing.T) {
 	if !strings.Contains(entries["version.json"], `"version":"2.0.0"`) {
 		t.Fatalf("version.json mismatch: %s", entries["version.json"])
 	}
+	for i := 0; i < len(entries["config.yaml"]); i++ {
+		if entries["config.yaml"][i] > 0x7F {
+			t.Fatalf("config.yaml is not pure ASCII at byte %d; keep its comments in English", i)
+		}
+	}
 	if !strings.Contains(entries["launch.ps1"], "manifest") {
 		t.Fatal("launch.ps1 does not look like the slim launcher")
 	}
@@ -145,7 +150,7 @@ func TestHandleSingPackDetectsCorruptKernel(t *testing.T) {
 	if err := db.DB.NewSelect().Model(&rel).Where("version = ?", "2.0.0").Scan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	// 篡改磁盘文件，sha 与 DB 记录不一致
+	// Tamper with the on-disk file so its sha no longer matches the DB record
 	if err := os.WriteFile(singboxStoredPath(rel.StoredName), []byte("tampered"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +215,7 @@ func TestPurgeDeprecatedZips(t *testing.T) {
 			t.Errorf("zip row still in DB: id=%d", d.ID)
 		}
 	}
-	// apk 不受影响
+	// apk is unaffected
 	var kept model.DistFile
 	if err := db.DB.NewSelect().Model(&kept).Where("id = ?", apk.ID).Scan(t.Context()); err != nil {
 		t.Fatalf("apk row missing: %v", err)
@@ -219,7 +224,7 @@ func TestPurgeDeprecatedZips(t *testing.T) {
 		t.Fatalf("apk file missing: %v", serr)
 	}
 
-	// 幂等：第二次返回 0
+	// Idempotent: second run returns 0
 	n2, _, err := PurgeDeprecatedZips(t.Context())
 	if err != nil || n2 != 0 {
 		t.Fatalf("second purge = %d, %v want 0, nil", n2, err)
@@ -229,21 +234,21 @@ func TestPurgeDeprecatedZips(t *testing.T) {
 func TestUploadRejectsZip(t *testing.T) {
 	router := setupUploadTest(t)
 
-	// .zip 文件：400
+	// .zip file: 400
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, newUploadRequest(t, "pack.zip", []byte("PK fake"), nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("zip upload status = %d want 400 body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 显式 file_type=zip：400
+	// Explicit file_type=zip: 400
 	rec2 := httptest.NewRecorder()
 	router.ServeHTTP(rec2, newUploadRequest(t, "note.bin", []byte("hi"), map[string]string{"file_type": "zip"}))
 	if rec2.Code != http.StatusBadRequest {
 		t.Fatalf("explicit zip status = %d want 400 body=%s", rec2.Code, rec2.Body.String())
 	}
 
-	// apk 仍可上传
+	// apk upload still works
 	rec3 := httptest.NewRecorder()
 	router.ServeHTTP(rec3, newUploadRequest(t, "app.apk", []byte("apk"), nil))
 	if rec3.Code != http.StatusOK {
@@ -252,18 +257,22 @@ func TestUploadRejectsZip(t *testing.T) {
 }
 
 func TestEmbeddedLauncherScripts(t *testing.T) {
-	// launch.ps1 must stay pure ASCII (English comments only): Windows
+	// Everything shipped in the slim packs must stay pure ASCII (English comments only): Windows
 	// PowerShell 5.1 decodes BOM-less scripts with the system ANSI codepage
 	// (e.g. CP936 on zh-CN Windows 10), which mangles non-ASCII bytes and
 	// can swallow newlines, breaking parsing (seen on a customer machine:
 	// ParserError at 138:10 / 185:1). ASCII decodes identically everywhere.
-	for name, ps1 := range map[string]string{
-		"singbox": noder.SingLauncherPS1,
-		"xray":    noder.XrayLauncherPS1,
+	// This covers launch.ps1, start.bat, and the per-user rendered configs
+	// (config.yaml / config.json), including user-controlled values.
+	for name, content := range map[string]string{
+		"singbox launch.ps1": noder.SingLauncherPS1,
+		"xray launch.ps1":    noder.XrayLauncherPS1,
+		"singbox start.bat":  noder.SingLauncherBat,
+		"xray start.bat":     noder.XrayLauncherBat,
 	} {
-		for i := 0; i < len(ps1); i++ {
-			if ps1[i] > 0x7F {
-				t.Fatalf("%s launch.ps1 is not pure ASCII at byte %d; keep its comments in English", name, i)
+		for i := 0; i < len(content); i++ {
+			if content[i] > 0x7F {
+				t.Fatalf("%s is not pure ASCII at byte %d; keep its comments in English", name, i)
 			}
 		}
 	}

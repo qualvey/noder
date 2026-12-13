@@ -15,9 +15,9 @@ import (
 	"noder/internal/model"
 )
 
-// 瘦包：xray 内核 + launcher 脚本 + 按用户渲染的 config.json，打成 ZIP 给外部用户下载。
+// Slim pack: xray kernel + launcher scripts + per-user rendered config.json, zipped for external download.
 
-// HandleXrayPack 按用户动态打出瘦包：
+// HandleXrayPack builds a per-user slim pack:
 // GET /dl/xray-pack?token={user_token|sub_tok_*}&channel=stable|beta
 func HandleXrayPack(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
@@ -25,7 +25,7 @@ func HandleXrayPack(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusUnauthorized, "缺少鉴权 Token (请使用 ?token=xxx)")
 		return
 	}
-	user, err := getActiveUser(r.Context(), token)
+	_, err := getActiveUser(r.Context(), token)
 	if err != nil {
 		HandleAPIError(w, err)
 		return
@@ -56,8 +56,8 @@ func HandleXrayPack(w http.ResponseWriter, r *http.Request) {
 	}
 
 	upstream := requestBaseURL(r) + "/sub"
-	configJSON := fmt.Sprintf("{\n  \"_note\": \"xray 一键启动包（服务端按用户渲染，token 请勿外传）, user: %s\",\n  \"upstream_url\": \"%s\",\n  \"token\": \"%s\",\n  \"channel\": \"%s\"\n}\n",
-		user.Name, upstream, token, channel)
+	configJSON := fmt.Sprintf("{\n  \"_note\": \"xray slim package (rendered per user, keep token private)\",\n  \"upstream_url\": \"%s\",\n  \"token\": \"%s\",\n  \"channel\": \"%s\"\n}\n",
+		upstream, token, channel)
 	versionJSON := fmt.Sprintf("{\"version\":%q,\"sha256\":%q,\"channel\":%q}\n", rel.Version, rel.SHA256, rel.Channel)
 
 	var buf bytes.Buffer

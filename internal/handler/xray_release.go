@@ -19,9 +19,9 @@ import (
 	"noder/internal/service/file"
 )
 
-// RegisterXrayReleaseRoutes xray 内核独立通道（与 singbox 对等，独立表）：
-//   - Admin: /api/xray/releases CRUD（手动上传 xray.exe）
-//   - Public: /api/xray/manifest（ETag/sha256 + 304）+ /dl/xray-kernel/{id}（匿名下载）
+// RegisterXrayReleaseRoutes standalone xray kernel channel (mirrors singbox, separate table):
+//   - Admin: /api/xray/releases CRUD (manually upload xray.exe)
+//   - Public: /api/xray/manifest (ETag/sha256 + 304) + /dl/xray-kernel/{id} (anonymous download)
 func RegisterXrayReleaseRoutes(r chi.Router) {
 	r.Route("/api/xray", func(r chi.Router) {
 		r.Get("/manifest", GetXrayManifest)
@@ -34,7 +34,7 @@ func RegisterXrayReleaseRoutes(r chi.Router) {
 		})
 	})
 	r.Get("/dl/xray-kernel/{id}", DownloadXrayKernel)
-	// 瘦包：内核 + launcher + 按用户渲染的 config.json，用户 token 鉴权
+	// Slim pack: kernel + launcher + per-user rendered config.json, user token auth
 	r.Get("/dl/xray-pack", HandleXrayPack)
 }
 
@@ -62,7 +62,7 @@ func ListXrayReleases(w http.ResponseWriter, r *http.Request) {
 	RespondJSON(w, http.StatusOK, rows)
 }
 
-// UploadXrayRelease 纯手动上传（用户自备 xray.exe）。
+// UploadXrayRelease manual upload only (user provides xray.exe).
 // multipart: file(*.exe) + version + channel(stable|beta) + remark? + force?
 func UploadXrayRelease(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, config.MaxFileSize+10<<20)
@@ -310,7 +310,7 @@ func DeleteXrayRelease(w http.ResponseWriter, r *http.Request) {
 	RespondJSON(w, http.StatusOK, map[string]string{"message": "deleted"})
 }
 
-// GetXrayManifest 公开匿名（CDN 友好）：
+// GetXrayManifest public anonymous (CDN friendly):
 // GET /api/xray/manifest?arch=amd64&platform=windows&channel=stable
 func GetXrayManifest(w http.ResponseWriter, r *http.Request) {
 	arch := strings.TrimSpace(r.URL.Query().Get("arch"))
@@ -354,7 +354,7 @@ func GetXrayManifest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// DownloadXrayKernel 公开匿名下载：仅 is_active=1 可下。
+// DownloadXrayKernel public anonymous download: only is_active=1 is downloadable.
 func DownloadXrayKernel(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
