@@ -38,8 +38,8 @@ function clamp() {
   const r = el.getBoundingClientRect()
   const pad = 8
   pos.value = {
-    x: Math.min(props.x, window.innerWidth - r.width - pad),
-    y: Math.min(props.y, window.innerHeight - r.height - pad),
+    x: Math.max(pad, Math.min(props.x, window.innerWidth - r.width - pad)),
+    y: Math.max(pad, Math.min(props.y, window.innerHeight - r.height - pad)),
   }
 }
 

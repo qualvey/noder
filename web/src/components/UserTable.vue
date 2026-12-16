@@ -54,7 +54,7 @@ function onBeforeLeave(el: Element) {
 </script>
 
 <template>
-  <div class="table-container">
+  <div class="table-container" tabindex="0" role="region" :aria-label="t('users.headerTitle')">
     <table class="data-table">
       <thead>
         <tr>
@@ -186,6 +186,17 @@ function onBeforeLeave(el: Element) {
                   <path d="m10.85 12.15 8.5-8.5"></path>
                   <path d="m18 5 2 2"></path>
                   <path d="m15 8 2 2"></path>
+                </svg>
+              </IconButton>
+              <IconButton
+                :tip="t('users.colActions')"
+                variant="secondary"
+                @click.stop="emit('row-contextmenu', $event, user)"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="5" r="1.5" />
+                  <circle cx="12" cy="12" r="1.5" />
+                  <circle cx="12" cy="19" r="1.5" />
                 </svg>
               </IconButton>
               <IconButton

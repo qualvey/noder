@@ -33,11 +33,18 @@ const loadingDownloadHistory = ref(false)
 const showTemplateBranchModal = ref(false)
 const credentialsUser = ref<User | null>(null)
 
-// 右键菜单：复制订阅链接
+// 右键菜单 / 移动端操作按钮：复制订阅链接
 function onRowContextMenu(e: MouseEvent, user: User) {
   e.preventDefault()
   e.stopPropagation() // 避免被 ContextMenu 的文档级 contextmenu 监听立即关闭
-  ctxMenu.value = { x: e.clientX, y: e.clientY, user }
+  let x = e.clientX
+  let y = e.clientY
+  if (!x && !y && e.currentTarget instanceof Element) {
+    const rect = e.currentTarget.getBoundingClientRect()
+    x = rect.right
+    y = rect.bottom
+  }
+  ctxMenu.value = { x, y, user }
 }
 
 function closeCtxMenu() {
