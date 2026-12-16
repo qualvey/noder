@@ -596,7 +596,7 @@ body {
   margin-top: auto;
 }
 
-/* 表格 Data Table Style — 横滑阴影提示 + 圆角统一 */
+/* 表格 Data Table Style — 圆角统一 */
 .table-container {
   background: var(--bg-card);
   border: 1px solid var(--border-glass);
@@ -604,29 +604,6 @@ body {
   overflow-x: auto;
   overflow-y: hidden;
   backdrop-filter: blur(8px);
-  position: relative;
-}
-/* 右侧渐变阴影暗示可横滑（仅当内容溢出时可见） */
-.table-container::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 24px;
-  background: linear-gradient(to right, transparent, rgba(0,0,0,0.08));
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-.table-container:hover::after {
-  opacity: 1;
-}
-[data-theme='light'] .table-container::after {
-  background: linear-gradient(to right, transparent, rgba(0,0,0,0.06));
-}
-@media (max-width: 640px) {
-  .table-container::after { opacity: 1; }
 }
 
 /* 用户表格行过渡与移位动画 (FLIP) */
