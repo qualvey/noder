@@ -123,7 +123,7 @@ watch(
               @click="closeDrawer"
             >
               <span class="flex items-center gap-3 min-w-0">
-                <span class="flex h-5 w-5 shrink-0 items-center justify-center">
+                <span class="flex h-5 w-5 shrink-0 items-center justify-center [&_.nav-svg]:h-[18px] [&_.nav-svg]:w-[18px]">
                   <SidebarNavIcon :name="item.icon" />
                 </span>
                 <span class="truncate">{{ t(item.labelKey) }}</span>
