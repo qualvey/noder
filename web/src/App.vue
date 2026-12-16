@@ -10,14 +10,13 @@ import { useAuth } from './composables/useAuth'
 import { ToastKey, PopoverKey, MetricsKey } from './injectionKeys'
 import { setLocale, type LocaleType } from './i18n'
 import { api } from './api'
-import { mainNavItems, type TabKey } from './navigation'
+import { type TabKey } from './navigation'
 import { useStorage } from './composables/useStorage'
-import { useTabStickyNav } from './composables/useTabStickyNav'
 import Sidebar from './components/Sidebar.vue'
 import UnlockScreen from './components/UnlockScreen.vue'
 import MobileTopbar from './components/MobileTopbar.vue'
+import MobileDrawer from './components/MobileDrawer.vue'
 import MetricsCards from './components/MetricsCards.vue'
-import TabNavigation from './components/TabNavigation.vue'
 import MobileTokenModal from './components/MobileTokenModal.vue'
 import ToastHost from './components/ToastHost.vue'
 import ConfirmPopover from './components/ConfirmPopover.vue'
@@ -57,12 +56,8 @@ const showToken = ref(false)
 const unlockError = ref(false)
 const metrics = ref({ nodes: 0, users: 0, dispatchOffline: 0 })
 
-const tabs = computed(() =>
-  mainNavItems.map((item) => ({ key: item.key, to: item.to, label: t(item.labelKey) })),
-)
-const { stickyAnchorRef, tabNavPinned, isHeightExpanded } = useTabStickyNav(activeTab)
-
 const isSidebarCollapsed = ref(getBoolean('noder_sidebar_collapsed'))
+const isMobileDrawerOpen = ref(false)
 
 // ============== 语言切换 ==============
 function toggleLocale() {
@@ -154,24 +149,21 @@ updateMetrics.value = updateMetricsCallback
       </div>
 
       <div class="app-viewport">
-        <MobileTopbar :theme="theme" @toggle-locale="toggleLocale" @toggle-theme="toggleTheme"
-          @open-token="openMobileTokenModal" />
+        <MobileTopbar :theme="theme" :drawer-open="isMobileDrawerOpen" @open-menu="isMobileDrawerOpen = true"
+          @toggle-locale="toggleLocale" @toggle-theme="toggleTheme" @open-token="openMobileTokenModal" />
 
         <main class="container app-content-container">
           <MetricsCards v-if="activeTab !== 'tools'" :nodes="metrics.nodes" :users="metrics.users" />
 
-          <!-- 移动端吸附 Tab 导航栏 -->
-          <div ref="stickyAnchorRef" class="tab-sticky-anchor mobile-nav-anchor"></div>
-
-          <TabNavigation :tabs="tabs" :active-tab="activeTab" :pinned="tabNavPinned" />
-
           <!-- 页面视图容器 -->
-          <div class="tab-view-container" :class="{ 'sticky-expanded': isHeightExpanded }">
+          <div class="tab-view-container">
             <RouterView />
           </div>
         </main>
       </div>
     </div>
+
+    <MobileDrawer v-model:open="isMobileDrawerOpen" :active-tab="activeTab" :metrics="metrics" />
 
     <MobileTokenModal :open="isMobileTokenModalOpen" :token="mobileTokenInput" :show-password="showToken"
       @update:open="(val) => (isMobileTokenModalOpen = val)" @update:token="(val) => (mobileTokenInput = val)"

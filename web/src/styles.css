@@ -1089,3 +1089,41 @@ body {
     transform: rotate(360deg);
   }
 }
+
+/* 移动端导航抽屉：原生 <dialog> top-layer 遮罩与滑入动画 */
+.mobile-drawer-dialog::backdrop {
+  background: var(--overlay);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  opacity: 1;
+  transition: opacity 0.22s ease;
+}
+
+.mobile-drawer-dialog .mobile-drawer-sheet {
+  transform: translateX(0);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@starting-style {
+  .mobile-drawer-dialog[open]::backdrop {
+    opacity: 0;
+  }
+  .mobile-drawer-dialog[open] .mobile-drawer-sheet {
+    transform: translateX(-100%);
+  }
+}
+
+.mobile-drawer-dialog.is-closing::backdrop {
+  opacity: 0;
+}
+
+.mobile-drawer-dialog.is-closing .mobile-drawer-sheet {
+  transform: translateX(-100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-drawer-dialog::backdrop,
+  .mobile-drawer-dialog .mobile-drawer-sheet {
+    transition: none;
+  }
+}
