@@ -376,7 +376,7 @@ watch(() => props.open, (val) => {
 <style scoped>
 .modal-wide {
   max-width: 900px;
-  width: 90vw;
+  width: min(94vw, 900px);
 }
 .branch-section-title {
   margin: 0 0 16px;
@@ -386,6 +386,11 @@ watch(() => props.open, (val) => {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 16px;
+}
+@media (max-width: 640px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .form-span-full {
   grid-column: 1 / -1;
@@ -406,6 +411,7 @@ watch(() => props.open, (val) => {
 }
 .branch-toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 16px;
 }

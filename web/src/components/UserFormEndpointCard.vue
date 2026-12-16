@@ -356,6 +356,16 @@ const {
   line-height: 1;
   flex-shrink: 0;
 }
+@media (max-width: 640px) {
+  .endpoint-node-select,
+  .endpoint-tag-input,
+  .endpoint-uuid-wrap,
+  .endpoint-pwd-wrap {
+    min-width: 0;
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}
 .btn-sort-action {
   background: var(--bg-soft);
   border: 1px solid var(--border-glass);

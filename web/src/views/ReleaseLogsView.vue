@@ -744,6 +744,12 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
   grid-template-columns: 110px 1fr;
   gap: 6px;
 }
+@media (max-width: 520px) {
+  .detail-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
 .detail-label { color: var(--text-muted); }
 .detail-code { word-break: break-all; }
 .detail-message {
