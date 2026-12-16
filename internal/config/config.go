@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	qenv "github.com/qualvey/pkg/env"
 )
@@ -175,6 +176,11 @@ func syncGlobals(baseDir string) {
 	if ClientJWTSecret == "" {
 		ClientJWTSecret = AdminSecretToken
 	}
+}
+
+// HasExplicitAdminToken 返回是否通过环境变量或 .env 显式配置了 ADMIN_SECRET_TOKEN。
+func HasExplicitAdminToken() bool {
+	return strings.TrimSpace(Cfg.AdminSecretToken) != ""
 }
 
 // syncDevFallbacks 非生产环境保持历史硬编码默认值，避免老部署/单测因缺变量启动失败。

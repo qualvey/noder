@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"noder/internal/config"
+	"noder/internal/db"
+	"noder/internal/model"
 )
 
 func TestAuthRoutes(t *testing.T) {
@@ -83,5 +85,53 @@ func TestAuthRoutes(t *testing.T) {
 	r.ServeHTTP(wForceLocal, reqForceLocal)
 	if wForceLocal.Code != http.StatusOK {
 		t.Fatalf("expected 200 on force-change from localhost, got %d: %s", wForceLocal.Code, wForceLocal.Body.String())
+	}
+}
+
+func TestExplicitAdminTokenSyncOnSeed(t *testing.T) {
+	_, cleanup := setupServiceTest(t)
+	defer cleanup()
+
+	origCfgToken := config.Cfg.AdminSecretToken
+	origToken := config.AdminSecretToken
+	defer func() {
+		config.Cfg.AdminSecretToken = origCfgToken
+		config.AdminSecretToken = origToken
+	}()
+
+	// 1. 模拟数据库已存在旧密码
+	_, err := db.DB.NewInsert().Model(&model.AppSetting{
+		Key: "admin_secret_token", Value: "old-db-token",
+	}).On("CONFLICT (key) DO UPDATE").Set("value = EXCLUDED.value").Exec(t.Context())
+	if err != nil {
+		t.Fatalf("seed old token: %v", err)
+	}
+
+	// 2. 未显式配置 ADMIN_SECRET_TOKEN 时，保留数据库现有密码
+	config.Cfg.AdminSecretToken = ""
+	config.AdminSecretToken = "admin-secret"
+	if err := db.SeedDefaultData(t.Context()); err != nil {
+		t.Fatalf("SeedDefaultData without explicit token: %v", err)
+	}
+	var s1 model.AppSetting
+	if err := db.DB.NewSelect().Model(&s1).Where("key = ?", "admin_secret_token").Scan(t.Context()); err != nil {
+		t.Fatalf("read token 1: %v", err)
+	}
+	if s1.Value != "old-db-token" {
+		t.Fatalf("expected old-db-token to be preserved, got %q", s1.Value)
+	}
+
+	// 3. 显式配置 ADMIN_SECRET_TOKEN 时，启动同步覆盖数据库
+	config.Cfg.AdminSecretToken = "env-override-token"
+	config.AdminSecretToken = "env-override-token"
+	if err := db.SeedDefaultData(t.Context()); err != nil {
+		t.Fatalf("SeedDefaultData with explicit token: %v", err)
+	}
+	var s2 model.AppSetting
+	if err := db.DB.NewSelect().Model(&s2).Where("key = ?", "admin_secret_token").Scan(t.Context()); err != nil {
+		t.Fatalf("read token 2: %v", err)
+	}
+	if s2.Value != "env-override-token" {
+		t.Fatalf("expected env-override-token, got %q", s2.Value)
 	}
 }

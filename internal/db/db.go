@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -412,14 +413,24 @@ func randomHex(bytesLen int) string {
 }
 
 func SeedDefaultData(ctx context.Context) error {
-	// 管理员密钥迁移到数据库。已有部署首次启动时从环境变量导入。
-	var adminSetting model.AppSetting
-	adminErr := DB.NewSelect().Model(&adminSetting).Where("key = ?", "admin_secret_token").Scan(ctx)
-	if adminErr != nil {
+	// 若通过环境变量/.env 显式配置了 ADMIN_SECRET_TOKEN，启动时同步覆盖数据库，避免配置漂移静默失效；
+	// 未显式配置时仅在首次建库写入默认值，保留运行时通过后台修改的密钥。
+	if config.HasExplicitAdminToken() {
 		if _, err := DB.NewInsert().Model(&model.AppSetting{
 			Key: "admin_secret_token", Value: config.AdminSecretToken,
-		}).Exec(ctx); err != nil {
+		}).On("CONFLICT (key) DO UPDATE").Set("value = EXCLUDED.value").Exec(ctx); err != nil {
 			return err
+		}
+		slog.Info("admin_secret_token synced from ADMIN_SECRET_TOKEN")
+	} else {
+		var adminSetting model.AppSetting
+		adminErr := DB.NewSelect().Model(&adminSetting).Where("key = ?", "admin_secret_token").Scan(ctx)
+		if adminErr != nil {
+			if _, err := DB.NewInsert().Model(&model.AppSetting{
+				Key: "admin_secret_token", Value: config.AdminSecretToken,
+			}).Exec(ctx); err != nil {
+				return err
+			}
 		}
 	}
 
