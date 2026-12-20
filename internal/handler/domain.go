@@ -23,6 +23,7 @@ func RegisterDomainRoutes(r chi.Router) {
 		r.Use(AdminAuth)
 		r.Get("/", ListCredentials)
 		r.Put("/{id}", UpdateCredential)
+		r.Delete("/{id}", DeleteCredential)
 	})
 	r.Route("/api/access-grants", func(r chi.Router) {
 		r.Use(AdminAuth)
@@ -418,6 +419,60 @@ func UpdateCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	RespondJSON(w, http.StatusOK, credential)
+}
+
+// DeleteCredential 删除孤立凭证（已无任何 AccessGrant）。删除实例只删 grant 行、
+// 不删凭证，删完最后一个实例后凭证会留作孤立卡片；本接口是它的清理入口。
+// 仍有实例时拒绝（先走删除实例逐个删）；含商城 grant 时按方案 A 锁定 409。
+func DeleteCredential(w http.ResponseWriter, r *http.Request) {
+	credentialID := chi.URLParam(r, "id")
+	var credential model.Credential
+	if err := db.DB.NewSelect().Model(&credential).Where("id = ?", credentialID).Scan(r.Context()); err != nil {
+		RespondError(w, http.StatusNotFound, "Credential not found")
+		return
+	}
+	var grants []*model.AccessGrant
+	if err := db.DB.NewSelect().Model(&grants).Where("credential_id = ?", credential.ID).Scan(r.Context()); err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, g := range grants {
+		if isMallManagedGrant(g) {
+			RespondError(w, http.StatusConflict, mallCredentialLockMessage(nil))
+			return
+		}
+	}
+	if len(grants) > 0 {
+		RespondError(w, http.StatusConflict, "Credential still has access grants; delete instances first")
+		return
+	}
+
+	tx, err := db.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.NewDelete().Model((*model.CredentialDeployment)(nil)).
+		Where("credential_id = ?", credential.ID).Exec(r.Context()); err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	res, err := tx.NewDelete().Model((*model.Credential)(nil)).Where("id = ?", credential.ID).Exec(r.Context())
+	if err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		RespondError(w, http.StatusNotFound, "Credential not found")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	RespondJSON(w, http.StatusOK, map[string]string{"message": "Credential deleted"})
 }
 
 type AccessGrantInput struct {

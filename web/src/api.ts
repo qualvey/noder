@@ -207,6 +207,8 @@ export const api = {
     },
     update: (id: string, body: { uuid_value?: string; username?: string; password?: string; status?: string; expires_at?: string | null }) =>
       request<CredentialRotateResult>(`/api/credentials/${encodeURIComponent(id)}`, { method: 'PUT', body }),
+    remove: (id: string) =>
+      request<{ message: string }>(`/api/credentials/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   },
   accessGrants: {
     list: (userId?: number) => {

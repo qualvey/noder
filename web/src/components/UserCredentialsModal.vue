@@ -75,6 +75,7 @@ const creatingGrantCredId = ref<string | null>(null)
 // 有凭证时由头部按钮展开；不占用 creatingGrantCredId（那是给既有凭证绑新实例）。
 const creatingIndependent = ref(false)
 const savingGrant = ref(false)
+const deletingCredentialId = ref<string | null>(null)
 const grantForm = ref<GrantFormState>(emptyGrantForm())
 
 function emptyGrantForm(): GrantFormState {
@@ -497,6 +498,35 @@ function requestDeleteGrant(g: CredentialGrantView, e: MouseEvent) {
   }
 }
 
+// 孤立凭证（已无 AccessGrant）清理入口：删除实例只删 grant 行、不删凭证，
+// 删完最后一个实例后的空卡用这里整卡删除。含实例时按钮不渲染，后端也拒绝。
+function requestDeleteCredential(c: CredentialView, e: MouseEvent) {
+  if (credentialHasMallGrant(c)) {
+    toast?.(t('users.credentials.mallLockedHint'), 'error')
+    return
+  }
+  const el = e.currentTarget as Element
+  const doDelete = async () => {
+    deletingCredentialId.value = c.id
+    try {
+      await api.credentials.remove(c.id)
+      toast?.(t('users.credentials.credentialDeleted'), 'info')
+      if (editingId.value === c.id) cancelEdit()
+      await load()
+      emit('updated')
+    } catch (err) {
+      toast?.((err as Error).message, 'error')
+    } finally {
+      deletingCredentialId.value = null
+    }
+  }
+  if (popover) {
+    popover.show(el, t('users.credentials.deleteCredentialConfirm'), doDelete)
+  } else {
+    void doDelete()
+  }
+}
+
 watch(
   () => [props.open, props.user?.id],
   ([open]) => {
@@ -647,6 +677,15 @@ watch(
                 @click="startEdit(c)"
               >
                 {{ t('users.credentials.edit') }}
+              </button>
+              <button
+                v-if="!grantsOf(c).length && !credentialHasMallGrant(c)"
+                type="button"
+                class="btn btn-danger btn-sm"
+                :disabled="deletingCredentialId === c.id"
+                @click="requestDeleteCredential(c, $event)"
+              >
+                {{ t('users.credentials.deleteCredential') }}
               </button>
             </div>
 

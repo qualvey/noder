@@ -154,6 +154,10 @@ func TestMallManagedAccessGrantLocked(t *testing.T) {
 	if wCredStatus.Code != http.StatusConflict {
 		t.Fatalf("credential revoke: expected 409 locked, got %d %s", wCredStatus.Code, wCredStatus.Body.String())
 	}
+	wCredDelete := doAdmin(t, r, "DELETE", "/api/credentials/"+grant.CredentialID, nil)
+	if wCredDelete.Code != http.StatusConflict || !strings.Contains(wCredDelete.Body.String(), "Mall-managed credential is locked") {
+		t.Fatalf("credential delete: expected 409 locked, got %d %s", wCredDelete.Code, wCredDelete.Body.String())
+	}
 	// 含商城 grant 的 credential 不再以 existing 模式绑新手工实例；手工开通走 new 模式。
 	wBind := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
 		"user_id":       grant.UserID,
@@ -195,6 +199,73 @@ func TestMallManagedAccessGrantLocked(t *testing.T) {
 	}
 	if credAfter.UUIDValue == nil || credBefore.UUIDValue == nil || *credAfter.UUIDValue != *credBefore.UUIDValue {
 		t.Fatalf("mall credential uuid must be unchanged: %+v", credAfter)
+	}
+}
+
+// 删除实例只删 AccessGrant 行，凭证会留作孤立卡片；DELETE /api/credentials/{id}
+// 是孤立凭证的清理入口：仍有实例时拒绝，删完实例后可整卡删除（含部署行）。
+func TestDeleteOrphanCredential(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterDomainRoutes(r)
+	ctx := context.Background()
+
+	node := seedV3Node(t, "orphan-vless", "ep-orphan", "vless")
+	seedV3Binding(t, node.ID)
+	u := &model.User{Name: "orphan-user", Token: uuid.NewString(), IsActive: true, Status: "active"}
+	if _, err := db.DB.NewInsert().Model(u).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	credID := uuid.NewString()
+	credUUID := uuid.NewString()
+	if _, err := db.DB.NewInsert().Model(&model.Credential{
+		ID: credID, UserID: u.ID, Scheme: "vless", UUIDValue: &credUUID,
+		SecretConfig: "{}", Status: model.CredentialStatusActive,
+	}).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	grantID := uuid.NewString()
+	if _, err := db.DB.NewInsert().Model(&model.AccessGrant{
+		ID: grantID, UserID: u.ID, EndpointID: node.ID, CredentialID: credID,
+		Status: model.AccessGrantStatusActive, OverrideConfig: "{}",
+	}).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.NewInsert().Model(&model.CredentialDeployment{
+		CredentialID: credID, EndpointID: node.ID, AgentNodeID: "ag_v3_" + itoa64(node.ID),
+		DesiredState: model.CredentialStatusActive, AppliedState: "unknown", Revision: "1",
+	}).Exec(ctx); err != nil {
+		t.Fatalf("insert deployment: %v", err)
+	}
+
+	// 仍有实例时拒绝删凭证。
+	wEarly := doAdmin(t, r, "DELETE", "/api/credentials/"+credID, nil)
+	if wEarly.Code != http.StatusConflict {
+		t.Fatalf("delete credential with grants: expected 409, got %d %s", wEarly.Code, wEarly.Body.String())
+	}
+
+	// 删除实例（grant）后凭证变孤立，此时可整卡删除。
+	wDelGrant := doAdmin(t, r, "DELETE", "/api/access-grants/"+grantID, nil)
+	if wDelGrant.Code != http.StatusOK {
+		t.Fatalf("delete grant: expected 200, got %d %s", wDelGrant.Code, wDelGrant.Body.String())
+	}
+	wDelCred := doAdmin(t, r, "DELETE", "/api/credentials/"+credID, nil)
+	if wDelCred.Code != http.StatusOK {
+		t.Fatalf("delete orphan credential: expected 200, got %d %s", wDelCred.Code, wDelCred.Body.String())
+	}
+	var checkCred model.Credential
+	if err := db.DB.NewSelect().Model(&checkCred).Where("id = ?", credID).Scan(ctx); err == nil {
+		t.Fatalf("expected orphan credential to be deleted")
+	}
+	var checkDep model.CredentialDeployment
+	if err := db.DB.NewSelect().Model(&checkDep).Where("credential_id = ?", credID).Scan(ctx); err == nil {
+		t.Fatalf("expected deployments of orphan credential to be deleted")
+	}
+
+	// 再删一次 → 404。
+	wAgain := doAdmin(t, r, "DELETE", "/api/credentials/"+credID, nil)
+	if wAgain.Code != http.StatusNotFound {
+		t.Fatalf("delete again: expected 404, got %d %s", wAgain.Code, wAgain.Body.String())
 	}
 }
 
