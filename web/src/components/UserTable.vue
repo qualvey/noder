@@ -107,7 +107,7 @@ function onBeforeLeave(el: Element) {
               @click.stop="emit('copy-value', user.uuid, 'UUID')"
             >
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span>
-              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[190px] truncate px-[7px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.uuid }}</code>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[136px] truncate px-[6px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.uuid }}</code>
             </div>
             <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60">
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span><code class="font-mono text-[0.76rem]">-</code>
@@ -120,7 +120,7 @@ function onBeforeLeave(el: Element) {
               @click.stop="emit('copy-value', user.password, 'PWD')"
             >
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span>
-              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[190px] truncate px-[7px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.password }}</code>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[136px] truncate px-[6px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.password }}</code>
             </div>
             <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60 mt-0.5">
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span><code class="font-mono text-[0.76rem]">-</code>
@@ -214,6 +214,13 @@ function onBeforeLeave(el: Element) {
 </template>
 
 <style scoped>
+/* 桌面端紧凑列内边距，确保 1280px 视口完整展示 Actions 操作列 */
+.data-table th,
+.data-table td {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
 /* 主题相关的浅色覆盖：Tailwind 工具类难以表达 data-theme 选择器，按 AGENTS.md 步骤 4 保留 */
 :global([data-theme='light']) .clickable-code {
   background: rgba(0, 0, 0, 0.04);

@@ -256,7 +256,7 @@ async function saveUser() {
           :random-label="t('users.form.randomPassword')"
           @random="form.password = randomPassword()"
         />
-        <div class="form-group">
+        <div class="form-group form-span">
           <label>{{ t('users.form.configOverride') }}</label>
           <textarea
             v-model="form.config_override"
