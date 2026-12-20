@@ -148,7 +148,6 @@ const { searchQuery, filteredItems: filteredUsers, clear: clearSearch } = useFuz
   u.remark,
   u.token,
   ...(u.endpoints || []).flatMap((ep) => [ep.uuid || '', ep.password || '']),
-  u.is_active ? t('common.enabled') : t('common.disabled'),
   ...(u.endpoints || []).map((ep) => ep.tag || ep.node?.node_name || lookupNodeName(ep.node_id)),
   ...(u.node_ids || []).map((id) => lookupNodeName(id)),
 ])

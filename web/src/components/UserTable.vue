@@ -76,28 +76,27 @@ function onBeforeLeave(el: Element) {
           <th>{{ t('users.colName') }}</th>
           <th>{{ t('users.colCredentials') }}</th>
           <th>{{ t('users.colBoundNodes') }}</th>
-          <th>{{ t('users.colStatus') }}</th>
           <th>{{ t('users.colDownloads') }}</th>
           <th>{{ t('users.colActions') }}</th>
         </tr>
       </thead>
       <tbody v-if="loading && !totalCount">
         <tr>
-          <td :colspan="7" class="text-center">
+          <td :colspan="6" class="text-center">
             <LoadingSpinner :text="t('users.loadingData')" />
           </td>
         </tr>
       </tbody>
       <tbody v-else-if="!totalCount">
         <tr>
-          <td colspan="7" class="text-center">
+          <td colspan="6" class="text-center">
             <EmptyState icon="search" :title="t('users.emptyText')" />
           </td>
         </tr>
       </tbody>
       <tbody v-else-if="!users.length">
         <tr>
-          <td colspan="7" class="text-center">
+          <td colspan="6" class="text-center">
             <EmptyState icon="search" :title="t('users.noMatchingUsers')" :action-label="t('common.clearFilter')" @action="emit('clear-search')" />
           </td>
         </tr>
@@ -166,12 +165,6 @@ function onBeforeLeave(el: Element) {
               </div>
             </div>
             <span v-else class="text-muted text-sm">{{ t('users.unbound') }}</span>
-          </td>
-          <td class="text-center">
-            <span class="status-badge" :class="user.is_active ? 'active' : 'inactive'">
-              <span class="status-dot"></span>
-              {{ user.is_active ? t('common.enabled') : t('common.disabled') }}
-            </span>
           </td>
           <td class="text-center whitespace-nowrap">
             <button class="inline-flex flex-col items-center gap-0.5 border-0 bg-transparent text-[var(--text-main)] cursor-pointer font-[inherit] text-[0.78rem] hover:text-primary" :title="t('users.viewDownloadHistory')" @click.stop="emit('show-downloads', user)">

@@ -113,6 +113,8 @@ export interface Endpoint {
 // 用户基础信息。凭证材料（uuid/密码）已收口到 Credential 正表、
 // 端点绑定收口到 AccessGrant：列表接口的 endpoints 是 Grant 的只读投影
 // （每条带 grant_id 与所属凭证的 uuid/password），不再有用户级 uuid/password。
+// is_active 为后端预留的整户熔断字段（见 docs/user-status.md）：API 仍返回，
+// 前端不展示、不消费。
 export interface User {
   id: number
   name: string
