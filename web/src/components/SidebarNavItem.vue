@@ -73,7 +73,7 @@ const isActive = computed(() => route.meta.navKey === props.item.key)
   box-shadow: inset 0 1px 0 var(--highlight-subtle);
 }
 
-:global([data-theme='light']) .nav-item.active {
+[data-theme='light'] .nav-item.active {
   background: linear-gradient(90deg, rgba(37, 99, 235, 0.12), rgba(99, 102, 241, 0.05));
   border-color: rgba(37, 99, 235, 0.25);
 }
@@ -127,7 +127,7 @@ const isActive = computed(() => route.meta.navKey === props.item.key)
   border-color: rgba(244, 63, 94, 0.5);
 }
 
-:global([data-theme='light']) .nav-badge.badge-danger {
+[data-theme='light'] .nav-badge.badge-danger {
   background: rgba(244, 63, 94, 0.12);
   color: #e11d48;
   border-color: rgba(244, 63, 94, 0.4);

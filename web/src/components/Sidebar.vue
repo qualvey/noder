@@ -161,7 +161,7 @@ function openTokenModal() {
   border-right-color: rgba(99, 102, 241, 0.3);
 }
 
-:global([data-theme='light']) .app-sidebar.is-floating {
+[data-theme='light'] .app-sidebar.is-floating {
   background: var(--bg-elevated);
   box-shadow: 12px 0 36px rgba(0, 0, 0, 0.12);
 }

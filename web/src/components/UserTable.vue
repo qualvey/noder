@@ -222,11 +222,11 @@ function onBeforeLeave(el: Element) {
 }
 
 /* 主题相关的浅色覆盖：Tailwind 工具类难以表达 data-theme 选择器，按 AGENTS.md 步骤 4 保留 */
-:global([data-theme='light']) .clickable-code {
+[data-theme='light'] .clickable-code {
   background: rgba(0, 0, 0, 0.04);
   border-color: rgba(0, 0, 0, 0.08);
 }
-:global([data-theme='light']) .nodes-popover-item {
+[data-theme='light'] .nodes-popover-item {
   background: rgba(0, 0, 0, 0.03);
 }
 </style>

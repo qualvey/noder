@@ -149,12 +149,12 @@ withDefaults(
   box-shadow: 0 2px 8px rgba(244, 63, 94, 0.3);
 }
 
-:global([data-theme='light']) .icon-btn-danger {
+[data-theme='light'] .icon-btn-danger {
   color: #e11d48;
   background: rgba(244, 63, 94, 0.12);
 }
 
-:global([data-theme='light']) .icon-btn-danger:hover:not(:disabled) {
+[data-theme='light'] .icon-btn-danger:hover:not(:disabled) {
   background: rgba(244, 63, 94, 0.25);
   color: #be123c;
 }
