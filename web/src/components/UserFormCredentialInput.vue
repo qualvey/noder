@@ -1,4 +1,7 @@
 <script setup lang="ts">
+// 仅服务用户表单的订阅/下载 Token（控制面准入），与节点凭证材料
+// （UserCredentialsModal 中的 Credential uuid/username/password）无关。
+// 组件名含 Credential 仅为历史契约保留，不再改名。
 defineProps<{
   label: string
   modelValue: string

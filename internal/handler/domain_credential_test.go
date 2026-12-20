@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -586,6 +587,164 @@ func TestCreateAccessGrantNewCredentialValidation(t *testing.T) {
 	})
 	if w4.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing user, got %d %s", w4.Code, w4.Body.String())
+	}
+}
+
+// P1-B3：existing 模式绑定须校验凭证 scheme 与入口机协议兼容（R8 映射），
+// 不兼容返回 400 并说明期望 scheme；anytls 入口机接受 provision 建出的
+// vless scheme 凭证；TUIC 入口机额外要求凭证带密码（既有校验）。
+func TestCreateAccessGrantExistingSchemeCompatibility(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterDomainRoutes(r)
+	ctx := context.Background()
+
+	u := &model.User{Name: "scheme-compat-user", Token: uuid.NewString(), IsActive: true, Status: "active"}
+	if _, err := db.DB.NewInsert().Model(u).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	vlessEP := seedV3Node(t, "scheme-vless", "ep-scheme-vless", "vless")
+	anytlsEP := seedV3Node(t, "scheme-anytls", "ep-scheme-anytls", "anytls")
+	tuicEP := seedV3Node(t, "scheme-tuic", "ep-scheme-tuic", "tuic")
+	socksEP := seedV3Node(t, "scheme-socks", "ep-scheme-socks", "socks5")
+
+	strPtr := func(s string) *string { return &s }
+	mkCred := func(scheme string, password *string) string {
+		id := uuid.NewString()
+		credUUID := uuid.NewString()
+		if _, err := db.DB.NewInsert().Model(&model.Credential{
+			ID: id, UserID: u.ID, Scheme: scheme, UUIDValue: &credUUID,
+			Username: strPtr("u-" + scheme), PasswordCiphertext: password,
+			SecretConfig: "{}", Status: model.CredentialStatusActive,
+		}).Exec(ctx); err != nil {
+			t.Fatalf("insert %s credential: %v", scheme, err)
+		}
+		return id
+	}
+	vlessCred := mkCred("vless", nil)
+	tuicCred := mkCred("tuic", strPtr("pwd-tuic"))
+	tuicNoPwdCred := mkCred("tuic", nil)
+	socksCred := mkCred("socks", strPtr("pwd-socks"))
+
+	bind := func(endpointID int64, credID string) *httptest.ResponseRecorder {
+		return doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+			"user_id":       u.ID,
+			"endpoint_id":   endpointID,
+			"credential_id": credID,
+		})
+	}
+
+	// 协议不匹配 → 400 且提示期望 scheme，不留 grant。
+	cases := []struct {
+		name       string
+		endpointID int64
+		credID     string
+		wantScheme string
+	}{
+		{"vless cred on tuic endpoint", tuicEP.ID, vlessCred, "tuic"},
+		{"tuic cred on vless endpoint", vlessEP.ID, tuicCred, "vless"},
+		{"socks cred on vless endpoint", vlessEP.ID, socksCred, "vless"},
+		{"vless cred on socks endpoint", socksEP.ID, vlessCred, "socks"},
+	}
+	for _, tc := range cases {
+		w := bind(tc.endpointID, tc.credID)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "incompatible with endpoint protocol") || !strings.Contains(w.Body.String(), tc.wantScheme) {
+			t.Fatalf("%s: expected 400 expected scheme %q, got %d %s", tc.name, tc.wantScheme, w.Code, w.Body.String())
+		}
+	}
+	// TUIC 凭证无密码 → 既有 400（密码必填）。
+	wNoPwd := bind(tuicEP.ID, tuicNoPwdCred)
+	if wNoPwd.Code != http.StatusBadRequest || !strings.Contains(wNoPwd.Body.String(), "TUIC credential requires a password") {
+		t.Fatalf("tuic credential without password: expected 400 password required, got %d %s", wNoPwd.Code, wNoPwd.Body.String())
+	}
+
+	// 兼容组合放行：vless→anytls（provision 即建 vless scheme）、tuic→tuic、socks→socks5。
+	if w := bind(anytlsEP.ID, vlessCred); w.Code != http.StatusOK {
+		t.Fatalf("vless cred on anytls endpoint: expected 200, got %d %s", w.Code, w.Body.String())
+	}
+	if w := bind(vlessEP.ID, vlessCred); w.Code != http.StatusOK {
+		t.Fatalf("vless cred on vless endpoint: expected 200, got %d %s", w.Code, w.Body.String())
+	}
+	if w := bind(tuicEP.ID, tuicCred); w.Code != http.StatusOK {
+		t.Fatalf("tuic cred on tuic endpoint: expected 200, got %d %s", w.Code, w.Body.String())
+	}
+	if w := bind(socksEP.ID, socksCred); w.Code != http.StatusOK {
+		t.Fatalf("socks cred on socks5 endpoint: expected 200, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 上述 400 不应留下任何 grant：仅 4 条成功绑定。
+	n, err := db.DB.NewSelect().Model((*model.AccessGrant)(nil)).Where("user_id = ?", u.ID).Count(ctx)
+	if err != nil || n != 4 {
+		t.Fatalf("expected exactly 4 grants after compatibility cases, got n=%d err=%v", n, err)
+	}
+}
+
+// 场景 10：socks 入口机 new 模式手输用户名/密码以手输为准；留空自动生成，
+// 且密码不出现在总览响应中。
+func TestCreateAccessGrantNewCredentialSocksManual(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterDomainRoutes(r)
+	RegisterUserRoutes(r)
+	ctx := context.Background()
+
+	node := seedV3Node(t, "manual-socks", "ep-manual-socks", "socks5")
+	u := &model.User{Name: "socks-manual-user", Token: uuid.NewString(), IsActive: true, Status: "active"}
+	if _, err := db.DB.NewInsert().Model(u).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	w := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":         u.ID,
+		"endpoint_id":     node.ID,
+		"credential_mode": "new",
+		"username":        "alice-socks",
+		"password":        "alice-secret-pw",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("socks manual create status=%d body=%s", w.Code, w.Body.String())
+	}
+	var created model.AccessGrant
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode socks grant: %v", err)
+	}
+	var cred model.Credential
+	if err := db.DB.NewSelect().Model(&cred).Where("id = ?", created.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("socks credential not found: %v", err)
+	}
+	if cred.Scheme != "socks" || cred.Username == nil || *cred.Username != "alice-socks" ||
+		cred.PasswordCiphertext == nil || *cred.PasswordCiphertext != "alice-secret-pw" {
+		t.Fatalf("manual socks material not persisted: %+v", cred)
+	}
+
+	// 留空则自动生成用户名/密码。
+	w2 := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":         u.ID,
+		"endpoint_id":     node.ID,
+		"credential_mode": "new",
+	})
+	if w2.Code != http.StatusOK {
+		t.Fatalf("socks auto create status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var created2 model.AccessGrant
+	if err := json.Unmarshal(w2.Body.Bytes(), &created2); err != nil {
+		t.Fatalf("decode socks auto grant: %v", err)
+	}
+	var cred2 model.Credential
+	if err := db.DB.NewSelect().Model(&cred2).Where("id = ?", created2.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("socks auto credential not found: %v", err)
+	}
+	if cred2.Username == nil || *cred2.Username == "" || cred2.PasswordCiphertext == nil || *cred2.PasswordCiphertext == "" {
+		t.Fatalf("auto socks material missing: %+v", cred2)
+	}
+
+	// 总览不回显密码。
+	wOverview := doAdmin(t, r, "GET", "/api/admin/users/"+itoa64(u.ID)+"/credentials", nil)
+	if wOverview.Code != http.StatusOK {
+		t.Fatalf("overview status=%d body=%s", wOverview.Code, wOverview.Body.String())
+	}
+	if strings.Contains(wOverview.Body.String(), "alice-secret-pw") || strings.Contains(wOverview.Body.String(), *cred2.PasswordCiphertext) {
+		t.Fatalf("overview must not echo credential passwords: %s", wOverview.Body.String())
 	}
 }
 

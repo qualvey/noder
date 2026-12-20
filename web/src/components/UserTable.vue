@@ -323,7 +323,7 @@ function onBeforeLeave(el: Element) {
             </td>
             <td class="text-right">
               <div class="flex gap-1 justify-end flex-nowrap">
-                <IconButton icon="edit" :tip="t('common.edit')" variant="ghost" @click="emit('edit', user)" />
+                <IconButton icon="edit" :tip="t('users.basicInfoTip')" variant="ghost" @click="emit('edit', user)" />
                 <IconButton :tip="t('users.credentials.actionTip')" variant="ghost" @click="emit('credentials', user)">
                   <svg
                     xmlns="http://www.w3.org/2000/svg"

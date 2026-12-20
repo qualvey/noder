@@ -504,6 +504,42 @@ type AccessGrantInput struct {
 	PlanType          *string        `json:"plan_type"`
 }
 
+// expectedSchemeForProtocol 与 buildManualCredential / 商城 provision 的 scheme
+// 派生规则保持一致：socks5/socks→socks、tuic→tuic、其余（vless/anytls）→vless。
+func expectedSchemeForProtocol(protocol string) string {
+	switch strings.ToLower(strings.TrimSpace(protocol)) {
+	case "socks5", "socks":
+		return "socks"
+	case "tuic":
+		return "tuic"
+	default:
+		return "vless"
+	}
+}
+
+// credentialSchemeCompatible 判断已存凭证的 scheme 能否绑到目标协议入口机
+// （P1-B3）：按 R8 材料映射校验协议兼容。anytls 入口机由 provision 建出的是
+// vless scheme 凭证，故同时接受 vless 与 anytls 两种 scheme；未知协议或空
+// scheme 不拦截（无从判断），仅靠其余材料校验兜底。
+func credentialSchemeCompatible(scheme, protocol string) bool {
+	s := strings.ToLower(strings.TrimSpace(scheme))
+	if s == "" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(protocol)) {
+	case "socks5", "socks":
+		return s == "socks"
+	case "tuic":
+		return s == "tuic"
+	case "vless":
+		return s == "vless"
+	case "anytls":
+		return s == "vless" || s == "anytls"
+	default:
+		return true
+	}
+}
+
 // buildManualCredential 按端点协议生成手工开通的新凭证，规则与商城 provision
 // 一致：vless=UUID（可指定）、tuic=UUID+密码、socks=用户名+密码；调用方显式
 // 传入的 uuid_value/username/password 优先，缺省自动生成。邮箱派生沿用
@@ -630,6 +666,10 @@ func CreateAccessGrant(w http.ResponseWriter, r *http.Request) {
 		}
 		if credential.UserID != req.UserID {
 			RespondError(w, http.StatusBadRequest, "credential does not belong to user")
+			return
+		}
+		if !credentialSchemeCompatible(credential.Scheme, endpoint.Protocol) {
+			RespondError(w, http.StatusBadRequest, fmt.Sprintf("credential scheme %q is incompatible with endpoint protocol %q: expected scheme %q", strings.ToLower(strings.TrimSpace(credential.Scheme)), strings.ToLower(strings.TrimSpace(endpoint.Protocol)), expectedSchemeForProtocol(endpoint.Protocol)))
 			return
 		}
 		if strings.EqualFold(strings.TrimSpace(endpoint.Protocol), "tuic") &&
