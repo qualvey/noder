@@ -128,35 +128,46 @@ withDefaults(
 
 .icon-btn-secondary:hover:not(:disabled) {
   background: var(--bg-hover, rgba(71, 85, 105, 0.8));
-  color: #60a5fa;
-  border-color: rgba(59, 130, 246, 0.4);
+  color: var(--primary);
+  border-color: rgb(var(--primary-rgb) /  0.4);
   transform: translateY(-1px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
 
-/* Danger 样式（用于删除等） */
+/* Ghost 样式（表格行内操作：素色图标，悬停提亮） */
+.icon-btn-ghost {
+  background: transparent;
+  color: var(--text-muted);
+  border-color: transparent;
+}
+
+.icon-btn-ghost:hover:not(:disabled) {
+  background: var(--bg-hover-weak);
+  color: var(--primary);
+}
+
+/* Danger 样式（用于删除等）：默认素色，悬停时红色提示 */
 .icon-btn-danger {
+  background: transparent;
+  color: var(--text-muted);
+  border-color: transparent;
+}
+
+.icon-btn-danger:hover:not(:disabled) {
   background: rgba(244, 63, 94, 0.15);
   color: #fb7185;
   border-color: rgba(244, 63, 94, 0.3);
 }
 
-.icon-btn-danger:hover:not(:disabled) {
-  background: rgba(244, 63, 94, 0.32);
-  color: #ffffff;
-  border-color: rgba(244, 63, 94, 0.55);
-  transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgba(244, 63, 94, 0.3);
-}
-
 [data-theme='light'] .icon-btn-danger {
-  color: #e11d48;
-  background: rgba(244, 63, 94, 0.12);
+  color: var(--text-muted);
+  background: transparent;
 }
 
 [data-theme='light'] .icon-btn-danger:hover:not(:disabled) {
-  background: rgba(244, 63, 94, 0.25);
-  color: #be123c;
+  background: rgba(244, 63, 94, 0.12);
+  color: #e11d48;
+  border-color: rgba(244, 63, 94, 0.3);
 }
 
 .icon-btn:disabled {
@@ -170,7 +181,7 @@ withDefaults(
   position: absolute;
   left: 50%;
   transform: translateX(-50%) translateY(4px);
-  background: rgba(15, 23, 42, 0.95);
+  background: rgba(9, 12, 7, 0.95);
   color: #f8fafc;
   font-size: 0.72rem;
   font-weight: 500;
@@ -199,7 +210,7 @@ withDefaults(
   transform: translateX(-50%);
   border-width: 4px;
   border-style: solid;
-  border-color: rgba(15, 23, 42, 0.95) transparent transparent transparent;
+  border-color: rgba(9, 12, 7, 0.95) transparent transparent transparent;
 }
 
 .icon-btn-tooltip.placement-bottom {
@@ -215,7 +226,7 @@ withDefaults(
   transform: translateX(-50%);
   border-width: 4px;
   border-style: solid;
-  border-color: transparent transparent rgba(15, 23, 42, 0.95) transparent;
+  border-color: transparent transparent rgba(9, 12, 7, 0.95) transparent;
 }
 
 .icon-btn:hover .icon-btn-tooltip,

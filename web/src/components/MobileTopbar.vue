@@ -38,7 +38,7 @@ const { t } = useI18n()
             <line x1="3" y1="18" x2="21" y2="18" />
           </svg>
         </button>
-        <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[var(--primary)] to-[var(--accent-cyan)] text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]">
+        <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-glass)] text-[var(--primary)] shadow-[0_0_10px_rgba(163,230,53,0.35)]">
           <AppIcon name="bolt" :size="14" />
         </div>
         <div class="truncate text-[0.95rem] font-bold tracking-tight text-[var(--text-main)]">Sing-Box Sub</div>

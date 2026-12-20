@@ -486,7 +486,7 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
             >
               <input type="checkbox" :checked="selectedNodes.has(n.id)" @change="toggleNodeSelect(n.id)" />
               <div class="flex-1">
-                <div class="font-semibold text-[0.85rem]">{{ n.tag || n.node_name }} <span class="text-[0.7rem] px-1.5 py-px rounded bg-primary/15 text-blue-300">{{ n.protocol }}</span>
+                <div class="font-semibold text-[0.85rem]">{{ n.tag || n.node_name }} <span class="text-[0.7rem] px-1.5 py-px rounded bg-accent-cyan/15 text-accent-cyan">{{ n.protocol }}</span>
                   <span v-if="bindingForEndpoint(n.id)" class="ml-2 text-[0.68rem] px-1.5 py-px rounded-full border" :class="verificationBadgeClassForBinding(verificationBadgeForBinding(bindingForEndpoint(n.id)))">{{ verificationBadgeForBinding(bindingForEndpoint(n.id)) }}</span>
                 </div>
                 <div class="text-muted text-[0.78rem]">{{ n.server_address }}:{{ n.server_port }} <span v-if="n.is_agentless" class="text-amber-500">{{ t('agents.agentless') }}</span></div>

@@ -182,12 +182,14 @@ function openTokenModal() {
   height: 36px;
   min-width: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, var(--primary), var(--accent-cyan));
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-glass);
+  color: var(--primary);
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 1.15rem;
-  box-shadow: 0 0 14px rgba(59, 130, 246, 0.4);
+  box-shadow: 0 0 14px rgb(var(--primary-rgb) /  0.4);
 }
 
 .brand-text {

@@ -113,7 +113,7 @@ onMounted(fetchEffective)
           v-model="mallUrl"
           type="url"
           placeholder="https://mall.example.com/api/v1/internal/noder/webhook"
-          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-indigo-400"
+          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-[var(--primary)]"
         />
         <div class="flex items-center gap-2 mt-2 text-xs opacity-70">
           <span class="px-2 py-0.5 rounded-full border border-glass">{{ sourceBadge('mall_webhook_url') }}</span>
@@ -129,7 +129,7 @@ onMounted(fetchEffective)
             :type="showSecret ? 'text' : 'password'"
             autocomplete="new-password"
             placeholder="HMAC secret"
-            class="flex-1 rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-indigo-400 font-mono"
+            class="flex-1 rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-[var(--primary)] font-mono"
           />
           <button class="btn btn-secondary btn-sm shrink-0" @click="showSecret = !showSecret">
             {{ showSecret ? t('settings.hide') : t('settings.show') }}
@@ -147,7 +147,7 @@ onMounted(fetchEffective)
           v-model="alertUrl"
           type="url"
           placeholder="https://alert.example.com/hook"
-          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-indigo-400"
+          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-[var(--primary)]"
         />
         <div class="flex items-center gap-2 mt-2 text-xs opacity-70">
           <span class="px-2 py-0.5 rounded-full border border-glass">{{ sourceBadge('admin_alert_webhook_url') }}</span>
@@ -157,7 +157,7 @@ onMounted(fetchEffective)
 
       <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-4">
         <label class="flex items-center gap-2 text-sm font-medium cursor-pointer">
-          <input v-model="allowMultiAgent" type="checkbox" class="h-4 w-4 accent-indigo-500" />
+          <input v-model="allowMultiAgent" type="checkbox" class="h-4 w-4 accent-[var(--primary)]" />
           {{ t('settings.multiAgent') }}
         </label>
         <p class="mt-1 text-xs opacity-70">{{ t('settings.multiAgentDesc') }}</p>

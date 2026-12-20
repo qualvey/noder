@@ -112,7 +112,7 @@ defineExpose({ openPicker, clear })
 .dropzone:hover,
 .dropzone.is-dragging {
   border-color: var(--primary);
-  background: rgba(59, 130, 246, 0.06);
+  background: rgb(var(--primary-rgb) /  0.06);
   transform: scale(1.003);
 }
 .dropzone-icon {
@@ -129,7 +129,7 @@ defineExpose({ openPicker, clear })
   height: 32px;
 }
 .dropzone.is-dragging .dropzone-icon {
-  color: #60a5fa;
+  color: var(--primary);
   transform: translateY(-2px);
 }
 .dropzone-text {
@@ -150,7 +150,7 @@ defineExpose({ openPicker, clear })
   align-items: center;
   justify-content: space-between;
   background: var(--bg-soft);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  border: 1px solid rgb(var(--primary-rgb) /  0.3);
   border-radius: 12px;
   padding: 12px 16px;
 }

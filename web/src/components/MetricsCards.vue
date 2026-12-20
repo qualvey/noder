@@ -71,8 +71,8 @@ const { t } = useI18n()
   box-shadow: 0 0 6px var(--primary);
 }
 .user-dot {
-  background: #818cf8;
-  box-shadow: 0 0 6px #818cf8;
+  background: var(--accent-emerald);
+  box-shadow: 0 0 6px var(--accent-emerald);
 }
 .pill-title {
   color: var(--text-muted);

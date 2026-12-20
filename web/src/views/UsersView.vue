@@ -13,6 +13,7 @@ import UserTable from '../components/UserTable.vue'
 import { ToastKey, PopoverKey, MetricsKey } from '../injectionKeys'
 import { useFuzzySearch } from '../composables'
 import { useUserCopyActions } from '../composables/useUserCopyActions'
+import { boundNodeCount } from '../utils'
 
 const { t, locale } = useI18n()
 const toast = inject(ToastKey)
@@ -63,7 +64,15 @@ function requestDeleteUser(user: User, el: Element) {
 
 function formatDownloadTime(value?: string | null) {
   if (!value) return t('users.noDownloads')
-  return new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return t('users.noDownloads')
+  const time = new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
+  const now = new Date()
+  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const dayDiff = Math.round((startOfDay(now) - startOfDay(d)) / 86400000)
+  if (dayDiff === 0) return t('users.todayAt', { time })
+  if (dayDiff === 1) return t('users.yesterdayAt', { time })
+  return new Intl.DateTimeFormat(locale.value, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
 }
 
 async function showDownloadHistory(user: User) {
@@ -143,7 +152,7 @@ function lookupNodeName(id: number) {
   return node?.node_name || node?.tag || `#${id}`
 }
 
-const { searchQuery, filteredItems: filteredUsers, clear: clearSearch } = useFuzzySearch(users, (u) => [
+const { searchQuery, filteredItems: searchedUsers, clear: clearSearch } = useFuzzySearch(users, (u) => [
   u.name,
   u.remark,
   u.token,
@@ -152,9 +161,60 @@ const { searchQuery, filteredItems: filteredUsers, clear: clearSearch } = useFuz
   ...(u.node_ids || []).map((id) => lookupNodeName(id)),
 ])
 
+// 绑定筛选 + 排序：最终设计（.stitch 设计稿 final）以已绑定/未绑定替代已作废的用户级状态口径
+type BindingFilter = 'all' | 'bound' | 'unbound'
+type UserSort = 'recent' | 'downloads' | 'name'
+const bindingFilter = ref<BindingFilter>('all')
+const sortBy = ref<UserSort>('recent')
+const bindingChips = computed<{ value: BindingFilter; label: string }[]>(() => [
+  { value: 'all', label: t('users.filterAll') },
+  { value: 'bound', label: t('users.filterBound') },
+  { value: 'unbound', label: t('users.filterUnbound') },
+])
+
+const visibleUsers = computed<User[]>(() => {
+  const filtered = searchedUsers.value.filter((u) => {
+    if (bindingFilter.value === 'bound') return boundNodeCount(u) > 0
+    if (bindingFilter.value === 'unbound') return boundNodeCount(u) === 0
+    return true
+  })
+  const sorted = [...filtered]
+  if (sortBy.value === 'name') {
+    sorted.sort((a, b) => a.name.localeCompare(b.name, locale.value))
+  } else if (sortBy.value === 'downloads') {
+    sorted.sort((a, b) => (b.download_count || 0) - (a.download_count || 0)
+      || (b.last_download_at || '').localeCompare(a.last_download_at || ''))
+  } else {
+    sorted.sort((a, b) => (b.last_download_at || '').localeCompare(a.last_download_at || ''))
+  }
+  return sorted
+})
+
+// 统计卡口径基于全量用户（非筛选结果）：总数 = 已绑定 + 未绑定；绑定关系 = 各用户绑定节点数之和
+const userStats = computed(() => {
+  const bound = users.value.filter((u) => boundNodeCount(u) > 0).length
+  const bindings = users.value.reduce((sum, u) => sum + boundNodeCount(u), 0)
+  return {
+    total: users.value.length,
+    bound,
+    unbound: users.value.length - bound,
+    bindings,
+    bindingsAvg: users.value.length ? (bindings / users.value.length).toFixed(1) : '0.0',
+  }
+})
+
+function clearFilters() {
+  clearSearch()
+  bindingFilter.value = 'all'
+}
+
+function clearSelection() {
+  selected.value = new Set()
+}
+
 const isAllFilteredSelected = computed(() => {
-  if (!filteredUsers.value.length) return false
-  return filteredUsers.value.every((u) => selected.value.has(u.id))
+  if (!visibleUsers.value.length) return false
+  return visibleUsers.value.every((u) => selected.value.has(u.id))
 })
 
 function toggleSelect(id: number) {
@@ -167,11 +227,11 @@ function toggleSelect(id: number) {
 function toggleSelectAll() {
   const s = new Set(selected.value)
   if (isAllFilteredSelected.value) {
-    for (const u of filteredUsers.value) {
+    for (const u of visibleUsers.value) {
       s.delete(u.id)
     }
   } else {
-    for (const u of filteredUsers.value) {
+    for (const u of visibleUsers.value) {
       s.add(u.id)
     }
   }
@@ -212,28 +272,106 @@ onMounted(() => fetchData())
 
 <template>
   <section class="tab-content users-tab">
-    <div class="section-header">
-      <div class="section-title">{{ t('users.headerTitle') }}</div>
-      <div class="flex gap-3 items-center flex-wrap">
-        <SearchInput
-          v-model="searchQuery"
-          :placeholder="t('users.searchPlaceholder')"
-          :total-count="users.length"
-          :filtered-count="filteredUsers.length"
-          :disabled="!users.length"
-        />
-        <button v-if="selected.size" class="btn btn-danger btn-sm inline-flex items-center gap-1" @click="bulkDelete">
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
-          {{ t('users.bulkDelete', { count: selected.size }) }}
-        </button>
-        <button class="btn btn-primary" @click="openCreate">
-          <span class="text-[1.1rem] leading-none">+</span> {{ t('users.addUser') }}
+    <div class="flex flex-col gap-4">
+      <!-- 页头：标题 + 说明，右侧仅新增 CTA -->
+      <div class="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <h1 class="text-xl font-semibold tracking-tight text-main">{{ t('users.headerTitle') }}</h1>
+          <p class="text-sm text-muted mt-1">{{ t('users.subtitle') }}</p>
+        </div>
+        <button
+          type="button"
+          class="bg-primary hover:bg-primary-hover text-white font-semibold rounded-lg px-4 h-9 inline-flex items-center gap-1.5 text-sm transition-colors"
+          @click="openCreate"
+        >
+          <span class="text-base leading-none">+</span> {{ t('users.addUser') }}
         </button>
       </div>
-    </div>
+
+      <!-- 统计行：由全量用户数据派生（总数 = 已绑定 + 未绑定；含绑定关系总量） -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-card border border-glass rounded-2xl p-4">
+          <div class="text-sm text-muted">{{ t('users.statTotal') }}</div>
+          <div class="text-2xl font-semibold tracking-tight text-main mt-2">{{ userStats.total }}</div>
+          <div class="font-mono text-[11px] text-dim mt-1">{{ t('users.statTotalHint') }}</div>
+        </div>
+        <div class="bg-card border border-glass rounded-2xl p-4">
+          <div class="text-sm text-muted">{{ t('users.statBound') }}</div>
+          <div class="text-2xl font-semibold tracking-tight text-main mt-2">{{ userStats.bound }}</div>
+          <div class="font-mono text-[11px] text-dim mt-1">{{ t('users.statBoundHint') }}</div>
+        </div>
+        <div class="bg-card border border-glass rounded-2xl p-4">
+          <div class="text-sm text-muted">{{ t('users.statUnbound') }}</div>
+          <div class="text-2xl font-semibold tracking-tight text-main mt-2">{{ userStats.unbound }}</div>
+          <div class="font-mono text-[11px] text-dim mt-1">{{ t('users.statUnboundHint') }}</div>
+        </div>
+        <div class="bg-card border border-glass rounded-2xl p-4">
+          <div class="text-sm text-muted">{{ t('users.statBindings') }}</div>
+          <div class="text-2xl font-semibold tracking-tight text-main mt-2">{{ userStats.bindings }}</div>
+          <div class="font-mono text-[11px] text-dim mt-1">{{ t('users.statBindingsHint', { avg: userStats.bindingsAvg }) }}</div>
+        </div>
+      </div>
+
+      <!-- 工具栏：模糊搜索 + 绑定筛选 + 排序 -->
+      <div class="bg-card border border-glass rounded-2xl p-3 flex flex-wrap items-center gap-3">
+        <SearchInput
+          v-model="searchQuery"
+          class="flex-1 min-w-[220px] max-w-md"
+          :placeholder="t('users.searchPlaceholder')"
+          :total-count="users.length"
+          :filtered-count="visibleUsers.length"
+          :disabled="!users.length"
+        />
+        <div class="bg-input border border-glass rounded-full p-0.5 flex items-center gap-1 mx-auto">
+          <button
+            v-for="chip in bindingChips"
+            :key="chip.value"
+            type="button"
+            :aria-pressed="bindingFilter === chip.value"
+            class="px-3 h-7 rounded-full text-[13px] border border-transparent transition-colors"
+            :class="bindingFilter === chip.value ? 'bg-primary/15 text-primary border-primary/30 font-medium' : 'text-muted hover:text-main'"
+            @click="bindingFilter = chip.value"
+          >
+            {{ chip.label }}
+          </button>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 ml-auto">
+          <select
+            v-model="sortBy"
+            class="bg-elevated border border-glass rounded-lg h-9 px-2 text-sm text-main outline-none focus:border-primary cursor-pointer"
+            :aria-label="t('users.sortRecent')"
+          >
+            <option value="recent">{{ t('users.sortRecent') }}</option>
+            <option value="downloads">{{ t('users.sortDownloads') }}</option>
+            <option value="name">{{ t('users.sortName') }}</option>
+          </select>
+          <span class="text-sm text-dim whitespace-nowrap">{{ t('users.showingCount', { shown: visibleUsers.length, total: users.length }) }}</span>
+        </div>
+      </div>
+
+      <!-- 批量操作条：有选中项时出现在工具栏与表格之间 -->
+      <div v-if="selected.size" class="bg-elevated border border-glass rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 shadow-lg">
+        <div class="flex items-center gap-2 text-sm font-medium text-main">
+          <span class="w-2 h-2 rounded-full bg-primary shrink-0" />
+          {{ t('users.selectedCount', { count: selected.size }) }}
+        </div>
+        <div class="flex items-center gap-2.5">
+          <button
+            type="button"
+            class="px-3 h-8 rounded-lg border border-rose/40 bg-rose/10 text-rose hover:bg-rose/20 text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+            @click="bulkDelete"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+            {{ t('users.bulkDelete', { count: selected.size }) }}
+          </button>
+          <button type="button" class="px-3 h-8 rounded-lg text-muted hover:text-main hover:bg-soft text-[13px] transition-colors" @click="clearSelection">
+            {{ t('users.clearSelection') }}
+          </button>
+        </div>
+      </div>
 
     <UserTable
-      :users="filteredUsers"
+      :users="visibleUsers"
       :total-count="users.length"
       :loading="loading"
       :all-selected="isAllFilteredSelected"
@@ -248,8 +386,9 @@ onMounted(() => fetchData())
       @credentials="openCredentials"
       @delete-request="requestDeleteUser"
       @row-contextmenu="onRowContextMenu"
-      @clear-search="clearSearch"
+      @clear-search="clearFilters"
     />
+    </div>
   </section>
 
   <UserFormModal :open="showModal" :editing="editingUser" :nodes="nodes" @close="showModal = false"

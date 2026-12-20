@@ -153,7 +153,7 @@ updateMetrics.value = updateMetricsCallback
           @toggle-locale="toggleLocale" @toggle-theme="toggleTheme" @open-token="openMobileTokenModal" />
 
         <main class="container app-content-container">
-          <MetricsCards v-if="activeTab === 'nodes' || activeTab === 'users'" :nodes="metrics.nodes" :users="metrics.users" />
+          <MetricsCards v-if="activeTab === 'nodes'" :nodes="metrics.nodes" :users="metrics.users" />
 
           <!-- 页面视图容器 -->
           <div class="tab-view-container">

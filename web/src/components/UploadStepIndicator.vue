@@ -61,7 +61,7 @@ const { t } = useI18n()
 .step-item.active .step-num {
   background: var(--primary);
   color: #fff;
-  box-shadow: 0 0 10px rgba(59, 130, 246, 0.5);
+  box-shadow: 0 0 10px rgb(var(--primary-rgb) /  0.5);
 }
 .step-line {
   flex: 1;
@@ -71,6 +71,6 @@ const { t } = useI18n()
   border-radius: 2px;
 }
 .step-line.filled {
-  background: linear-gradient(90deg, var(--primary), rgba(59, 130, 246, 0.4));
+  background: linear-gradient(90deg, var(--primary), rgb(var(--primary-rgb) /  0.4));
 }
 </style>

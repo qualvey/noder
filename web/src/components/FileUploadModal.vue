@@ -322,8 +322,8 @@ async function submitUpload() {
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: rgba(59, 130, 246, 0.15);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: rgb(var(--primary-rgb) /  0.15);
+  border: 1px solid rgb(var(--primary-rgb) /  0.3);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -427,22 +427,22 @@ async function submitUpload() {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: #2563eb;
-  color: #fff;
+  background: var(--primary);
+  color: var(--primary-contrast);
   border: none;
   padding: 10px 22px;
   border-radius: 10px;
   font-weight: 600;
   font-size: 0.92rem;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4);
+  box-shadow: 0 4px 14px rgb(var(--primary-rgb) / 0.4);
   transition: all 0.2s ease;
 }
 
 .btn-distribute:hover:not(:disabled) {
-  background: #1d4ed8;
+  background: var(--primary-hover);
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.5);
+  box-shadow: 0 6px 18px rgb(var(--primary-rgb) / 0.5);
 }
 
 .btn-distribute:disabled {

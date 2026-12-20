@@ -272,7 +272,7 @@ onUnmounted(() => {
 .qr-tool { display: grid; gap: 20px; max-width: 980px; margin: 0 auto; color: var(--text-main); }
 .qr-mode-switch { display: inline-flex; justify-self: start; padding: 4px; border: 1px solid var(--border-glass); border-radius: 10px; background: var(--bg-soft); }
 .qr-mode-switch button { border: 0; border-radius: 7px; padding: 9px 18px; background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; font-size: .76rem; font-weight: 700; }
-.qr-mode-switch button.active { background: var(--primary); color: #fff; box-shadow: 0 4px 12px rgba(37,99,235,.22); }
+.qr-mode-switch button.active { background: var(--primary); color: var(--primary-contrast); box-shadow: 0 4px 12px rgb(var(--primary-rgb) / .22); }
 .qr-layout { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(280px, .95fr); gap: 16px; }
 .qr-scan-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, .8fr); gap: 16px; align-items: start; }
 .qr-panel { min-width: 0; padding: 20px; border: 1px solid var(--border-glass); border-radius: 14px; background: var(--bg-panel); }

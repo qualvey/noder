@@ -90,7 +90,7 @@ function onClear() {
 
 .search-box:focus-within {
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+  box-shadow: 0 0 0 2px rgb(var(--primary-rgb) /  0.2);
 }
 
 .search-icon {
@@ -107,6 +107,7 @@ function onClear() {
   font-size: 0.85rem;
   width: 220px;
   min-width: 140px;
+  flex: 1 1 auto;
 }
 
 .search-input::placeholder {
@@ -135,8 +136,8 @@ function onClear() {
 .search-badge {
   font-size: 0.72rem;
   color: var(--primary);
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.25);
+  background: rgb(var(--primary-rgb) /  0.12);
+  border: 1px solid rgb(var(--primary-rgb) /  0.25);
   border-radius: 10px;
   padding: 1px 6px;
   margin-left: 6px;

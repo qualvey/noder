@@ -400,10 +400,10 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 <style scoped>
 .json-import-panel {
   margin-bottom: 14px;
-  background: rgba(59, 130, 246, 0.1);
+  background: rgb(var(--primary-rgb) /  0.1);
   padding: 10px;
   border-radius: 8px;
-  border: 1px dashed rgba(59, 130, 246, 0.4);
+  border: 1px dashed rgb(var(--primary-rgb) /  0.4);
 }
 .json-import-header {
   display: flex;

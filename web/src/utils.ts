@@ -1,5 +1,11 @@
 // 通用工具函数
 import { normalizeTransportType } from './constants'
+import type { User } from './types'
+
+// 用户绑定节点数：优先 endpoints 投影（与列表现有口径一致），无投影时回落 node_ids
+export function boundNodeCount(user: Pick<User, 'endpoints' | 'node_ids'>): number {
+  return user.endpoints?.length || user.node_ids?.length || 0
+}
 
 export function escapeHtml(str: unknown): string {
   return String(str ?? '').replace(/[&<>"']/g, (c) => {

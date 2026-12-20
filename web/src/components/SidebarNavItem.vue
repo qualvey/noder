@@ -66,16 +66,16 @@ const isActive = computed(() => route.meta.navKey === props.item.key)
 }
 
 .nav-item.active {
-  background: linear-gradient(90deg, rgba(59, 130, 246, 0.16), rgba(99, 102, 241, 0.08));
+  background: linear-gradient(90deg, rgb(var(--primary-rgb) /  0.16), rgba(16, 185, 129, 0.08));
   color: var(--primary);
-  border-color: rgba(59, 130, 246, 0.3);
+  border-color: rgb(var(--primary-rgb) /  0.3);
   font-weight: 600;
   box-shadow: inset 0 1px 0 var(--highlight-subtle);
 }
 
 [data-theme='light'] .nav-item.active {
-  background: linear-gradient(90deg, rgba(37, 99, 235, 0.12), rgba(99, 102, 241, 0.05));
-  border-color: rgba(37, 99, 235, 0.25);
+  background: linear-gradient(90deg, rgb(var(--primary-rgb) /  0.12), rgba(16, 185, 129, 0.05));
+  border-color: rgb(var(--primary-rgb) /  0.25);
 }
 
 .nav-icon-wrapper {
@@ -105,9 +105,9 @@ const isActive = computed(() => route.meta.navKey === props.item.key)
 }
 
 .nav-item.active .nav-badge {
-  background: rgba(59, 130, 246, 0.2);
+  background: rgb(var(--primary-rgb) /  0.2);
   color: var(--primary);
-  border-color: rgba(59, 130, 246, 0.35);
+  border-color: rgb(var(--primary-rgb) /  0.35);
 }
 
 .nav-badge.badge-dot {

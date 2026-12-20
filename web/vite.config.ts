@@ -3,7 +3,7 @@ import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 
-const APIPort = 8080
+const APIPort = 8081
 
 // 构建产物输出到后端 static/（后端挂载 /static 与 "/" 兜底）
 export default defineConfig({

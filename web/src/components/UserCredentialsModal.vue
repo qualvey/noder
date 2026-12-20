@@ -642,7 +642,7 @@ watch(
               </span>
               <span
                 v-if="credentialHasMallGrant(c)"
-                class="rounded bg-blue-500/20 text-blue-300 px-1.5 py-0.5 text-[11px]"
+                class="rounded bg-primary/15 text-primary px-1.5 py-0.5 text-[11px]"
                 :title="t('users.credentials.mallLockedHint')"
               >{{ t('users.credentials.sourceMall') }} · {{ t('users.credentials.locked') }}</span>
               <span class="text-xs opacity-60">desired={{ c.desiredState }}</span>
@@ -826,7 +826,7 @@ watch(
                   <span class="rounded px-1.5 py-0.5 text-[11px]" :class="grantStatusClass(g.status)">{{ g.status }}</span>
                   <span
                     v-if="g.externalRef"
-                    class="rounded bg-blue-500/20 text-blue-300 px-1.5 py-0.5 text-[11px]"
+                    class="rounded bg-primary/15 text-primary px-1.5 py-0.5 text-[11px]"
                     :title="g.externalRef"
                   >{{ t('users.credentials.sourceMall') }}</span>
                   <span v-else class="rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted">{{ t('users.credentials.sourceManual') }}</span>

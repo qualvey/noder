@@ -148,7 +148,7 @@ onUnmounted(() => {
 }
 
 .context-menu-item:hover {
-  background: rgba(59, 130, 246, 0.15);
+  background: rgb(var(--primary-rgb) /  0.15);
 }
 
 .context-menu-item.danger {

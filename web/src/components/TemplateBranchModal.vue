@@ -476,7 +476,7 @@ watch(() => props.open, (val) => {
   font-size: 0.7rem;
   padding: 2px 8px;
   border-radius: 4px;
-  background: rgba(59, 130, 246, 0.2);
+  background: rgb(var(--primary-rgb) /  0.2);
   color: #93c5fd;
   font-family: var(--font-mono);
   font-weight: 600;

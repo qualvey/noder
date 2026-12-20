@@ -30,7 +30,7 @@ const { t } = useI18n()
 .upload-progress-container {
   margin-top: 16px;
   background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  border: 1px solid rgb(var(--primary-rgb) /  0.3);
   border-radius: 10px;
   padding: 12px 14px;
 }

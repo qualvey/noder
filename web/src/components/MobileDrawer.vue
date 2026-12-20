@@ -87,7 +87,7 @@ watch(
     >
       <div class="flex items-center justify-between border-b border-glass px-4 py-3">
         <div class="flex items-center gap-2.5">
-          <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[var(--primary)] to-[var(--accent-cyan)] text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]">
+          <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-glass)] text-[var(--primary)] shadow-[0_0_10px_rgba(163,230,53,0.35)]">
             <AppIcon name="bolt" :size="15" />
           </div>
           <div class="flex items-center gap-2">
