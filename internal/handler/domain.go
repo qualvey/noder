@@ -15,8 +15,8 @@ import (
 	"noder/internal/model"
 )
 
-// RegisterDomainRoutes exposes the refactored resource-boundary API. The old
-// /api/users/*/endpoints routes remain available as a compatibility facade.
+// RegisterDomainRoutes exposes the canonical resource-boundary API for
+// credentials and access grants.
 func RegisterDomainRoutes(r chi.Router) {
 	r.Route("/api/credentials", func(r chi.Router) {
 		r.Use(AdminAuth)
@@ -28,6 +28,7 @@ func RegisterDomainRoutes(r chi.Router) {
 		r.Post("/", CreateAccessGrant)
 		r.Get("/", ListAccessGrants)
 		r.Put("/{id}", UpdateAccessGrant)
+		r.Delete("/{id}", DeleteAccessGrant)
 	})
 }
 
@@ -252,16 +253,25 @@ func UpdateCredential(w http.ResponseWriter, r *http.Request) {
 }
 
 type AccessGrantInput struct {
-	UserID         int64          `json:"user_id"`
-	EndpointID     int64          `json:"endpoint_id"`
-	CredentialID   string         `json:"credential_id"`
-	DisplayName    *string        `json:"display_name"`
-	TagOverride    *string        `json:"tag_override"`
-	IsURLTest      *bool          `json:"is_urltest"`
-	SortOrder      *int           `json:"sort_order"`
-	OverrideConfig map[string]any `json:"override_config"`
-	Remark         *string        `json:"remark"`
-	ExpiresAt      *time.Time     `json:"expires_at"`
+	UserID            int64          `json:"user_id"`
+	EndpointID        int64          `json:"endpoint_id"`
+	CredentialID      string         `json:"credential_id"`
+	DisplayName       *string        `json:"display_name"`
+	TagOverride       *string        `json:"tag_override"`
+	Status            *string        `json:"status"`
+	IsURLTest         *bool          `json:"is_urltest"`
+	SortOrder         *int           `json:"sort_order"`
+	OverrideConfig    map[string]any `json:"override_config"`
+	Remark            *string        `json:"remark"`
+	StartsAt          *time.Time     `json:"starts_at"`
+	ExpiresAt         *time.Time     `json:"expires_at"`
+	TrafficResetAt    *time.Time     `json:"traffic_reset_at"`
+	CycleSeconds      *int64         `json:"cycle_seconds"`
+	CycleQuotaBytes   *int64         `json:"cycle_quota_bytes"`
+	TrafficQuotaBytes *int64         `json:"traffic_quota_bytes"`
+	SpeedLimitMbps    *int64         `json:"speed_limit_mbps"`
+	ClientLimit       *int64         `json:"client_limit"`
+	PlanType          *string        `json:"plan_type"`
 }
 
 func CreateAccessGrant(w http.ResponseWriter, r *http.Request) {
@@ -305,6 +315,35 @@ func CreateAccessGrant(w http.ResponseWriter, r *http.Request) {
 	}
 
 	status := model.AccessGrantStatusActive
+	if req.Status != nil && strings.TrimSpace(*req.Status) != "" {
+		switch strings.TrimSpace(*req.Status) {
+		case model.AccessGrantStatusActive, model.AccessGrantStatusPending:
+			status = strings.TrimSpace(*req.Status)
+		default:
+			RespondError(w, http.StatusBadRequest, "invalid access grant status")
+			return
+		}
+	}
+	if req.CycleSeconds != nil && *req.CycleSeconds < 0 {
+		RespondError(w, http.StatusBadRequest, "cycle_seconds must be >= 0")
+		return
+	}
+	if req.CycleQuotaBytes != nil && *req.CycleQuotaBytes < 0 {
+		RespondError(w, http.StatusBadRequest, "cycle_quota_bytes must be >= 0")
+		return
+	}
+	if req.TrafficQuotaBytes != nil && *req.TrafficQuotaBytes < 0 {
+		RespondError(w, http.StatusBadRequest, "traffic_quota_bytes must be >= 0")
+		return
+	}
+	if req.SpeedLimitMbps != nil && *req.SpeedLimitMbps < 0 {
+		RespondError(w, http.StatusBadRequest, "speed_limit_mbps must be >= 0")
+		return
+	}
+	if req.ClientLimit != nil && *req.ClientLimit < 0 {
+		RespondError(w, http.StatusBadRequest, "client_limit must be >= 0")
+		return
+	}
 	isURLTest := true
 	if req.IsURLTest != nil {
 		isURLTest = *req.IsURLTest
@@ -334,7 +373,25 @@ func CreateAccessGrant(w http.ResponseWriter, r *http.Request) {
 		SortOrder:      sortOrder,
 		OverrideConfig: override,
 		Remark:         req.Remark,
+		StartsAt:       req.StartsAt,
 		ExpiresAt:      req.ExpiresAt,
+		TrafficResetAt: req.TrafficResetAt,
+		PlanType:       req.PlanType,
+	}
+	if req.CycleSeconds != nil {
+		grant.CycleSeconds = *req.CycleSeconds
+	}
+	if req.CycleQuotaBytes != nil {
+		grant.CycleQuotaBytes = *req.CycleQuotaBytes
+	}
+	if req.TrafficQuotaBytes != nil {
+		grant.TrafficQuotaBytes = *req.TrafficQuotaBytes
+	}
+	if req.SpeedLimitMbps != nil {
+		grant.SpeedLimitMbps = *req.SpeedLimitMbps
+	}
+	if req.ClientLimit != nil {
+		grant.ClientLimit = *req.ClientLimit
 	}
 	if _, err := db.DB.NewInsert().Model(grant).Exec(r.Context()); err != nil {
 		RespondError(w, http.StatusInternalServerError, fmt.Sprintf("create access grant: %v", err))
@@ -368,12 +425,26 @@ func ListAccessGrants(w http.ResponseWriter, r *http.Request) {
 }
 
 type AccessGrantUpdate struct {
-	Status      *string    `json:"status"`
-	DisplayName *string    `json:"display_name"`
-	TagOverride *string    `json:"tag_override"`
-	IsURLTest   *bool      `json:"is_urltest"`
-	SortOrder   *int       `json:"sort_order"`
-	ExpiresAt   *time.Time `json:"expires_at"`
+	Status              *string    `json:"status"`
+	DisplayName         *string    `json:"display_name"`
+	TagOverride         *string    `json:"tag_override"`
+	IsURLTest           *bool      `json:"is_urltest"`
+	SortOrder           *int       `json:"sort_order"`
+	Remark              *string    `json:"remark"`
+	StartsAt            *time.Time `json:"starts_at"`
+	ClearStartsAt       *bool      `json:"clear_starts_at"`
+	ExpiresAt           *time.Time `json:"expires_at"`
+	ClearExpiresAt      *bool      `json:"clear_expires_at"`
+	TrafficResetAt      *time.Time `json:"traffic_reset_at"`
+	ClearTrafficResetAt *bool      `json:"clear_traffic_reset_at"`
+	CycleSeconds        *int64     `json:"cycle_seconds"`
+	CycleQuotaBytes     *int64     `json:"cycle_quota_bytes"`
+	TrafficQuotaBytes   *int64     `json:"traffic_quota_bytes"`
+	TrafficUsedBytes    *int64     `json:"traffic_used_bytes"`
+	ResetTraffic        *bool      `json:"reset_traffic"`
+	SpeedLimitMbps      *int64     `json:"speed_limit_mbps"`
+	ClientLimit         *int64     `json:"client_limit"`
+	PlanType            *string    `json:"plan_type"`
 }
 
 func UpdateAccessGrant(w http.ResponseWriter, r *http.Request) {
@@ -387,6 +458,7 @@ func UpdateAccessGrant(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return
 	}
+	prevStatus := grant.Status
 	if req.Status != nil {
 		switch *req.Status {
 		case model.AccessGrantStatusActive, model.AccessGrantStatusPending, model.AccessGrantStatusPendingProcurement, model.AccessGrantStatusRevoked:
@@ -408,12 +480,104 @@ func UpdateAccessGrant(w http.ResponseWriter, r *http.Request) {
 	if req.SortOrder != nil {
 		grant.SortOrder = *req.SortOrder
 	}
-	if req.ExpiresAt != nil {
+	if req.Remark != nil {
+		grant.Remark = req.Remark
+	}
+	if req.ClearStartsAt != nil && *req.ClearStartsAt {
+		grant.StartsAt = nil
+	} else if req.StartsAt != nil {
+		grant.StartsAt = req.StartsAt
+	}
+	if req.ClearExpiresAt != nil && *req.ClearExpiresAt {
+		grant.ExpiresAt = nil
+	} else if req.ExpiresAt != nil {
 		grant.ExpiresAt = req.ExpiresAt
 	}
+	if req.ClearTrafficResetAt != nil && *req.ClearTrafficResetAt {
+		grant.TrafficResetAt = nil
+	} else if req.TrafficResetAt != nil {
+		grant.TrafficResetAt = req.TrafficResetAt
+	}
+	if req.CycleSeconds != nil {
+		if *req.CycleSeconds < 0 {
+			RespondError(w, http.StatusBadRequest, "cycle_seconds must be >= 0")
+			return
+		}
+		grant.CycleSeconds = *req.CycleSeconds
+	}
+	if req.CycleQuotaBytes != nil {
+		if *req.CycleQuotaBytes < 0 {
+			RespondError(w, http.StatusBadRequest, "cycle_quota_bytes must be >= 0")
+			return
+		}
+		grant.CycleQuotaBytes = *req.CycleQuotaBytes
+	}
+	if req.TrafficQuotaBytes != nil {
+		if *req.TrafficQuotaBytes < 0 {
+			RespondError(w, http.StatusBadRequest, "traffic_quota_bytes must be >= 0")
+			return
+		}
+		grant.TrafficQuotaBytes = *req.TrafficQuotaBytes
+	}
+	now := time.Now().UTC()
+	if req.ResetTraffic != nil && *req.ResetTraffic {
+		grant.TrafficUsedBytes = 0
+		grant.TrafficUpdatedAt = &now
+	} else if req.TrafficUsedBytes != nil {
+		if *req.TrafficUsedBytes < 0 {
+			RespondError(w, http.StatusBadRequest, "traffic_used_bytes must be >= 0")
+			return
+		}
+		grant.TrafficUsedBytes = *req.TrafficUsedBytes
+		grant.TrafficUpdatedAt = &now
+	}
+	if req.SpeedLimitMbps != nil {
+		if *req.SpeedLimitMbps < 0 {
+			RespondError(w, http.StatusBadRequest, "speed_limit_mbps must be >= 0")
+			return
+		}
+		grant.SpeedLimitMbps = *req.SpeedLimitMbps
+	}
+	if req.ClientLimit != nil {
+		if *req.ClientLimit < 0 {
+			RespondError(w, http.StatusBadRequest, "client_limit must be >= 0")
+			return
+		}
+		grant.ClientLimit = *req.ClientLimit
+	}
+	if req.PlanType != nil {
+		grant.PlanType = req.PlanType
+	}
+	grant.UpdatedAt = now
 	if _, err := db.DB.NewUpdate().Model(&grant).WherePK().Exec(r.Context()); err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Sync Agent desired state when status toggles between active and revoked on a real endpoint.
+	if prevStatus != grant.Status && grant.EndpointID > 0 {
+		var ep model.Endpoint
+		if err := db.DB.NewSelect().Model(&ep).Where("id = ?", grant.EndpointID).Scan(r.Context()); err == nil {
+			if !strings.EqualFold(strings.TrimSpace(ep.Protocol), "socks5") && !ep.IsAgentless {
+				if grant.Status == model.AccessGrantStatusRevoked {
+					createDesiredDeployments(r.Context(), grant.CredentialID, grant.EndpointID, model.CredentialStatusRevoked)
+				} else if grant.Status == model.AccessGrantStatusActive {
+					createDesiredDeployments(r.Context(), grant.CredentialID, grant.EndpointID, model.CredentialStatusActive)
+				}
+			}
+		}
+	}
 	RespondJSON(w, http.StatusOK, grant)
+}
+
+func DeleteAccessGrant(w http.ResponseWriter, r *http.Request) {
+	var grant model.AccessGrant
+	if err := db.DB.NewSelect().Model(&grant).Where("id = ?", chi.URLParam(r, "id")).Scan(r.Context()); err != nil {
+		RespondError(w, http.StatusNotFound, "AccessGrant not found")
+		return
+	}
+	if _, err := db.DB.NewDelete().Model(&grant).WherePK().Exec(r.Context()); err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	RespondJSON(w, http.StatusOK, map[string]string{"message": "AccessGrant deleted"})
 }

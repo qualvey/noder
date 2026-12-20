@@ -631,12 +631,24 @@ type CredentialTargetAgentView struct {
 }
 
 type CredentialGrantView struct {
-	ID          string     `json:"id"`
-	EndpointID  int64      `json:"endpointId"`
-	EndpointTag string     `json:"endpointTag,omitempty"`
-	Status      string     `json:"status"`
-	Format      *string    `json:"format,omitempty"`
-	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	ID                string     `json:"id"`
+	EndpointID        int64      `json:"endpointId"`
+	EndpointTag       string     `json:"endpointTag,omitempty"`
+	DisplayName       *string    `json:"displayName,omitempty"`
+	Status            string     `json:"status"`
+	Format            *string    `json:"format,omitempty"`
+	Remark            *string    `json:"remark,omitempty"`
+	StartsAt          *time.Time `json:"startsAt,omitempty"`
+	ExpiresAt         *time.Time `json:"expiresAt,omitempty"`
+	TrafficResetAt    *time.Time `json:"trafficResetAt,omitempty"`
+	CycleSeconds      int64      `json:"cycleSeconds"`
+	CycleQuotaBytes   int64      `json:"cycleQuotaBytes"`
+	TrafficQuotaBytes int64      `json:"trafficQuotaBytes"`
+	TrafficUsedBytes  int64      `json:"trafficUsedBytes"`
+	TrafficUpdatedAt  *time.Time `json:"trafficUpdatedAt,omitempty"`
+	SpeedLimitMbps    int64      `json:"speedLimitMbps"`
+	ClientLimit       int64      `json:"clientLimit"`
+	PlanType          *string    `json:"planType,omitempty"`
 }
 
 type CredentialOverview struct {
@@ -682,11 +694,14 @@ func GetUserCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var grants []*model.AccessGrant
-	_ = db.DB.NewSelect().Model(&grants).
+	if err := db.DB.NewSelect().Model(&grants).
 		Relation("Endpoint").
-		Where("ag.user_id = ?", userID).
-		Order("ag.endpoint_id ASC", "ag.id ASC").
-		Scan(r.Context())
+		Where("access_grant.user_id = ?", userID).
+		Order("access_grant.endpoint_id ASC", "access_grant.id ASC").
+		Scan(r.Context()); err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	grantsByCred := make(map[string][]*model.AccessGrant)
 	for _, g := range grants {
 		grantsByCred[g.CredentialID] = append(grantsByCred[g.CredentialID], g)
@@ -775,12 +790,24 @@ func GetUserCredentials(w http.ResponseWriter, r *http.Request) {
 				tag = n.Tag
 			}
 			grantViews = append(grantViews, CredentialGrantView{
-				ID:          g.ID,
-				EndpointID:  g.EndpointID,
-				EndpointTag: tag,
-				Status:      g.Status,
-				Format:      g.Format,
-				ExpiresAt:   g.ExpiresAt,
+				ID:                g.ID,
+				EndpointID:        g.EndpointID,
+				EndpointTag:       tag,
+				DisplayName:       g.DisplayName,
+				Status:            g.Status,
+				Format:            g.Format,
+				Remark:            g.Remark,
+				StartsAt:          g.StartsAt,
+				ExpiresAt:         g.ExpiresAt,
+				TrafficResetAt:    g.TrafficResetAt,
+				CycleSeconds:      g.CycleSeconds,
+				CycleQuotaBytes:   g.CycleQuotaBytes,
+				TrafficQuotaBytes: g.TrafficQuotaBytes,
+				TrafficUsedBytes:  g.TrafficUsedBytes,
+				TrafficUpdatedAt:  g.TrafficUpdatedAt,
+				SpeedLimitMbps:    g.SpeedLimitMbps,
+				ClientLimit:       g.ClientLimit,
+				PlanType:          g.PlanType,
 			})
 		}
 
