@@ -101,7 +101,7 @@ function onExtractFileChange(e: Event) {
 .color-value { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); font: .62rem var(--font-mono); }
 .color-value input { width: 22px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .color-list { display: flex; gap: 8px; }
-.color-list button { width: 22px; height: 22px; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
+.color-list button { width: 22px; height: 22px; border: 1.5px solid var(--border-glass); border-radius: 50%; cursor: pointer; }
 .color-list button.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--bg-panel); outline: 1px solid var(--primary); }
 .extract-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .extract-result { margin: 0; padding: 8px; border-radius: 6px; background: color-mix(in srgb, var(--accent-emerald) 10%, transparent); color: var(--accent-emerald); font-size: .66rem; overflow-wrap: anywhere; }

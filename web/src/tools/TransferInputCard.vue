@@ -25,10 +25,11 @@ const { t } = useI18n()
           {{ direction === 'json2link' ? t('tools.transfer.jsonTitle') : t('tools.transfer.linkTitle') }}
         </h3>
       </div>
-      <div class="card-actions">
+      <div class="flex flex-wrap items-center gap-1.5">
         <button
           v-for="handler in supportedHandlers"
           :key="handler.protocol"
+          class="px-2 py-1 rounded-md border border-glass bg-soft text-[0.7rem] font-medium text-muted whitespace-nowrap cursor-pointer hover:text-main hover:bg-hover-weak transition-colors"
           @click="emit('paste-sample', handler.protocol)"
         >
           {{
@@ -37,10 +38,19 @@ const { t } = useI18n()
               : t('tools.transfer.sampleLink', { name: handler.displayName })
           }}
         </button>
-        <button v-if="direction === 'json2link'" :disabled="!inputText" @click="emit('format')">
+        <button
+          v-if="direction === 'json2link'"
+          :disabled="!inputText"
+          class="px-2 py-1 rounded-md border border-glass bg-soft text-[0.7rem] font-medium text-muted whitespace-nowrap cursor-pointer hover:text-main hover:bg-hover-weak transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          @click="emit('format')"
+        >
           {{ t('tools.transfer.format') }}
         </button>
-        <button :disabled="!inputText" @click="emit('clear')">{{ t('tools.transfer.clear') }}</button>
+        <button
+          :disabled="!inputText"
+          class="px-2 py-1 rounded-md border border-glass bg-soft text-[0.7rem] font-medium text-muted whitespace-nowrap cursor-pointer hover:text-main hover:bg-hover-weak transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          @click="emit('clear')"
+        >{{ t('tools.transfer.clear') }}</button>
       </div>
     </div>
 

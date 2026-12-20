@@ -25,9 +25,9 @@ const tools = [
       </RouterLink>
     </nav>
 
-    <main class="tools-content">
+    <div class="tools-content">
       <RouterView />
-    </main>
+    </div>
   </section>
 </template>
 

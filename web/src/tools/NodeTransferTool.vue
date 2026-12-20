@@ -233,6 +233,7 @@ function downloadSingBox() {
   display: flex;
   gap: 4px;
   width: fit-content;
+  flex-shrink: 0;
   padding: 4px;
   border: 1px solid var(--border-glass);
   border-radius: 9px;
@@ -253,6 +254,7 @@ function downloadSingBox() {
 
 .direction-switch button {
   padding: 8px 13px;
+  white-space: nowrap;
 }
 
 .direction-switch button.active {
