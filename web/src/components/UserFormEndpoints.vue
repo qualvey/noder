@@ -159,7 +159,7 @@ function removeEndpoint(index: number) {
 
 <style scoped>
 .endpoints-section {
-  background: rgba(15, 23, 42, 0.4);
+  background: var(--bg-panel);
   border: 1px solid var(--border-glass);
   border-radius: 10px;
   padding: 14px;
@@ -190,7 +190,7 @@ function removeEndpoint(index: number) {
 }
 .endpoints-count {
   font-size: 0.72rem;
-  background: rgba(59, 130, 246, 0.2);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
   color: var(--primary);
   padding: 2px 8px;
   border-radius: 10px;

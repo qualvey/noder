@@ -342,7 +342,7 @@ const {
 }
 .code-font {
   font-family: var(--font-mono);
-  font-size: 0.75rem !important;
+  font-size: 0.75rem;
 }
 .form-control-sm {
   padding: 4px 8px;
@@ -369,7 +369,7 @@ const {
 .btn-sort-action {
   background: var(--bg-soft);
   border: 1px solid var(--border-glass);
-  color: var(--text-base);
+  color: var(--text-main);
   border-radius: 4px;
   padding: 2px 7px;
   font-size: 0.75rem;
@@ -386,20 +386,20 @@ const {
   cursor: not-allowed;
 }
 .btn-pin {
-  background: rgba(59, 130, 246, 0.2);
-  border-color: rgba(59, 130, 246, 0.4);
-  color: #93c5fd;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+  color: var(--primary);
   font-weight: 600;
 }
-.btn-pin:hover {
-  background: rgba(59, 130, 246, 0.35) !important;
-  color: #fff !important;
+.btn-pin:hover:not(:disabled) {
+  background: var(--primary);
+  color: #fff;
 }
 .btn-remove {
   color: var(--accent-rose);
 }
-.btn-remove:hover {
-  background: rgba(239, 68, 68, 0.2) !important;
-  border-color: rgba(239, 68, 68, 0.4) !important;
+.btn-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-rose) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent-rose) 40%, transparent);
 }
 </style>

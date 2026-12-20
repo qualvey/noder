@@ -13,7 +13,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="form-group">
+  <div class="form-group credential-group">
     <label>{{ label }}</label>
     <div class="credential-row">
       <input
@@ -22,7 +22,7 @@ const emit = defineEmits<{
         :placeholder="placeholder"
         @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
       />
-      <button type="button" class="btn btn-secondary" @click="emit('random')">{{ randomLabel }}</button>
+      <button type="button" class="btn btn-secondary btn-sm shrink-0 whitespace-nowrap" @click="emit('random')">{{ randomLabel }}</button>
     </div>
   </div>
 </template>
@@ -30,6 +30,10 @@ const emit = defineEmits<{
 <style scoped>
 .form-group {
   margin-bottom: 16px;
+}
+
+.credential-group {
+  grid-column: 1 / -1;
 }
 
 .form-group label {

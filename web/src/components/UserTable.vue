@@ -107,7 +107,7 @@ function onBeforeLeave(el: Element) {
               @click.stop="emit('copy-value', user.uuid, 'UUID')"
             >
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span>
-              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap px-[7px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.uuid }}</code>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[190px] truncate px-[7px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.uuid }}</code>
             </div>
             <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60">
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span><code class="font-mono text-[0.76rem]">-</code>
@@ -120,7 +120,7 @@ function onBeforeLeave(el: Element) {
               @click.stop="emit('copy-value', user.password, 'PWD')"
             >
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span>
-              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap px-[7px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.password }}</code>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[190px] truncate px-[7px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.password }}</code>
             </div>
             <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60 mt-0.5">
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span><code class="font-mono text-[0.76rem]">-</code>
@@ -128,10 +128,10 @@ function onBeforeLeave(el: Element) {
           </td>
           <td class="text-center">
             <div v-if="(user.endpoints && user.endpoints.length) || user.node_ids.length" class="group/nodes relative inline-block">
-              <span class="inline-flex items-center bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 cursor-pointer px-2 py-[3px] rounded-xl text-xs font-medium transition-all duration-200 select-none group-hover/nodes:bg-indigo-500/25 group-hover/nodes:border-indigo-500/50 group-hover/nodes:text-white">
+              <span class="inline-flex items-center bg-primary/15 text-primary border border-primary/30 cursor-pointer px-2 py-[3px] rounded-xl text-xs font-medium transition-all duration-200 select-none group-hover/nodes:bg-primary/25 group-hover/nodes:border-primary/50">
                 {{ t('users.boundNodesCount', { count: (user.endpoints && user.endpoints.length) || user.node_ids.length }) }} ▾
               </span>
-              <div class="hidden group-hover/nodes:block absolute top-[calc(100%+4px)] left-1/2 -translate-x-1/2 bg-elevated border border-glass rounded-[10px] shadow-[0_10px_30px_rgba(0,0,0,0.45)] p-2.5 min-w-[190px] max-w-[280px] z-[1000] text-left backdrop-blur-xl">
+              <div class="hidden group-hover/nodes:block absolute top-[calc(100%+4px)] left-1/2 -translate-x-1/2 bg-elevated border border-glass rounded-[10px] shadow-lg p-2.5 min-w-[190px] max-w-[280px] z-[1000] text-left backdrop-blur-xl">
                 <div class="text-xs text-muted font-semibold mb-1.5 pb-1 border-b border-glass">{{ t('users.colBoundNodes') }} ({{ (user.endpoints && user.endpoints.length) || user.node_ids.length }})</div>
                 <div class="flex flex-col gap-1 max-h-[180px] overflow-y-auto">
                   <template v-if="user.endpoints && user.endpoints.length">
@@ -161,8 +161,8 @@ function onBeforeLeave(el: Element) {
               {{ user.is_active ? t('common.enabled') : t('common.disabled') }}
             </span>
           </td>
-          <td class="text-center">
-            <button class="inline-flex flex-col gap-0.5 border-0 bg-transparent text-[var(--text-main)] cursor-pointer font-[inherit] text-[0.78rem] hover:text-primary" :title="t('users.viewDownloadHistory')" @click.stop="emit('show-downloads', user)">
+          <td class="text-center whitespace-nowrap">
+            <button class="inline-flex flex-col items-center gap-0.5 border-0 bg-transparent text-[var(--text-main)] cursor-pointer font-[inherit] text-[0.78rem] hover:text-primary" :title="t('users.viewDownloadHistory')" @click.stop="emit('show-downloads', user)">
               <span>{{ formatDownloadTime(user.last_download_at) }}</span>
               <span class="text-muted text-[0.7rem]">{{ t('users.downloadCount', { count: user.download_count || 0 }) }}</span>
             </button>
