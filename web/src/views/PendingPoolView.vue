@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import type { AwaitingDispatchSubscription, Node, PendingSubscription } from '../types'
 import { ToastKey } from '../injectionKeys'
+import AppSelect, { type AppSelectOption } from '../components/AppSelect.vue'
 
 const { t } = useI18n()
 const toast = inject(ToastKey)
@@ -117,6 +118,14 @@ function openAssign(s: PendingSubscription | AwaitingDispatchSubscription) {
 
 const activeEndpoints = ref<Node[]>([])
 watch(nodes, list => { activeEndpoints.value = list.filter(n => (n.endpoint_code || '').trim() !== '') }, { immediate: true })
+
+const endpointOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: '', label: t('pending.endpointPlaceholder') },
+  ...activeEndpoints.value.map((n) => ({
+    value: n.endpoint_code || '',
+    label: `${n.node_name || n.tag} (${n.endpoint_code})`,
+  })),
+])
 
 async function confirmAssign() {
   const s = target.value
@@ -250,11 +259,13 @@ onBeforeUnmount(() => { window.clearInterval(autoTimer) })
             }}</span><input class="form-control" :value="formatBytes(target.trafficLimitBytes)" readonly /></label>
         <label class="flex flex-col gap-1.5"><span class="text-[0.72rem] text-muted font-semibold">{{
           t('pending.endpoint') }}</span>
-          <select v-model="targetEndpoint" class="form-control">
-            <option value="">{{ t('pending.endpointPlaceholder') }}</option>
-            <option v-for="n in activeEndpoints" :key="n.id" :value="n.endpoint_code">{{ n.node_name || n.tag }} ({{
-              n.endpoint_code }})</option>
-          </select>
+          <AppSelect
+            v-model="targetEndpoint"
+            :options="endpointOptions"
+            :aria-label="t('pending.endpoint')"
+            menu-min-width="260px"
+            class="w-full"
+          />
         </label>
       </div>
       <div class="flex gap-2 items-center mt-3 flex-wrap">

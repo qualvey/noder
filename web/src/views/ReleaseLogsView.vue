@@ -5,6 +5,7 @@ import { api } from '../api'
 import type { ServiceReleaseLog, ServiceReleaseLogStats, ServiceRequestLog, ServiceRequestLogStats, WebhookEvent } from '../types'
 import { copyText } from '../utils'
 import { ToastKey } from '../injectionKeys'
+import AppSelect, { type AppSelectOption } from '../components/AppSelect.vue'
 
 const { t } = useI18n()
 const toast = inject(ToastKey)
@@ -40,6 +41,29 @@ const filters = ref({
   since: '',
   until: '',
 })
+
+const httpStatusOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: '', label: t('releaseLogs.filterHttpStatusAll') },
+  { value: '200', label: t('releaseLogs.filterHttpStatus200') },
+  { value: '409', label: t('releaseLogs.filterHttpStatus409') },
+  { value: '404', label: t('releaseLogs.filterHttpStatus404') },
+  { value: '500', label: t('releaseLogs.filterHttpStatus500') },
+])
+const deliveredOptions = computed<AppSelectOption<'' | 'true' | 'false'>[]>(() => [
+  { value: '', label: t('releaseLogs.filterDeliveredAll') },
+  { value: 'true', label: t('releaseLogs.filterDeliveredTrue') },
+  { value: 'false', label: t('releaseLogs.filterDeliveredFalse') },
+])
+const agentOnlineOptions = computed<AppSelectOption<'' | 'true' | 'false'>[]>(() => [
+  { value: '', label: t('releaseLogs.filterAgentOnlineAll') },
+  { value: 'true', label: t('releaseLogs.filterAgentOnlineTrue') },
+  { value: 'false', label: t('releaseLogs.filterAgentOnlineFalse') },
+])
+const limitOptions: AppSelectOption<number>[] = [
+  { value: 20, label: '20' },
+  { value: 50, label: '50' },
+  { value: 100, label: '100' },
+]
 
 const detail = ref<ServiceReleaseLog | null>(null)
 const showDetail = ref(false)
@@ -133,8 +157,7 @@ function onReset() {
   filters.value = { subscription_id: '', endpoint_id: '', q: '', http_status: '', error_code: '', delivered: '', agent_online: '', since: '', until: '' }
   fetchPage(1); fetchStats()
 }
-function onLimitChange(e: Event) {
-  const v = Number((e.target as HTMLSelectElement).value)
+function onLimitChange(v: number) {
   limit.value = v
   fetchPage(1)
 }
@@ -337,29 +360,30 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
         </label>
         <label class="filter-field">
           <span>{{ t('releaseLogs.filterHttpStatus') }}</span>
-          <select v-model="filters.http_status" class="form-control">
-            <option value="">{{ t('releaseLogs.filterHttpStatusAll') }}</option>
-            <option value="200">{{ t('releaseLogs.filterHttpStatus200') }}</option>
-            <option value="409">{{ t('releaseLogs.filterHttpStatus409') }}</option>
-            <option value="404">{{ t('releaseLogs.filterHttpStatus404') }}</option>
-            <option value="500">{{ t('releaseLogs.filterHttpStatus500') }}</option>
-          </select>
+          <AppSelect
+            v-model="filters.http_status"
+            :options="httpStatusOptions"
+            :aria-label="t('releaseLogs.filterHttpStatus')"
+            class="w-full"
+          />
         </label>
         <label class="filter-field">
           <span>{{ t('releaseLogs.filterDelivered') }}</span>
-          <select v-model="filters.delivered" class="form-control">
-            <option value="">{{ t('releaseLogs.filterDeliveredAll') }}</option>
-            <option value="true">{{ t('releaseLogs.filterDeliveredTrue') }}</option>
-            <option value="false">{{ t('releaseLogs.filterDeliveredFalse') }}</option>
-          </select>
+          <AppSelect
+            v-model="filters.delivered"
+            :options="deliveredOptions"
+            :aria-label="t('releaseLogs.filterDelivered')"
+            class="w-full"
+          />
         </label>
         <label class="filter-field">
           <span>{{ t('releaseLogs.filterAgentOnline') }}</span>
-          <select v-model="filters.agent_online" class="form-control">
-            <option value="">{{ t('releaseLogs.filterAgentOnlineAll') }}</option>
-            <option value="true">{{ t('releaseLogs.filterAgentOnlineTrue') }}</option>
-            <option value="false">{{ t('releaseLogs.filterAgentOnlineFalse') }}</option>
-          </select>
+          <AppSelect
+            v-model="filters.agent_online"
+            :options="agentOnlineOptions"
+            :aria-label="t('releaseLogs.filterAgentOnline')"
+            class="w-full"
+          />
         </label>
         <label class="filter-field">
           <span>{{ t('releaseLogs.filterSince') }}</span>
@@ -452,11 +476,13 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
     <!-- Pagination — mature: page numbers, limit selector, prev/next -->
     <div v-if="logTab === 'release'" class="pagination-bar">
       <div class="pagination-info">{{ t('releaseLogs.pageInfo', { page, totalPages }) }}
-        <select :value="limit" @change="onLimitChange" class="form-control limit-select">
-          <option :value="20">20</option>
-          <option :value="50">50</option>
-          <option :value="100">100</option>
-        </select>
+        <AppSelect
+          :model-value="limit"
+          :options="limitOptions"
+          size="compact"
+          class="w-[72px] align-middle"
+          @update:model-value="onLimitChange"
+        />
       </div>
       <div class="pagination-actions">
         <button class="btn btn-secondary btn-sm" :disabled="page<=1 || loading" @click="fetchPage(page-1)">{{ t('releaseLogs.btnPrev') }}</button>
@@ -722,11 +748,6 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
 .muted-xs {
   font-size: 0.75rem;
   color: var(--text-muted);
-}
-.limit-select {
-  width: 72px;
-  display: inline-block;
-  padding: 4px 6px;
 }
 .page-text {
   font-size: 0.78rem;

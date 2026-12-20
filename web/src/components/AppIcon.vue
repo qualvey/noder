@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineProps<{
-  name: 'node' | 'user' | 'protocol' | 'status' | 'edit' | 'delete' | 'copy' | 'refresh' | 'search' | 'globe' | 'bolt' | 'key' | 'sun' | 'moon' | 'trash' | string
+  name: 'node' | 'user' | 'protocol' | 'status' | 'edit' | 'delete' | 'copy' | 'refresh' | 'search' | 'globe' | 'bolt' | 'key' | 'sun' | 'moon' | 'trash' | 'clock' | 'download' | 'sort' | 'sort-name' | 'chevron-down' | 'check' | 'lock' | 'alert' | string
   size?: number
 }>()
 </script>
@@ -59,6 +59,34 @@ defineProps<{
     </g>
     <g v-else-if="name === 'refresh'">
       <polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+    </g>
+    <!-- clock -->
+    <g v-else-if="name === 'clock'">
+      <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
+    </g>
+    <!-- download -->
+    <g v-else-if="name === 'download'">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
+    </g>
+    <!-- sort (arrow-up-down) -->
+    <g v-else-if="name === 'sort'">
+      <path d="m21 16-4 4-4-4" /><path d="M17 20V4" /><path d="m3 8 4-4 4 4" /><path d="M7 4v16" />
+    </g>
+    <!-- sort-name (A→Z) -->
+    <g v-else-if="name === 'sort-name'">
+      <path d="M3 19L8 5l5 14" /><path d="M5.5 13.5h5" /><path d="m17.5 4v12" /><path d="m14.5 13 3 3 3-3" />
+    </g>
+    <!-- chevron-down -->
+    <path v-else-if="name === 'chevron-down'" d="m6 9 6 6 6-6" />
+    <!-- check -->
+    <path v-else-if="name === 'check'" d="M20 6 9 17l-5-5" />
+    <!-- lock -->
+    <g v-else-if="name === 'lock'">
+      <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </g>
+    <!-- alert (triangle) -->
+    <g v-else-if="name === 'alert'">
+      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" /><path d="M12 9v4" /><path d="M12 17h.01" />
     </g>
     <!-- status etc fallback -->
     <g v-else>

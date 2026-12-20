@@ -19,6 +19,7 @@
 3. **改到哪迁到哪**：因需求或 bug 触碰老组件时，顺手把该组件迁移到 Tailwind；未触碰的不主动改。
 4. **新代码只用 Tailwind**：新组件、新页面、新功能一律不再新增 `<style scoped>`（见第五节例外）。
 5. **先抽公共组件**：重复结构先组件化，优先级高于切换 CSS 方案本身——它直接消除"复制粘贴漏改"类 bug。
+6. **选择器统一用 AppSelect**：所有下拉选择（selector）一律使用通用组件 `web/src/components/AppSelect.vue`，禁止新增原生 `<select>` 或另写下拉；存量原生 `<select>` 触碰时直接替换为 AppSelect（与原则 3「改到哪迁到哪」一致）。空值「全部/未选」用 `value: ''` 的选项、数值选项直接用 number 值、选中联动用 `@update:model-value` 显式处理，均属该组件的通用用法，不要绕过它另造选择器。
 
 ### 三、执行步骤
 
@@ -28,6 +29,7 @@
 
 - `LoadingSpinner.vue`：SVG 圆环 + `@keyframes spin`，props 支持尺寸、文案、inline 模式。
 - 表格 loading 行 / 空状态（EmptyState）：目前 `UserTable.vue`、`NodesView.vue`、`AgentsView.vue`、`ReleaseLogsView.vue`、`FileUploadModal.vue` 各有一套。
+- `AppSelect.vue`：已是通用下拉组件，所有 selector（下拉选择器）一律用它，存量原生 `<select>` 后续直接替换为 AppSelect，不再为单个页面另写选择器。组件缺少某种形态时先扩展 `AppSelect` 本身。
 
 验收：删除这些视图里重复的 spinner SVG，统一引用公共组件；用户页 loading 居中、节点页等页面表现一致。
 
@@ -73,6 +75,7 @@
 - 不要为了"统一"而一次性重写全部 47 个 scoped 样式块。
 - 不要在 Tailwind token 里写死颜色值，必须复用现有 CSS 变量。
 - 不要把 loading / 空状态逻辑再复制一份到新视图——优先用公共组件。
+- 不要新增原生 `<select>`，也不要绕开 `AppSelect` 自写下拉菜单；确有 AppSelect 不支持的形态时先扩展该组件，不得在业务组件里另造选择器（自由输入的联想框如 datalist 不在此列，它不是 selector）。
 - 不要移除 `@import 'tailwindcss'` 或破坏 `[data-theme='light']` 主题切换。
 
 ### 五、进度跟踪
@@ -84,3 +87,4 @@
 - [ ] 步骤 3：新代码全面使用 Tailwind，老组件随改随迁
 - [ ] 步骤 4：确认保留的自定义 CSS 清单（动画、滚动条、伪元素等）
 - [ ] 步骤 5：build / lint 通过，主题与响应式回归通过
+- [x] `AppSelect` 通用选择器：全仓 selector 统一使用 `AppSelect.vue`，无残留原生 `<select>`

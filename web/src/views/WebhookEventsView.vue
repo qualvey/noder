@@ -5,6 +5,7 @@ import { api } from '../api'
 import type { WebhookEvent } from '../types'
 import { copyText } from '../utils'
 import { ToastKey } from '../injectionKeys'
+import AppSelect, { type AppSelectOption } from '../components/AppSelect.vue'
 
 const { t } = useI18n()
 const toast = inject(ToastKey)
@@ -18,6 +19,20 @@ const totalPages = ref(0)
 const stats = ref<{ total: number; pending: number; retry: number; sent: number; failed: number } | null>(null)
 
 const filters = ref({ status: '', event_type: '', q: '', subscription_id: '' })
+const statusOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: '', label: t('webhooks.statusAll') },
+  { value: 'pending', label: 'pending' },
+  { value: 'retry', label: 'retry' },
+  { value: 'sent', label: 'sent' },
+  { value: 'failed', label: 'failed' },
+])
+const eventTypeOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: '', label: t('webhooks.typeAll') },
+  { value: 'subscription.delivered', label: 'subscription.delivered' },
+  { value: 'subscription.provision_failed', label: 'subscription.provision_failed' },
+  { value: 'subscription.exhausted', label: 'subscription.exhausted' },
+  { value: 'subscription.expired', label: 'subscription.expired' },
+])
 const retryingId = ref<string | number | null>(null)
 const bulkRetrying = ref(false)
 
@@ -206,23 +221,21 @@ onMounted(() => {
     <div class="rounded-xl border border-glass bg-[var(--bg-card)] p-3 mb-4 grid gap-2 md:grid-cols-4">
       <label class="flex flex-col gap-1 text-xs">
         <span class="opacity-60">{{ t('webhooks.filterStatus') }}</span>
-        <select v-model="filters.status" class="form-control">
-          <option value="">{{ t('webhooks.statusAll') }}</option>
-          <option value="pending">pending</option>
-          <option value="retry">retry</option>
-          <option value="sent">sent</option>
-          <option value="failed">failed</option>
-        </select>
+        <AppSelect
+          v-model="filters.status"
+          :options="statusOptions"
+          :aria-label="t('webhooks.filterStatus')"
+          class="w-full"
+        />
       </label>
       <label class="flex flex-col gap-1 text-xs">
         <span class="opacity-60">{{ t('webhooks.filterType') }}</span>
-        <select v-model="filters.event_type" class="form-control">
-          <option value="">{{ t('webhooks.typeAll') }}</option>
-          <option value="subscription.delivered">subscription.delivered</option>
-          <option value="subscription.provision_failed">subscription.provision_failed</option>
-          <option value="subscription.exhausted">subscription.exhausted</option>
-          <option value="subscription.expired">subscription.expired</option>
-        </select>
+        <AppSelect
+          v-model="filters.event_type"
+          :options="eventTypeOptions"
+          :aria-label="t('webhooks.filterType')"
+          class="w-full"
+        />
       </label>
       <label class="flex flex-col gap-1 text-xs">
         <span class="opacity-60">{{ t('webhooks.filterSub') }}</span>

@@ -2,12 +2,17 @@
 // 用户接入点与凭证管理弹窗（钥匙入口）：
 // 接入点（AccessGrant）参数与凭证（Credential）材料是两个聚合、分别保存；
 // 新建接入点走弹窗顶部统一表单一次原子提交（新建/选择已有凭证）。
+// 列表以接入点为主行（完整可用节点=入口机×凭证），孤立凭证单独成区；
+// 同一时刻只有一个编辑面，材料只有一个编辑入口（编辑材料面板）。
 import { computed, inject, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, ApiError } from '../api'
 import type { CredentialGrantView, CredentialOverview, Node, User } from '../types'
 import { PopoverKey, ToastKey } from '../injectionKeys'
 import { randomPassword, randomUUID } from '../utils'
+import AppSelect, { type AppSelectOption } from './AppSelect.vue'
+import AppIcon from './AppIcon.vue'
+import LoadingSpinner from './LoadingSpinner.vue'
 
 const props = defineProps<{
   open: boolean
@@ -20,7 +25,7 @@ const emit = defineEmits<{
   (e: 'updated'): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const toast = inject(ToastKey)
 const popover = inject(PopoverKey)
 
@@ -77,6 +82,10 @@ const createMode = ref<'new' | 'existing'>('new')
 const createCredentialId = ref('')
 const createMaterial = ref({ uuid_value: '', username: '', password: '' })
 const highlightedGrantId = ref<string | null>(null)
+// 从某张凭证卡定向进入新建面板时记住来源，面板顶部显示定向提示条并预选已有凭证。
+const createDirectedFor = ref<string | null>(null)
+// 切入口机导致已选凭证不可用被清空时，给一次内联提示。
+const createSelectionCleared = ref(false)
 // 独立创建凭证（P2-A）：无入口机先建 pending_binding 孤立凭证，部署邮箱可手输。
 const creatingStandalone = ref(false)
 const savingStandalone = ref(false)
@@ -89,6 +98,7 @@ const standaloneForm = ref<{ scheme: 'vless' | 'tuic' | 'socks'; email: string; 
 })
 const savingGrant = ref(false)
 const deletingCredentialId = ref<string | null>(null)
+const highlightedCredentialId = ref<string | null>(null)
 const grantForm = ref<GrantFormState>(emptyGrantForm())
 
 function emptyGrantForm(): GrantFormState {
@@ -139,20 +149,6 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`
 }
 
-function formatCycle(sec: number): string {
-  if (!sec || sec <= 0) return t('users.credentials.cycleNone')
-  const { value, unit } = secondsToCycle(sec)
-  const labelMap: Record<CycleUnit, string> = {
-    seconds: t('users.credentials.cycleUnitSeconds'),
-    minutes: t('users.credentials.cycleUnitMinutes'),
-    hours: t('users.credentials.cycleUnitHours'),
-    days: t('users.credentials.cycleUnitDays'),
-    months: t('users.credentials.cycleUnitMonths'),
-    years: t('users.credentials.cycleUnitYears'),
-  }
-  return `${value} ${labelMap[unit]}`
-}
-
 function toDatetimeLocal(iso?: string | null): string {
   if (!iso) return ''
   const d = new Date(iso)
@@ -172,7 +168,7 @@ function formatShortTime(iso?: string | null): string {
   if (!iso) return '-'
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString()
+  return d.toLocaleDateString(locale.value, { year: 'numeric', month: '2-digit', day: '2-digit' })
 }
 
 function usagePercent(g: CredentialGrantView): number {
@@ -203,6 +199,18 @@ function credentialHasMallGrant(c: CredentialView) {
   return grantsOf(c).some((g) => isMallGrant(g))
 }
 
+function credentialMaterial(c: CredentialView): string {
+  return c.uuid_value || c.username || '-'
+}
+
+// chip/选项里的截断材料：前 4…后 4（完整值点击复制/悬停查看）。
+function shortMaterial(value: string): string {
+  const v = value.trim()
+  if (!v) return '-'
+  if (v.length <= 12) return v
+  return `${v.slice(0, 4)}…${v.slice(-4)}`
+}
+
 function normProto(p?: string | null) {
   return (p || '').toLowerCase().trim()
 }
@@ -226,24 +234,26 @@ function credentialSchemeCompatible(c: CredentialView, endpointId: number) {
   }
 }
 
-// 已有凭证不可选原因（统一表单 existing 下拉置灰）：商城锁定 > 协议不匹配 > 重复绑定。
-function credentialDisabledReason(c: CredentialView): string | null {
-  if (credentialHasMallGrant(c)) return t('users.credentials.mallLockedSelectHint')
-  if (!credentialSchemeCompatible(c, grantForm.value.endpoint_id)) return t('users.credentials.protocolMismatch')
+// 已有凭证不可选原因分类（统一表单 existing 下拉置灰）：
+// 商城锁定 > 协议不匹配 > 重复绑定（同入口机已绑同一凭证且 active/pending）。
+type CredentialDisabledKind = 'mall' | 'protocol' | 'duplicate'
+function credentialDisabledKind(c: CredentialView): CredentialDisabledKind | null {
+  if (credentialHasMallGrant(c)) return 'mall'
+  if (!credentialSchemeCompatible(c, grantForm.value.endpoint_id)) return 'protocol'
   const bound = grantsOf(c).some(
     (g) => g.endpointId === grantForm.value.endpoint_id && (g.status === 'active' || g.status === 'pending'),
   )
-  if (bound) return t('users.credentials.duplicateBindHint')
+  if (bound) return 'duplicate'
   return null
 }
 
-function credentialOptionLabel(c: CredentialView): string {
-  const material = c.uuid_value || c.username || '-'
-  const binding = grantsOf(c).length
-    ? t('users.credentials.bindingCount', { count: grantsOf(c).length })
-    : t('users.credentials.orphanBadge')
-  const reason = credentialDisabledReason(c)
-  return `${c.scheme} · ${material} · ${binding}${reason ? ` · ${reason}` : ''}`
+function credentialDisabledReason(c: CredentialView): string | null {
+  switch (credentialDisabledKind(c)) {
+    case 'mall': return t('users.credentials.mallLockedSelectHint')
+    case 'protocol': return t('users.credentials.protocolMismatch')
+    case 'duplicate': return t('users.credentials.duplicateBindHint')
+    default: return null
+  }
 }
 
 function endpointNamesOf(c: CredentialView): string[] {
@@ -277,6 +287,32 @@ function unmatchedDeployments(c: CredentialView) {
   return (c.deployments || []).filter((d) => !boundEndpoints.has(d.endpointId))
 }
 
+// 接入点行的部署点状态：命中部署在线=online，命中部署离线=offline，
+// 无命中部署则回退到该入口机的目标 Agent，再无任何部署信息看凭证级在线信号。
+function deploymentStateForGrant(c: CredentialView, g: CredentialGrantView): 'online' | 'offline' | 'none' {
+  const deps = deploymentsForGrant(c, g)
+  if (deps.some((d) => d.agentOnline)) return 'online'
+  if (deps.length) return 'offline'
+  const ta = (c.targetAgents || []).find((x) => x.endpointId === g.endpointId)
+  if (ta) return ta.agentOnline ? 'online' : 'offline'
+  if (!c.deployments?.length && !c.targetAgents?.length) return c.agentOnline ? 'online' : 'none'
+  return 'none'
+}
+
+function grantStatusText(status: string): string {
+  if (status === 'active') return t('users.credentials.statusActive')
+  if (status === 'pending' || status === 'pending_procurement') return t('users.credentials.statusPending')
+  if (status === 'revoked') return t('users.credentials.statusRevoked')
+  return status
+}
+
+function grantStatusPillClass(status: string): string {
+  if (status === 'active') return 'border-emerald/30 bg-emerald/15 text-emerald'
+  if (status === 'pending' || status === 'pending_procurement') return 'border-amber/30 bg-amber/15 text-amber'
+  if (status === 'revoked' || status === 'expired' || status === 'exhausted') return 'border-rose/30 bg-rose/15 text-rose'
+  return 'border-glass bg-soft text-muted'
+}
+
 // 新建表单材料字段按入口机协议显隐（R8）：socks=用户名+密码，tuic=UUID+密码，其余=UUID。
 const createNodeProtocol = computed(() => normProto(nodeProtocol(grantForm.value.endpoint_id)))
 const showCreateUuid = computed(() => createNodeProtocol.value !== 'socks' && createNodeProtocol.value !== 'socks5')
@@ -290,13 +326,102 @@ const showStandaloneUuid = computed(() => standaloneForm.value.scheme !== 'socks
 const showStandaloneUsername = computed(() => standaloneForm.value.scheme === 'socks')
 const showStandalonePassword = computed(() => standaloneForm.value.scheme !== 'vless')
 
-// 切入口机后已选凭证变为不可选时清空选择，避免提交必然 400/409 的组合。
+// 材料编辑字段按凭证 scheme 显隐（与新建口径对齐）：vless=UUID，tuic=UUID+密码，socks=账号+密码。
+const editingCredential = computed(() => credentials.value.find((c) => c.id === editingId.value) ?? null)
+const editScheme = computed(() => normProto(editingCredential.value?.scheme))
+const showEditUuid = computed(() => editScheme.value !== 'socks')
+const showEditUsername = computed(() => editScheme.value === 'socks')
+const showEditPassword = computed(() => editScheme.value !== 'vless')
+
+// 主列表派生：以接入点（grant）为主行、孤立凭证单独成区，计数全部由数据派生。
+interface GrantRow {
+  credential: CredentialView
+  grant: CredentialGrantView
+}
+const grantRows = computed<GrantRow[]>(() =>
+  credentials.value.flatMap((c) => grantsOf(c).map((grant) => ({ credential: c, grant }))),
+)
+const orphanCredentials = computed(() => credentials.value.filter((c) => !grantsOf(c).length))
+const totalGrants = computed(() => grantRows.value.length)
+const directedCredential = computed(() =>
+  createDirectedFor.value ? credentials.value.find((c) => c.id === createDirectedFor.value) ?? null : null,
+)
+
+// 选择框选项（全部走共用 AppSelect，触发器/菜单只用 styles.css token，明暗主题自动跟随）。
+const nodeOptions = computed<AppSelectOption<number>[]>(() =>
+  props.nodes.map((n) => ({
+    value: n.id,
+    label: n.node_name || n.tag || `#${n.id}`,
+    ...(n.protocol ? { badge: n.protocol.toUpperCase(), badgeTone: 'cyan' as const } : {}),
+  })),
+)
+const createStatusOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: 'active', label: t('users.credentials.statusActive') },
+  { value: 'pending', label: t('users.credentials.statusPending') },
+])
+const editStatusOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: 'active', label: t('users.credentials.statusActive') },
+  { value: 'pending', label: t('users.credentials.statusPending') },
+  { value: 'revoked', label: t('users.credentials.statusRevoked') },
+])
+const cycleUnitOptions = computed<AppSelectOption<CycleUnit>[]>(() => [
+  { value: 'seconds', label: t('users.credentials.cycleUnitSeconds') },
+  { value: 'minutes', label: t('users.credentials.cycleUnitMinutes') },
+  { value: 'hours', label: t('users.credentials.cycleUnitHours') },
+  { value: 'days', label: t('users.credentials.cycleUnitDays') },
+  { value: 'months', label: t('users.credentials.cycleUnitMonths') },
+  { value: 'years', label: t('users.credentials.cycleUnitYears') },
+])
+const trafficUnitOptions: AppSelectOption<TrafficUnit>[] = [
+  { value: 'MB', label: 'MB' },
+  { value: 'GB', label: 'GB' },
+  { value: 'TB', label: 'TB' },
+]
+const schemeOptions: AppSelectOption<'vless' | 'tuic' | 'socks'>[] = [
+  { value: 'vless', label: 'VLESS' },
+  { value: 'tuic', label: 'TUIC' },
+  { value: 'socks', label: 'SOCKS' },
+]
+// 已有凭证富选项：截断材料 + scheme 徽章；副行绑定信息（商城锁定行改为锁定说明）；
+// 右侧原因徽章（协议不匹配/同入口已绑定为 amber，商城锁定为 muted 锁）。
+const existingCredentialOptions = computed<AppSelectOption<string>[]>(() =>
+  credentials.value.map((c) => {
+    const kind = credentialDisabledKind(c)
+    const grants = grantsOf(c)
+    const sep = locale.value.startsWith('en') ? ', ' : '、'
+    const bindingText = grants.length
+      ? `${t('users.credentials.bindingCount', { count: grants.length })} · ${endpointNamesOf(c).join(sep)}`
+      : t('users.credentials.orphanBadge')
+    return {
+      value: c.id,
+      label: shortMaterial(credentialMaterial(c)),
+      monoLabel: true,
+      badge: c.scheme.toUpperCase(),
+      badgeTone: 'cyan' as const,
+      sublabel: kind === 'mall' ? t('users.credentials.mallLockedSelectHint') : bindingText,
+      disabled: !!kind,
+      ...(kind === 'protocol'
+        ? { trailingBadge: t('users.credentials.protocolMismatch'), trailingBadgeTone: 'amber' as const }
+        : {}),
+      ...(kind === 'duplicate'
+        ? { trailingBadge: t('users.credentials.duplicateBindShort'), trailingBadgeTone: 'amber' as const }
+        : {}),
+      ...(kind === 'mall' ? { trailingIcon: 'lock' } : {}),
+    }
+  }),
+)
+
+// 切入口机后已选凭证变为不可选时清空选择，避免提交必然 400/409 的组合，并留一次内联提示。
 watch(
   () => grantForm.value.endpoint_id,
   () => {
+    createSelectionCleared.value = false
     if (!creatingAccessPoint.value || createMode.value !== 'existing' || !createCredentialId.value) return
     const c = credentials.value.find((x) => x.id === createCredentialId.value)
-    if (c && credentialDisabledReason(c)) createCredentialId.value = ''
+    if (c && credentialDisabledReason(c)) {
+      createCredentialId.value = ''
+      createSelectionCleared.value = true
+    }
   },
 )
 
@@ -307,21 +432,6 @@ async function copyValue(val: string, label: string) {
   } catch {
     toast?.(t('users.copiedToClipboard', { label }), 'error')
   }
-}
-
-function combinedStateClass(state: string) {
-  if (state === 'active_online') return 'text-[var(--accent-emerald)]'
-  if (state === 'active_offline' || state === 'pending_unbound' || state === 'pending_bound') return 'text-amber-400'
-  if (state === 'revoked_online' || state === 'expired_online') return 'text-red-400 font-semibold'
-  if (state === 'revoked_offline' || state === 'expired_offline' || state === 'disabled') return 'text-muted'
-  return 'text-muted'
-}
-
-function grantStatusClass(status: string) {
-  if (status === 'active') return 'bg-emerald-500/15 text-[var(--accent-emerald)]'
-  if (status === 'pending' || status === 'pending_procurement') return 'bg-amber-500/15 text-amber-400'
-  if (status === 'revoked' || status === 'expired' || status === 'exhausted') return 'bg-red-500/15 text-red-400'
-  return 'bg-soft text-muted'
 }
 
 async function load() {
@@ -349,6 +459,10 @@ function startEdit(c: CredentialView) {
     toast?.(t('users.credentials.mallLockedHint'), 'error')
     return
   }
+  // 同一时刻只有一个编辑面：打开材料编辑时关掉其余编辑面。
+  editingGrantId.value = null
+  cancelCreateAccessPoint()
+  cancelStandalone()
   editingId.value = c.id
   form.value = { uuid_value: c.uuid_value || '', username: c.username || '', password: '' }
 }
@@ -392,6 +506,7 @@ function startEditGrant(g: CredentialGrantView) {
   }
   cancelCreateAccessPoint()
   cancelStandalone()
+  cancelEdit()
   editingGrantId.value = g.id
   const cyc = secondsToCycle(g.cycleSeconds)
   const cycQ = bytesToTraffic(g.cycleQuotaBytes, 'GB')
@@ -421,6 +536,8 @@ function resetCreateState() {
   createMode.value = 'new'
   createCredentialId.value = ''
   createMaterial.value = { uuid_value: '', username: '', password: '' }
+  createDirectedFor.value = null
+  createSelectionCleared.value = false
 }
 
 function cancelCreateAccessPoint() {
@@ -471,6 +588,7 @@ async function saveStandaloneCredential() {
     cancelStandalone()
     await load()
     emit('updated')
+    highlightedCredentialId.value = created.id
     await nextTick(() => {
       document.getElementById(`credential-${created.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     })
@@ -496,6 +614,7 @@ function startCreateAccessPoint(prefill?: CredentialView) {
   if (prefill) {
     createMode.value = 'existing'
     createCredentialId.value = prefill.id
+    createDirectedFor.value = prefill.id
     const usedEndpoints = new Set(grantsOf(prefill).map((g) => g.endpointId))
     const available =
       props.nodes.find((n) => !usedEndpoints.has(n.id) && credentialSchemeCompatible(prefill, n.id)) ||
@@ -517,7 +636,7 @@ function startCreateAccessPoint(prefill?: CredentialView) {
   })
 }
 
-// 接入点卡「编辑材料」：不复制材料字段，只定位到其引用凭证卡的编辑区（单一材料入口）。
+// 接入点行「编辑材料」：不复制材料字段，只打开唯一材料编辑面（单一材料入口）。
 function focusCredentialMaterial(c: CredentialView) {
   if (credentialHasMallGrant(c)) {
     toast?.(t('users.credentials.mallLockedHint'), 'error')
@@ -526,7 +645,7 @@ function focusCredentialMaterial(c: CredentialView) {
   cancelGrantEdit()
   startEdit(c)
   void nextTick(() => {
-    document.getElementById(`credential-${c.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    document.getElementById(`material-edit-${c.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   })
 }
 
@@ -737,562 +856,668 @@ watch(
 
 <template>
   <div v-if="open && user" class="modal-overlay active" @mousedown.self="emit('close')">
-    <div class="modal max-w-[880px]">
-      <div class="modal-header">
-        <div class="modal-title">{{ t('users.credentials.title', { name: user.name }) }}</div>
-        <button class="modal-close" @click="emit('close')">&times;</button>
+    <div class="modal max-w-[980px]" role="dialog" aria-modal="true" :aria-label="t('users.credentials.title', { name: user.name })">
+      <!-- 头部：标题 + 计数汇总 + 新建入口（唯一主按钮） -->
+      <div class="flex flex-col gap-3 border-b border-glass pb-4 sm:flex-row sm:items-start sm:justify-between">
+        <div class="min-w-0">
+          <h2 class="truncate text-lg font-semibold text-main">{{ t('users.credentials.title', { name: user.name }) }}</h2>
+          <p class="mt-0.5 text-xs text-muted">
+            {{ t('users.credentials.summary', { grants: totalGrants, credentials: credentials.length, orphans: orphanCredentials.length }) }}
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:justify-end sm:shrink-0">
+          <button
+            type="button"
+            class="btn btn-primary h-9"
+            :disabled="loading"
+            :aria-expanded="creatingAccessPoint"
+            @click="creatingAccessPoint ? cancelGrantEdit() : startCreateAccessPoint()"
+          >
+            + {{ t('users.credentials.newAccessPoint') }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary h-9"
+            :disabled="loading"
+            :aria-expanded="creatingStandalone"
+            @click="creatingStandalone ? cancelStandalone() : startCreateStandalone()"
+          >
+            + {{ t('users.credentials.newStandaloneCredential') }}
+          </button>
+          <button type="button" class="modal-close" :aria-label="t('common.close')" @click="emit('close')">&times;</button>
+        </div>
       </div>
-      <div class="p-5 max-h-[72vh] overflow-y-auto">
-        <div v-if="loading" class="text-center text-sm py-6">{{ t('common.loading') }}</div>
-        <div v-else-if="loadError" class="text-center text-sm py-6 text-red-400">{{ loadError }}</div>
-        <div v-else class="flex flex-col gap-4">
-          <!-- 统一新建接入点表单（P1-A）：顶部唯一入口，空状态下 load() 后自动展开 -->
-          <div
+
+      <div class="max-h-[74vh] overflow-y-auto pt-4">
+        <LoadingSpinner v-if="loading" accent :text="t('common.loading')" />
+        <div v-else-if="loadError" class="py-8 text-center text-sm text-rose">{{ loadError }}</div>
+        <div v-else class="flex flex-col gap-5">
+          <!-- 统一新建接入点面板（P1-A）：顶部唯一入口；空状态下 load() 后自动展开 -->
+          <section
             v-if="creatingAccessPoint"
             id="create-access-point-form"
-            class="flex flex-col gap-3 rounded-lg border border-glass p-3 bg-soft/50"
+            class="rounded-xl border border-glass bg-soft/50 p-4"
           >
-            <div class="text-xs font-semibold">{{ t('users.credentials.newAccessPoint') }}</div>
-            <div v-if="!credentials.length" class="text-xs text-muted">{{ t('users.credentials.empty') }}</div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-              <label class="flex flex-col gap-1">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold text-main">{{ t('users.credentials.newAccessPoint') }}</h3>
+              <span class="font-mono text-[10px] uppercase tracking-[0.18em] text-dim">Access Grant</span>
+            </div>
+            <div
+              v-if="directedCredential"
+              class="mt-3 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary"
+            >
+              {{ t('users.credentials.createForCredentialHint', { material: shortMaterial(credentialMaterial(directedCredential)) }) }}
+            </div>
+            <p v-if="!credentials.length" class="mt-2 text-xs text-muted">{{ t('users.credentials.empty') }}</p>
+
+            <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div class="flex min-w-0 flex-col gap-1.5 text-xs">
                 <span class="text-muted">{{ t('users.credentials.endpoint') }}</span>
-                <select v-model.number="grantForm.endpoint_id" class="form-control text-xs">
-                  <option v-for="n in nodes" :key="n.id" :value="n.id">
-                    {{ n.node_name || n.tag }} ({{ n.protocol.toUpperCase() }})
-                  </option>
-                </select>
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-muted">{{ t('users.credentials.status') }}</span>
-                <select v-model="grantForm.status" class="form-control text-xs">
-                  <option value="active">{{ t('users.credentials.statusActive') }}</option>
-                  <option value="pending">{{ t('users.credentials.statusPending') }}</option>
-                </select>
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-muted">{{ t('users.credentials.cycleLabel') }}</span>
-                <div class="flex gap-1.5">
-                  <input v-model.number="grantForm.cycle_value" type="number" min="0" class="form-control text-xs flex-1 min-w-0" />
-                  <select v-model="grantForm.cycle_unit" class="form-control text-xs basis-28 shrink-0">
-                    <option value="seconds">{{ t('users.credentials.cycleUnitSeconds') }}</option>
-                    <option value="minutes">{{ t('users.credentials.cycleUnitMinutes') }}</option>
-                    <option value="hours">{{ t('users.credentials.cycleUnitHours') }}</option>
-                    <option value="days">{{ t('users.credentials.cycleUnitDays') }}</option>
-                    <option value="months">{{ t('users.credentials.cycleUnitMonths') }}</option>
-                    <option value="years">{{ t('users.credentials.cycleUnitYears') }}</option>
-                  </select>
-                </div>
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-muted">{{ t('users.credentials.trafficQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
-                <div class="flex gap-1.5">
-                  <input v-model.number="grantForm.traffic_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1 min-w-0" />
-                  <select v-model="grantForm.traffic_quota_unit" class="form-control text-xs basis-20 shrink-0">
-                    <option value="MB">MB</option>
-                    <option value="GB">GB</option>
-                    <option value="TB">TB</option>
-                  </select>
-                </div>
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-muted">{{ t('users.credentials.startsAt') }}</span>
-                <input v-model="grantForm.starts_at" type="datetime-local" class="form-control text-xs" />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-muted">{{ t('users.credentials.expiresAt') }}</span>
-                <input v-model="grantForm.expires_at" type="datetime-local" class="form-control text-xs" />
-              </label>
-            </div>
-            <!-- 凭证模式分段：新建凭证（可选材料，留空自动生成）/ 选择已有凭证 -->
-            <div v-if="credentials.length" class="flex gap-2">
-              <button type="button" class="btn btn-sm" :class="createMode === 'new' ? 'btn-primary' : 'btn-secondary'" @click="createMode = 'new'">
-                {{ t('users.credentials.credentialModeNew') }}
-              </button>
-              <button type="button" class="btn btn-sm" :class="createMode === 'existing' ? 'btn-primary' : 'btn-secondary'" @click="createMode = 'existing'">
-                {{ t('users.credentials.credentialModeExisting') }}
-              </button>
-            </div>
-            <template v-if="createMode === 'new'">
-              <div v-if="showCreateUuid" class="flex gap-2">
-                <input
-                  v-model="createMaterial.uuid_value"
-                  class="form-control font-mono text-xs flex-1 min-w-0"
-                  :placeholder="t('users.credentials.materialUuidPlaceholder')"
+                <AppSelect
+                  v-model="grantForm.endpoint_id"
+                  :options="nodeOptions"
+                  :placeholder="t('users.credentials.endpoint')"
+                  :aria-label="t('users.credentials.endpoint')"
+                  menu-min-width="280px"
+                  class="w-full"
                 />
-                <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="createMaterial.uuid_value = randomUUID()">
-                  {{ t('users.credentials.random') }}
-                </button>
               </div>
-              <div v-if="showCreateUsername || showCreatePassword" class="flex flex-col sm:flex-row gap-2">
-                <input
-                  v-if="showCreateUsername"
-                  v-model="createMaterial.username"
-                  class="form-control text-xs flex-1 min-w-0"
-                  :placeholder="t('users.credentials.materialUsernamePlaceholder')"
-                />
-                <template v-if="showCreatePassword">
-                  <input
-                    v-model="createMaterial.password"
-                    class="form-control font-mono text-xs flex-1 min-w-0"
-                    type="password"
-                    autocomplete="new-password"
-                    :placeholder="t('users.credentials.materialPasswordPlaceholder')"
-                  />
-                  <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="createMaterial.password = randomPassword()">
-                    {{ t('users.credentials.random') }}
+
+              <div class="flex min-w-0 flex-col gap-1.5">
+                <span class="text-xs text-muted">{{ t('users.credentials.sourceLabel') }}</span>
+                <div v-if="credentials.length" class="flex gap-1 rounded-[10px] border border-glass bg-input p-1">
+                  <button
+                    type="button"
+                    class="flex-1 rounded-md border px-2 py-1.5 text-xs leading-tight transition-colors"
+                    :class="createMode === 'new' ? 'border-primary/40 bg-primary/15 font-medium text-primary' : 'border-transparent text-muted hover:text-main'"
+                    :aria-pressed="createMode === 'new'"
+                    @click="createMode = 'new'"
+                  >
+                    {{ t('users.credentials.createSourceNew') }}
                   </button>
+                  <button
+                    type="button"
+                    class="flex-1 rounded-md border px-2 py-1.5 text-xs leading-tight transition-colors"
+                    :class="createMode === 'existing' ? 'border-primary/40 bg-primary/15 font-medium text-primary' : 'border-transparent text-muted hover:text-main'"
+                    :aria-pressed="createMode === 'existing'"
+                    @click="createMode = 'existing'"
+                  >
+                    {{ t('users.credentials.credentialModeExisting') }}
+                  </button>
+                </div>
+
+                <template v-if="createMode === 'new'">
+                  <div v-if="showCreateUuid" class="flex gap-2">
+                    <input
+                      v-model="createMaterial.uuid_value"
+                      class="form-control min-w-0 flex-1 font-mono text-xs"
+                      :aria-label="t('users.credentials.materialUuidPlaceholder')"
+                      :placeholder="t('users.credentials.materialUuidPlaceholder')"
+                    />
+                    <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="createMaterial.uuid_value = randomUUID()">
+                      {{ t('users.credentials.random') }}
+                    </button>
+                  </div>
+                  <div v-if="showCreateUsername || showCreatePassword" class="flex flex-col gap-2">
+                    <input
+                      v-if="showCreateUsername"
+                      v-model="createMaterial.username"
+                      class="form-control text-xs"
+                      :aria-label="t('users.credentials.materialUsernamePlaceholder')"
+                      :placeholder="t('users.credentials.materialUsernamePlaceholder')"
+                    />
+                    <div v-if="showCreatePassword" class="flex gap-2">
+                      <input
+                        v-model="createMaterial.password"
+                        class="form-control min-w-0 flex-1 font-mono text-xs"
+                        type="password"
+                        autocomplete="new-password"
+                        :aria-label="t('users.credentials.materialPasswordPlaceholder')"
+                        :placeholder="t('users.credentials.materialPasswordPlaceholder')"
+                      />
+                      <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="createMaterial.password = randomPassword()">
+                        {{ t('users.credentials.random') }}
+                      </button>
+                    </div>
+                  </div>
+                </template>
+
+                <template v-else>
+                  <AppSelect
+                    v-model="createCredentialId"
+                    :options="existingCredentialOptions"
+                    :placeholder="t('users.credentials.credentialModeExisting')"
+                    :aria-label="t('users.credentials.existingCredentialLabel')"
+                    menu-min-width="340px"
+                    class="w-full"
+                  />
+                  <p v-if="createSelectionCleared" class="text-[11px] leading-snug text-amber">
+                    {{ t('users.credentials.selectionClearedHint') }}
+                  </p>
                 </template>
               </div>
-            </template>
-            <label v-else class="flex flex-col gap-1 text-xs">
-              <span class="text-muted">{{ t('users.credentials.existingCredentialLabel') }}</span>
-              <select v-model="createCredentialId" class="form-control text-xs">
-                <option value="" disabled>{{ t('users.credentials.existingCredentialLabel') }}</option>
-                <option v-for="c in credentials" :key="c.id" :value="c.id" :disabled="!!credentialDisabledReason(c)">
-                  {{ credentialOptionLabel(c) }}
-                </option>
-              </select>
-            </label>
-            <div class="flex justify-end gap-2">
-              <button type="button" class="btn btn-secondary btn-sm" :disabled="savingGrant" @click="cancelGrantEdit">
+            </div>
+
+            <div class="mt-4 flex flex-col gap-3 border-t border-glass pt-3">
+              <div>
+                <h4 class="text-xs font-semibold text-main">{{ t('users.credentials.groupStatusValidity') }}</h4>
+                <div class="mt-2 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <span class="text-muted">{{ t('users.credentials.status') }}</span>
+                    <AppSelect
+                      v-model="grantForm.status"
+                      :options="createStatusOptions"
+                      :aria-label="t('users.credentials.status')"
+                      class="w-full"
+                    />
+                  </div>
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <span class="text-muted">{{ t('users.credentials.startsAt') }}</span>
+                    <input v-model="grantForm.starts_at" type="datetime-local" class="form-control text-xs" />
+                  </div>
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <span class="text-muted">{{ t('users.credentials.expiresAt') }}</span>
+                    <input v-model="grantForm.expires_at" type="datetime-local" class="form-control text-xs" />
+                  </div>
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <span class="text-muted">{{ t('users.credentials.trafficResetAt') }}</span>
+                    <input v-model="grantForm.traffic_reset_at" type="datetime-local" class="form-control text-xs" />
+                  </div>
+                </div>
+              </div>
+              <div>
+                <h4 class="text-xs font-semibold text-main">{{ t('users.credentials.groupBillingTraffic') }}</h4>
+                <div class="mt-2 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <span class="text-muted">{{ t('users.credentials.cycleLabel') }}</span>
+                    <div class="flex gap-1.5">
+                      <input v-model.number="grantForm.cycle_value" type="number" min="0" class="form-control min-w-0 flex-1 text-xs" />
+                      <AppSelect
+                        v-model="grantForm.cycle_unit"
+                        :options="cycleUnitOptions"
+                        size="compact"
+                        menu-min-width="112px"
+                        :aria-label="t('users.credentials.cycleLabel')"
+                        class="w-[104px] shrink-0"
+                      />
+                    </div>
+                  </div>
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <span class="text-muted">{{ t('users.credentials.cycleQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
+                    <div class="flex gap-1.5">
+                      <input v-model.number="grantForm.cycle_quota_value" type="number" min="0" step="0.1" class="form-control min-w-0 flex-1 text-xs" />
+                      <AppSelect
+                        v-model="grantForm.cycle_quota_unit"
+                        :options="trafficUnitOptions"
+                        size="compact"
+                        :aria-label="t('users.credentials.cycleQuota')"
+                        class="w-[72px] shrink-0"
+                      />
+                    </div>
+                  </div>
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <span class="text-muted">{{ t('users.credentials.trafficQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
+                    <div class="flex gap-1.5">
+                      <input v-model.number="grantForm.traffic_quota_value" type="number" min="0" step="0.1" class="form-control min-w-0 flex-1 text-xs" />
+                      <AppSelect
+                        v-model="grantForm.traffic_quota_unit"
+                        :options="trafficUnitOptions"
+                        size="compact"
+                        :aria-label="t('users.credentials.trafficQuota')"
+                        class="w-[72px] shrink-0"
+                      />
+                    </div>
+                  </div>
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <span class="text-muted">{{ t('users.credentials.speedLimit') }}</span>
+                    <input v-model.number="grantForm.speed_limit_mbps" type="number" min="0" class="form-control text-xs" />
+                  </div>
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <span class="text-muted">{{ t('users.credentials.clientLimit') }}</span>
+                    <input v-model.number="grantForm.client_limit" type="number" min="0" class="form-control text-xs" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-4 flex justify-end gap-2">
+              <button type="button" class="btn btn-secondary" :disabled="savingGrant" @click="cancelGrantEdit">
                 {{ t('common.cancel') }}
               </button>
               <button
                 type="button"
-                class="btn btn-primary btn-sm"
+                class="btn btn-primary"
                 :disabled="savingGrant || !grantForm.endpoint_id || (createMode === 'existing' && !createCredentialId)"
                 @click="saveAccessPoint"
               >
-                {{ savingGrant ? t('common.loading') : t('users.credentials.newAccessPoint') }}
+                {{ savingGrant ? t('common.loading') : t('users.credentials.createAccessPoint') }}
               </button>
             </div>
-          </div>
-          <div v-if="!creatingAccessPoint && !creatingStandalone" class="flex flex-col gap-2">
-            <div v-if="!credentials.length" class="text-xs text-muted">{{ t('users.credentials.empty') }}</div>
-            <div class="flex justify-end gap-2">
-              <button type="button" class="btn btn-secondary btn-sm" @click="startCreateStandalone">
-                + {{ t('users.credentials.credentialModeNew') }}
-              </button>
-              <button type="button" class="btn btn-secondary btn-sm" @click="startCreateAccessPoint()">
-                + {{ t('users.credentials.newAccessPoint') }}
-              </button>
-            </div>
-          </div>
+          </section>
+
           <!-- 独立创建凭证（P2-A）：先建待绑定孤立凭证，部署邮箱可手输 -->
-          <div
+          <section
             v-if="creatingStandalone"
             id="standalone-credential-form"
-            class="flex flex-col gap-3 rounded-lg border border-glass p-3 bg-soft/50"
+            class="flex flex-col gap-3 rounded-xl border border-glass bg-soft/50 p-4"
           >
-            <div class="text-xs font-semibold">{{ t('users.credentials.newStandaloneCredential') }}</div>
-            <div class="text-xs text-muted">{{ t('users.credentials.standaloneHint') }}</div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-              <label class="flex flex-col gap-1">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold text-main">{{ t('users.credentials.newStandaloneCredential') }}</h3>
+              <span class="font-mono text-[10px] uppercase tracking-[0.18em] text-dim">Credential</span>
+            </div>
+            <p class="text-xs text-muted">{{ t('users.credentials.standaloneHint') }}</p>
+            <div class="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
+              <div class="flex min-w-0 flex-col gap-1.5">
                 <span class="text-muted">{{ t('users.credentials.schemeLabel') }}</span>
-                <select v-model="standaloneForm.scheme" class="form-control text-xs">
-                  <option value="vless">VLESS</option>
-                  <option value="tuic">TUIC</option>
-                  <option value="socks">SOCKS</option>
-                </select>
-              </label>
-              <label class="flex flex-col gap-1">
+                <AppSelect
+                  v-model="standaloneForm.scheme"
+                  :options="schemeOptions"
+                  :aria-label="t('users.credentials.schemeLabel')"
+                  class="w-full"
+                />
+              </div>
+              <div class="flex min-w-0 flex-col gap-1.5">
                 <span class="text-muted">{{ t('users.credentials.deploymentEmail') }}</span>
                 <input
                   v-model="standaloneForm.email"
                   class="form-control font-mono text-xs"
+                  :aria-label="t('users.credentials.deploymentEmail')"
                   :placeholder="t('users.credentials.deploymentEmailPlaceholder')"
                 />
-              </label>
+              </div>
             </div>
             <div v-if="showStandaloneUuid" class="flex gap-2">
               <input
                 v-model="standaloneForm.uuid_value"
-                class="form-control font-mono text-xs flex-1 min-w-0"
+                class="form-control min-w-0 flex-1 font-mono text-xs"
+                :aria-label="t('users.credentials.materialUuidPlaceholder')"
                 :placeholder="t('users.credentials.materialUuidPlaceholder')"
               />
               <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="standaloneForm.uuid_value = randomUUID()">
                 {{ t('users.credentials.random') }}
               </button>
             </div>
-            <div v-if="showStandaloneUsername || showStandalonePassword" class="flex flex-col sm:flex-row gap-2">
+            <div v-if="showStandaloneUsername || showStandalonePassword" class="flex flex-col gap-2 sm:flex-row">
               <input
                 v-if="showStandaloneUsername"
                 v-model="standaloneForm.username"
-                class="form-control text-xs flex-1 min-w-0"
+                class="form-control min-w-0 flex-1 text-xs"
+                :aria-label="t('users.credentials.materialUsernamePlaceholder')"
                 :placeholder="t('users.credentials.materialUsernamePlaceholder')"
               />
-              <template v-if="showStandalonePassword">
+              <div v-if="showStandalonePassword" class="flex min-w-0 flex-1 gap-2">
                 <input
                   v-model="standaloneForm.password"
-                  class="form-control font-mono text-xs flex-1 min-w-0"
+                  class="form-control min-w-0 flex-1 font-mono text-xs"
                   type="password"
                   autocomplete="new-password"
+                  :aria-label="t('users.credentials.materialPasswordPlaceholder')"
                   :placeholder="t('users.credentials.materialPasswordPlaceholder')"
                 />
                 <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="standaloneForm.password = randomPassword()">
                   {{ t('users.credentials.random') }}
                 </button>
-              </template>
+              </div>
             </div>
             <div class="flex justify-end gap-2">
-              <button type="button" class="btn btn-secondary btn-sm" :disabled="savingStandalone" @click="cancelStandalone">
+              <button type="button" class="btn btn-secondary" :disabled="savingStandalone" @click="cancelStandalone">
                 {{ t('common.cancel') }}
               </button>
-              <button type="button" class="btn btn-primary btn-sm" :disabled="savingStandalone" @click="saveStandaloneCredential">
+              <button type="button" class="btn btn-primary" :disabled="savingStandalone" @click="saveStandaloneCredential">
                 {{ savingStandalone ? t('common.loading') : t('users.credentials.newStandaloneCredential') }}
               </button>
             </div>
-          </div>
-          <div
-            v-for="c in credentials"
-            :id="`credential-${c.id}`"
-            :key="c.id"
-            class="flex flex-col gap-2.5 rounded-lg border border-glass bg-soft/30 p-3.5"
+          </section>
+
+          <!-- 唯一材料编辑面（换料）：按凭证 scheme 显隐字段；后果预览按孤立/单绑定/共享三档变样 -->
+          <section
+            v-if="editingCredential"
+            :id="`material-edit-${editingCredential.id}`"
+            class="flex flex-col gap-3 rounded-xl border border-glass bg-soft/50 p-4"
           >
-            <!-- Credential Header -->
-            <div class="flex items-center gap-2 text-sm flex-wrap">
-              <span class="font-mono text-xs opacity-70">{{ c.id.slice(0, 8) }}</span>
-              <span class="rounded bg-soft px-1.5 py-0.5 text-xs uppercase">{{ c.scheme }}</span>
-              <span class="rounded px-1.5 py-0.5 text-xs" :class="combinedStateClass(c.combinedState)">
-                {{ t('users.credentials.' + c.combinedState) }}
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <h3 class="text-sm font-semibold text-main">{{ t('users.credentials.edit') }}</h3>
+              <span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-glass bg-input px-2 py-0.5 font-mono text-[11px] text-main">
+                <span class="rounded bg-soft px-1 py-px text-[9px] uppercase text-muted">{{ editingCredential.scheme }}</span>
+                {{ shortMaterial(credentialMaterial(editingCredential)) }}
               </span>
-              <span
-                class="rounded px-1.5 py-0.5 text-[11px]"
-                :class="grantsOf(c).length ? 'bg-soft text-muted' : 'bg-amber-500/15 text-amber-400'"
-              >
-                {{ grantsOf(c).length ? t('users.credentials.bindingCount', { count: grantsOf(c).length }) : t('users.credentials.orphanBadge') }}
-              </span>
-              <span
-                v-if="credentialHasMallGrant(c)"
-                class="rounded bg-primary/15 text-primary px-1.5 py-0.5 text-[11px]"
-                :title="t('users.credentials.mallLockedHint')"
-              >{{ t('users.credentials.sourceMall') }} · {{ t('users.credentials.locked') }}</span>
-              <span class="text-xs opacity-60">desired={{ c.desiredState }}</span>
-              <span class="text-xs opacity-60">applied={{ c.appliedState }}</span>
-              <template v-if="c.deployments?.length">
-                <span class="text-xs" :class="c.agentOnline ? 'text-[var(--accent-emerald)]' : 'text-muted'">
-                  {{ c.agentOnline ? 'agent online' : 'agent offline' }}
-                </span>
-              </template>
-              <template v-else-if="c.targetAgents?.length">
-                <span
-                  v-for="ta in c.targetAgents"
-                  :key="`${ta.endpointId}:${ta.agentNodeId}`"
-                  class="text-xs"
-                  :class="ta.agentOnline ? 'text-[var(--accent-emerald)]' : 'text-amber-400'"
-                >
-                  agent {{ ta.agentName || ta.agentNodeId }}@{{ ta.endpointTag || ('#' + ta.endpointId) }} ({{ ta.agentState }})
-                </span>
-              </template>
-              <span v-else class="text-xs text-muted">{{ t('users.credentials.noTargetAgent') }}</span>
-              <span class="flex-1"></span>
-              <button
-                v-if="!credentialHasMallGrant(c)"
-                class="btn btn-secondary btn-sm"
-                @click="startCreateAccessPoint(c)"
-              >
-                + {{ t('users.credentials.addInstance') }}
-              </button>
-              <button
-                v-else
-                class="btn btn-secondary btn-sm"
-                disabled
-                :title="t('users.credentials.mallLockedHint')"
-              >
-                + {{ t('users.credentials.addInstance') }}
-              </button>
-              <button
-                v-if="editingId !== c.id && !credentialHasMallGrant(c)"
-                class="btn btn-secondary btn-sm"
-                @click="startEdit(c)"
-              >
-                {{ t('users.credentials.edit') }}
-              </button>
-              <button
-                v-else-if="editingId !== c.id"
-                class="btn btn-secondary btn-sm"
-                disabled
-                :title="t('users.credentials.mallLockedHint')"
-              >
-                {{ t('users.credentials.edit') }}
-              </button>
-              <button
-                v-if="!grantsOf(c).length && !credentialHasMallGrant(c)"
-                type="button"
-                class="btn btn-danger btn-sm"
-                :disabled="deletingCredentialId === c.id"
-                @click="requestDeleteCredential(c, $event)"
-              >
-                {{ t('users.credentials.deleteCredential') }}
+            </div>
+            <div v-if="showEditUuid" class="flex gap-2">
+              <input
+                v-model="form.uuid_value"
+                class="form-control min-w-0 flex-1 font-mono text-xs"
+                :aria-label="t('users.credentials.uuidPlaceholder')"
+                :placeholder="t('users.credentials.uuidPlaceholder')"
+              />
+              <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="form.uuid_value = randomUUID()">
+                {{ t('users.credentials.random') }}
               </button>
             </div>
-
-            <div v-if="credentialHasMallGrant(c)" class="text-xs text-muted">
-              {{ t('users.credentials.mallLockedHint') }}
-            </div>
-
-            <!-- Credential Material -->
-            <div class="flex items-center gap-2 text-sm">
-              <span class="text-xs opacity-70 w-14 shrink-0">UUID</span>
-              <code
-                v-if="c.uuid_value"
-                class="font-mono text-xs break-all cursor-pointer"
-                @click="copyValue(c.uuid_value, 'UUID')"
-              >{{ c.uuid_value }}</code>
-              <span v-else class="text-xs opacity-50">-</span>
-            </div>
-            <div class="flex items-center gap-2 text-sm flex-wrap">
-              <span class="text-xs opacity-70 w-14 shrink-0">{{ t('users.credentials.userPass') }}</span>
-              <code v-if="c.username" class="font-mono text-xs">{{ c.username }}</code>
-              <span v-else class="text-xs opacity-50">-</span>
-              <span class="text-xs opacity-50">{{ t('users.credentials.passHidden') }}</span>
-            </div>
-
-            <!-- Rotate Credential Form -->
-            <div v-if="editingId === c.id" class="flex flex-col gap-2 mt-1 rounded border border-glass p-3 bg-soft/40">
-              <div class="flex gap-2">
-                <input
-                  v-model="form.uuid_value"
-                  class="form-control font-mono text-xs flex-1"
-                  :placeholder="t('users.credentials.uuidPlaceholder')"
-                />
-                <button class="btn btn-secondary btn-sm shrink-0" @click="form.uuid_value = randomUUID()">
-                  {{ t('users.credentials.random') }}
-                </button>
-              </div>
-              <div class="flex gap-2">
-                <input
-                  v-model="form.username"
-                  class="form-control text-xs flex-1 min-w-0"
-                  :placeholder="t('users.credentials.usernamePlaceholder')"
-                />
+            <div v-if="showEditUsername || showEditPassword" class="flex flex-col gap-2 sm:flex-row">
+              <input
+                v-if="showEditUsername"
+                v-model="form.username"
+                class="form-control min-w-0 flex-1 text-xs"
+                :aria-label="t('users.credentials.usernamePlaceholder')"
+                :placeholder="t('users.credentials.usernamePlaceholder')"
+              />
+              <div v-if="showEditPassword" class="flex min-w-0 flex-1 gap-2">
                 <input
                   v-model="form.password"
-                  class="form-control font-mono text-xs flex-1"
+                  class="form-control min-w-0 flex-1 font-mono text-xs"
                   type="password"
                   autocomplete="new-password"
+                  :aria-label="t('users.credentials.passwordPlaceholder')"
                   :placeholder="t('users.credentials.passwordPlaceholder')"
                 />
-                <button class="btn btn-secondary btn-sm shrink-0" @click="form.password = randomPassword()">
+                <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="form.password = randomPassword()">
                   {{ t('users.credentials.random') }}
                 </button>
               </div>
-              <div class="text-xs opacity-70">{{ editHintFor(c) }}</div>
-              <div class="flex gap-2 justify-end">
-                <button class="btn btn-secondary btn-sm" :disabled="saving" @click="cancelEdit">
-                  {{ t('common.cancel') }}
-                </button>
-                <button class="btn btn-primary btn-sm" :disabled="saving" @click="saveEdit(c)">
-                  {{ saving ? t('common.loading') : grantsOf(c).length ? t('users.credentials.confirmRotate') : t('common.save') }}
-                </button>
-              </div>
             </div>
+            <div
+              class="flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs leading-snug"
+              :class="grantsOf(editingCredential).length === 0
+                ? 'border-glass bg-soft/40 text-muted'
+                : grantsOf(editingCredential).length === 1
+                  ? 'border-primary/30 bg-primary/10 text-primary'
+                  : 'border-amber/40 bg-amber/10 text-amber'"
+            >
+              <AppIcon v-if="grantsOf(editingCredential).length >= 2" name="alert" :size="15" class="mt-px shrink-0" />
+              <p>{{ editHintFor(editingCredential) }}</p>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" class="btn btn-secondary" :disabled="saving" @click="cancelEdit">
+                {{ t('common.cancel') }}
+              </button>
+              <button
+                v-if="grantsOf(editingCredential).length >= 2"
+                type="button"
+                class="inline-flex h-9 items-center rounded-lg border border-amber/50 bg-amber/10 px-4 text-sm font-medium text-amber transition-colors hover:bg-amber/20 disabled:cursor-not-allowed disabled:opacity-50"
+                :disabled="saving"
+                @click="saveEdit(editingCredential)"
+              >
+                {{ saving ? t('common.loading') : t('users.credentials.confirmRotateShared', { count: grantsOf(editingCredential).length }) }}
+              </button>
+              <button v-else type="button" class="btn btn-primary" :disabled="saving" @click="saveEdit(editingCredential)">
+                {{ saving ? t('common.loading') : grantsOf(editingCredential).length ? t('users.credentials.confirmRotate') : t('common.save') }}
+              </button>
+            </div>
+          </section>
 
-            <!-- Instances (AccessGrants) -->
-            <div v-if="grantsOf(c).length" class="flex flex-col gap-2 mt-1 border-t border-glass pt-2.5">
-              <div class="text-xs text-muted font-medium">{{ t('users.credentials.instancesTitle') }}</div>
-              <div
-                v-for="g in grantsOf(c)"
+          <!-- 空状态回落：无凭证且面板已关时，一步开通入口常驻 -->
+          <div
+            v-if="!credentials.length && !creatingAccessPoint && !creatingStandalone"
+            class="rounded-xl border border-dashed border-glass p-6 text-center"
+          >
+            <p class="text-sm text-muted">{{ t('users.credentials.empty') }}</p>
+            <button type="button" class="btn btn-primary mt-3" @click="startCreateAccessPoint()">
+              + {{ t('users.credentials.newAccessPoint') }}
+            </button>
+          </div>
+
+          <!-- 已授权接入点：以 grant 为主行 -->
+          <section v-if="credentials.length">
+            <div class="flex items-baseline gap-2">
+              <h3 class="text-sm font-semibold text-main">{{ t('users.credentials.instancesTitle') }}</h3>
+              <span class="flex-1"></span>
+              <span class="font-mono text-[10px] uppercase tracking-[0.18em] text-dim">{{ totalGrants }} grants</span>
+            </div>
+            <div v-if="grantRows.length" class="mt-2 flex flex-col gap-2">
+              <article
+                v-for="{ credential: c, grant: g } in grantRows"
                 :id="`grant-${g.id}`"
                 :key="g.id"
-                class="flex flex-col gap-2 rounded-md border border-glass p-2.5 bg-soft/20"
-                :class="highlightedGrantId === g.id ? 'ring-1 ring-primary' : ''"
+                class="rounded-xl border border-glass bg-soft/30 px-3.5 py-3"
+                :class="highlightedGrantId === g.id ? 'bg-primary/5 ring-1 ring-primary' : ''"
               >
-                <div class="flex items-center gap-2 text-xs flex-wrap">
-                  <span class="font-medium">{{ g.endpointTag || nodeName(g.endpointId) }}</span>
-                  <span v-if="nodeProtocol(g.endpointId)" class="font-mono uppercase opacity-70">{{ nodeProtocol(g.endpointId) }}</span>
-                  <span class="rounded px-1.5 py-0.5 text-[11px]" :class="grantStatusClass(g.status)">{{ g.status }}</span>
+                <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+                  <span class="whitespace-nowrap text-sm font-medium text-main">{{ g.endpointTag || nodeName(g.endpointId) }}</span>
                   <span
-                    v-if="g.externalRef"
-                    class="rounded bg-primary/15 text-primary px-1.5 py-0.5 text-[11px]"
-                    :title="g.externalRef"
-                  >{{ t('users.credentials.sourceMall') }}</span>
-                  <span v-else class="rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted">{{ t('users.credentials.sourceManual') }}</span>
-                  <span
-                    v-if="isMallGrant(g)"
-                    class="rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted"
-                    :title="t('users.credentials.mallLockedHint')"
-                  >{{ t('users.credentials.locked') }}</span>
-                  <span
-                    v-if="grantsOf(c).length >= 2"
-                    class="rounded bg-amber-500/15 text-amber-400 px-1.5 py-0.5 text-[11px]"
-                  >{{ t('users.credentials.sharedBadge', { count: grantsOf(c).length }) }}</span>
-                  <span class="rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted">
-                    {{ formatCycle(g.cycleSeconds) }}
-                  </span>
-                  <span class="text-muted">
-                    {{ formatBytes(g.trafficUsedBytes) }} /
-                    {{ g.trafficQuotaBytes > 0 ? formatBytes(g.trafficQuotaBytes) : t('users.credentials.unlimited') }}
-                  </span>
-                  <span v-if="g.expiresAt" class="text-muted">{{ t('users.credentials.expiresAt') }}: {{ formatShortTime(g.expiresAt) }}</span>
-                  <span v-else class="text-muted">{{ t('users.credentials.neverExpires') }}</span>
-                  <span class="flex-1"></span>
-                  <button
-                    v-if="editingGrantId !== g.id && !isMallGrant(g)"
-                    class="btn btn-secondary btn-sm"
-                    @click="startEditGrant(g)"
-                  >
-                    {{ t('users.credentials.editInstance') }}
-                  </button>
-                </div>
-                <div v-if="isMallGrant(g)" class="text-[11px] text-muted">
-                  {{ t('users.credentials.mallLockedHint') }}
+                    v-if="nodeProtocol(g.endpointId)"
+                    class="whitespace-nowrap rounded border border-accent-cyan/30 bg-accent-cyan/15 px-1.5 py-px font-mono text-[10px] font-medium uppercase text-accent-cyan"
+                  >{{ nodeProtocol(g.endpointId) }}</span>
+
+                  <template v-if="isMallGrant(g)">
+                    <span class="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-glass bg-soft px-2 py-0.5 text-[11px] text-muted">
+                      <AppIcon name="lock" :size="11" class="shrink-0" />
+                      {{ t('users.credentials.sourceMall') }} · {{ t('users.credentials.locked') }}
+                    </span>
+                    <span class="min-w-[220px] flex-1 text-xs leading-snug text-muted xl:text-right">{{ t('users.credentials.mallLockedHint') }}</span>
+                  </template>
+
+                  <template v-else>
+                    <span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium" :class="grantStatusPillClass(g.status)">
+                      <span class="h-1.5 w-1.5 rounded-full bg-current"></span>
+                      {{ grantStatusText(g.status) }}
+                    </span>
+                    <button
+                      v-if="c.uuid_value"
+                      type="button"
+                      class="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-glass bg-input px-2 py-0.5 font-mono text-[11px] text-main transition-colors hover:border-primary/40 hover:text-primary"
+                      :title="c.uuid_value"
+                      @click="copyValue(c.uuid_value, 'UUID')"
+                    >
+                      <span class="rounded bg-soft px-1 py-px text-[9px] uppercase text-muted">{{ c.scheme }}</span>
+                      <span class="truncate">{{ shortMaterial(credentialMaterial(c)) }}</span>
+                    </button>
+                    <span
+                      v-else
+                      class="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-glass bg-input px-2 py-0.5 font-mono text-[11px] text-main"
+                    >
+                      <span class="rounded bg-soft px-1 py-px text-[9px] uppercase text-muted">{{ c.scheme }}</span>
+                      <span class="truncate">{{ shortMaterial(credentialMaterial(c)) }}</span>
+                    </span>
+                    <span
+                      v-if="grantsOf(c).length >= 2"
+                      class="whitespace-nowrap rounded-full border border-amber/40 bg-amber/10 px-2 py-0.5 text-[11px] font-medium text-amber"
+                    >{{ t('users.credentials.sharedBadge', { count: grantsOf(c).length }) }}</span>
+                    <span class="whitespace-nowrap font-mono text-[11px] text-muted">
+                      {{ formatBytes(g.trafficUsedBytes) }} / {{ g.trafficQuotaBytes > 0 ? formatBytes(g.trafficQuotaBytes) : t('users.credentials.unlimited') }}
+                    </span>
+                    <span class="whitespace-nowrap text-[11px] text-muted">
+                      {{ g.expiresAt ? formatShortTime(g.expiresAt) : t('users.credentials.neverExpires') }}
+                    </span>
+                    <span
+                      class="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px]"
+                      :class="deploymentStateForGrant(c, g) === 'online' ? 'text-primary' : deploymentStateForGrant(c, g) === 'offline' ? 'text-amber' : 'text-muted'"
+                    >
+                      <span
+                        class="h-1.5 w-1.5 rounded-full"
+                        :class="deploymentStateForGrant(c, g) === 'online' ? 'bg-primary' : deploymentStateForGrant(c, g) === 'offline' ? 'bg-amber' : 'bg-dim'"
+                      ></span>
+                      {{ deploymentStateForGrant(c, g) === 'online'
+                        ? t('users.credentials.agentOnline')
+                        : deploymentStateForGrant(c, g) === 'offline'
+                          ? t('users.credentials.agentOffline')
+                          : t('users.credentials.agentNone') }}
+                    </span>
+                    <span class="flex-1"></span>
+                    <button type="button" class="btn btn-secondary btn-sm" @click="startEditGrant(g)">
+                      {{ t('users.credentials.editInstance') }}
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" @click="focusCredentialMaterial(c)">
+                      {{ t('users.credentials.edit') }}
+                    </button>
+                  </template>
                 </div>
 
-                <!-- 引用凭证只读摘要（材料单一入口：编辑去凭证卡编辑区，不在接入点卡复制字段） -->
-                <div class="flex items-center gap-2 text-[11px] text-muted flex-wrap">
-                  <span>{{ t('users.credentials.referencedCredential') }}:</span>
-                  <span class="uppercase">{{ c.scheme }}</span>
-                  <code
-                    v-if="c.uuid_value"
-                    class="font-mono cursor-pointer"
-                    @click="copyValue(c.uuid_value, 'UUID')"
-                  >{{ c.uuid_value }}</code>
-                  <code v-else-if="c.username" class="font-mono">{{ c.username }}</code>
-                  <span v-else>-</span>
-                  <span class="flex-1"></span>
-                  <button
-                    v-if="!credentialHasMallGrant(c)"
-                    type="button"
-                    class="btn btn-secondary btn-sm"
-                    @click="focusCredentialMaterial(c)"
-                  >
-                    {{ t('users.credentials.edit') }}
-                  </button>
-                </div>
-
-                <!-- 该入口机部署（按 endpointId 从凭证部署中过滤归位） -->
-                <div v-if="deploymentsForGrant(c, g).length" class="flex flex-col gap-1">
-                  <div class="text-[11px] text-muted">{{ t('users.credentials.deploymentsTitle') }}</div>
-                  <div
-                    v-for="d in deploymentsForGrant(c, g)"
-                    :key="`${d.credentialId}:${d.endpointId}:${d.agentNodeId}`"
-                    class="flex items-center gap-2 text-[11px] opacity-90 flex-wrap"
-                  >
-                    <span class="opacity-70">{{ d.agentName || d.agentNodeId }}</span>
-                    <span>desired={{ d.desiredState }}</span>
-                    <span>applied={{ d.appliedState }}</span>
-                    <span :class="d.agentOnline ? 'text-[var(--accent-emerald)]' : 'text-muted'">{{ d.agentState }}</span>
-                    <span v-if="d.lastSyncAt" class="opacity-70">{{ d.lastSyncAt }}</span>
-                    <span v-if="d.lastError" class="text-red-400 truncate max-w-[220px]" :title="d.lastError">{{ d.lastError }}</span>
-                  </div>
-                </div>
-
-                <!-- Compact Traffic Progress Bar -->
-                <div v-if="g.trafficQuotaBytes > 0" class="w-full h-1.5 rounded-full bg-soft overflow-hidden">
+                <!-- 流量条（配额为 0 = 不限，不画） -->
+                <div
+                  v-if="!isMallGrant(g) && g.trafficQuotaBytes > 0"
+                  class="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-glass"
+                  :title="`${formatBytes(g.trafficUsedBytes)} / ${formatBytes(g.trafficQuotaBytes)}`"
+                >
                   <div
                     class="h-full rounded-full transition-all"
-                    :class="usagePercent(g) >= 90 ? 'bg-red-400' : usagePercent(g) >= 70 ? 'bg-amber-400' : 'bg-[var(--accent-emerald)]'"
+                    :class="usagePercent(g) >= 90 ? 'bg-rose' : usagePercent(g) >= 70 ? 'bg-amber' : 'bg-emerald'"
                     :style="{ width: usagePercent(g) + '%' }"
                   ></div>
                 </div>
 
-                <!-- Instance Edit Form -->
-                <div v-if="editingGrantId === g.id && !isMallGrant(g)" class="flex flex-col gap-3 pt-2 border-t border-glass">
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                    <label class="flex flex-col gap-1">
-                      <span class="text-muted">{{ t('users.credentials.status') }}</span>
-                      <select v-model="grantForm.status" class="form-control text-xs">
-                        <option value="active">{{ t('users.credentials.statusActive') }}</option>
-                        <option value="pending">{{ t('users.credentials.statusPending') }}</option>
-                        <option value="revoked">{{ t('users.credentials.statusRevoked') }}</option>
-                      </select>
-                    </label>
-                    <label class="flex flex-col gap-1">
-                      <span class="text-muted">{{ t('users.credentials.cycleLabel') }}</span>
-                      <div class="flex gap-1.5">
-                        <input v-model.number="grantForm.cycle_value" type="number" min="0" class="form-control text-xs flex-1 min-w-0" />
-                        <select v-model="grantForm.cycle_unit" class="form-control text-xs basis-28 shrink-0">
-                          <option value="seconds">{{ t('users.credentials.cycleUnitSeconds') }}</option>
-                          <option value="minutes">{{ t('users.credentials.cycleUnitMinutes') }}</option>
-                          <option value="hours">{{ t('users.credentials.cycleUnitHours') }}</option>
-                          <option value="days">{{ t('users.credentials.cycleUnitDays') }}</option>
-                          <option value="months">{{ t('users.credentials.cycleUnitMonths') }}</option>
-                          <option value="years">{{ t('users.credentials.cycleUnitYears') }}</option>
-                        </select>
-                      </div>
-                    </label>
+                <!-- 该入口机部署明细（命中本 grant 的 deployment） -->
+                <div v-if="!isMallGrant(g) && deploymentsForGrant(c, g).length" class="mt-2 flex flex-col gap-0.5 border-t border-glass pt-2">
+                  <div
+                    v-for="d in deploymentsForGrant(c, g)"
+                    :key="`${d.credentialId}:${d.endpointId}:${d.agentNodeId}`"
+                    class="flex flex-wrap items-center gap-x-2 text-[11px] text-muted"
+                  >
+                    <span>{{ d.agentName || d.agentNodeId }}</span>
+                    <span>desired={{ d.desiredState }}</span>
+                    <span>applied={{ d.appliedState }}</span>
+                    <span :class="d.agentOnline ? 'text-emerald' : ''">{{ d.agentState }}</span>
+                    <span v-if="d.lastSyncAt" class="opacity-70">{{ d.lastSyncAt }}</span>
+                    <span v-if="d.lastError" class="max-w-[260px] truncate text-rose" :title="d.lastError">{{ d.lastError }}</span>
+                  </div>
+                </div>
 
-                    <label class="flex flex-col gap-1">
-                      <span class="text-muted">{{ t('users.credentials.cycleQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
-                      <div class="flex gap-1.5">
-                        <input v-model.number="grantForm.cycle_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1 min-w-0" />
-                        <select v-model="grantForm.cycle_quota_unit" class="form-control text-xs basis-20 shrink-0">
-                          <option value="MB">MB</option>
-                          <option value="GB">GB</option>
-                          <option value="TB">TB</option>
-                        </select>
-                      </div>
-                    </label>
-                    <label class="flex flex-col gap-1">
-                      <span class="text-muted">{{ t('users.credentials.trafficQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
-                      <div class="flex gap-1.5">
-                        <input v-model.number="grantForm.traffic_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1 min-w-0" />
-                        <select v-model="grantForm.traffic_quota_unit" class="form-control text-xs basis-20 shrink-0">
-                          <option value="MB">MB</option>
-                          <option value="GB">GB</option>
-                          <option value="TB">TB</option>
-                        </select>
-                      </div>
-                    </label>
+                <!-- 无对应接入点的残留部署：挂在该凭证的首个接入点行下，避免信息丢失 -->
+                <div
+                  v-if="!isMallGrant(g) && grantsOf(c)[0]?.id === g.id && unmatchedDeployments(c).length"
+                  class="mt-2 flex flex-col gap-0.5 border-t border-glass pt-2"
+                >
+                  <div
+                    v-for="d in unmatchedDeployments(c)"
+                    :key="`${d.credentialId}:${d.endpointId}:${d.agentNodeId}`"
+                    class="flex flex-wrap items-center gap-x-2 text-[11px] text-muted"
+                  >
+                    <span class="font-mono">{{ d.endpointTag || ('#' + d.endpointId) }}</span>
+                    <span>{{ d.agentName || d.agentNodeId }}</span>
+                    <span>desired={{ d.desiredState }}</span>
+                    <span>applied={{ d.appliedState }}</span>
+                    <span :class="d.agentOnline ? 'text-emerald' : ''">{{ d.agentState }}</span>
+                    <span v-if="d.lastSyncAt" class="opacity-70">{{ d.lastSyncAt }}</span>
+                    <span v-if="d.lastError" class="max-w-[260px] truncate text-rose" :title="d.lastError">{{ d.lastError }}</span>
+                  </div>
+                </div>
 
-                    <label class="flex flex-col gap-1">
-                      <span class="text-muted">{{ t('users.credentials.trafficUsed') }}</span>
-                      <div class="flex gap-1.5">
-                        <input v-model.number="grantForm.traffic_used_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1 min-w-0" />
-                        <select v-model="grantForm.traffic_used_unit" class="form-control text-xs basis-20 shrink-0">
-                          <option value="MB">MB</option>
-                          <option value="GB">GB</option>
-                          <option value="TB">TB</option>
-                        </select>
-                        <button type="button" class="btn btn-secondary btn-sm shrink-0" :disabled="savingGrant" @click="resetGrantTraffic(g)">
-                          {{ t('users.credentials.resetUsed') }}
-                        </button>
-                      </div>
-                    </label>
-                    <div class="grid grid-cols-2 gap-1.5">
-                      <label class="flex flex-col gap-1">
-                        <span class="text-muted">{{ t('users.credentials.speedLimit') }}</span>
-                        <input v-model.number="grantForm.speed_limit_mbps" type="number" min="0" class="form-control text-xs" />
-                      </label>
-                      <label class="flex flex-col gap-1">
-                        <span class="text-muted">{{ t('users.credentials.clientLimit') }}</span>
-                        <input v-model.number="grantForm.client_limit" type="number" min="0" class="form-control text-xs" />
-                      </label>
-                    </div>
-
-                    <label class="flex flex-col gap-1">
-                      <span class="text-muted">{{ t('users.credentials.startsAt') }}</span>
-                      <div class="flex gap-1.5">
-                        <input v-model="grantForm.starts_at" type="datetime-local" class="form-control text-xs flex-1 min-w-0" />
-                        <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="grantForm.starts_at = ''">
-                          {{ t('users.credentials.clearDate') }}
-                        </button>
-                      </div>
-                    </label>
-                    <label class="flex flex-col gap-1">
-                      <span class="text-muted">{{ t('users.credentials.expiresAt') }}</span>
-                      <div class="flex gap-1.5">
-                        <input v-model="grantForm.expires_at" type="datetime-local" class="form-control text-xs flex-1 min-w-0" />
-                        <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="grantForm.expires_at = ''">
-                          {{ t('users.credentials.clearDate') }}
-                        </button>
-                      </div>
-                    </label>
-
-                    <label class="flex flex-col gap-1 sm:col-span-2">
-                      <span class="text-muted">{{ t('users.credentials.trafficResetAt') }}</span>
-                      <div class="flex gap-1.5">
-                        <input v-model="grantForm.traffic_reset_at" type="datetime-local" class="form-control text-xs flex-1 min-w-0" />
-                        <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="grantForm.traffic_reset_at = ''">
-                          {{ t('users.credentials.clearDate') }}
-                        </button>
-                      </div>
-                    </label>
+                <!-- 编辑接入点面板（行内展开）：只改 grant 参数，endpoint 不可改 -->
+                <div v-if="editingGrantId === g.id && !isMallGrant(g)" class="mt-3 flex flex-col gap-3 border-t border-glass pt-3">
+                  <div class="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+                    <span class="text-muted">{{ t('users.credentials.referencedCredential') }}:</span>
+                    <span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-glass bg-input px-2 py-0.5 font-mono text-[11px] text-main">
+                      <span class="rounded bg-soft px-1 py-px text-[9px] uppercase text-muted">{{ c.scheme }}</span>
+                      {{ shortMaterial(credentialMaterial(c)) }}
+                    </span>
+                    <span class="flex-1"></span>
+                    <button type="button" class="btn btn-secondary btn-sm" @click="focusCredentialMaterial(c)">
+                      {{ t('users.credentials.edit') }}
+                    </button>
                   </div>
 
-                  <div class="flex items-center gap-2 justify-between">
+                  <div>
+                    <h4 class="text-xs font-semibold text-main">{{ t('users.credentials.groupStatusValidity') }}</h4>
+                    <div class="mt-2 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.status') }}</span>
+                        <AppSelect
+                          v-model="grantForm.status"
+                          :options="editStatusOptions"
+                          :aria-label="t('users.credentials.status')"
+                          class="w-full"
+                        />
+                      </div>
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.startsAt') }}</span>
+                        <div class="flex gap-1.5">
+                          <input v-model="grantForm.starts_at" type="datetime-local" class="form-control min-w-0 flex-1 text-xs" />
+                          <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="grantForm.starts_at = ''">
+                            {{ t('users.credentials.clearDate') }}
+                          </button>
+                        </div>
+                      </div>
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.expiresAt') }}</span>
+                        <div class="flex gap-1.5">
+                          <input v-model="grantForm.expires_at" type="datetime-local" class="form-control min-w-0 flex-1 text-xs" />
+                          <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="grantForm.expires_at = ''">
+                            {{ t('users.credentials.clearDate') }}
+                          </button>
+                        </div>
+                      </div>
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.trafficResetAt') }}</span>
+                        <div class="flex gap-1.5">
+                          <input v-model="grantForm.traffic_reset_at" type="datetime-local" class="form-control min-w-0 flex-1 text-xs" />
+                          <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="grantForm.traffic_reset_at = ''">
+                            {{ t('users.credentials.clearDate') }}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 class="text-xs font-semibold text-main">{{ t('users.credentials.groupBillingTraffic') }}</h4>
+                    <div class="mt-2 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.cycleLabel') }}</span>
+                        <div class="flex gap-1.5">
+                          <input v-model.number="grantForm.cycle_value" type="number" min="0" class="form-control min-w-0 flex-1 text-xs" />
+                          <AppSelect
+                            v-model="grantForm.cycle_unit"
+                            :options="cycleUnitOptions"
+                            size="compact"
+                            menu-min-width="112px"
+                            :aria-label="t('users.credentials.cycleLabel')"
+                            class="w-[104px] shrink-0"
+                          />
+                        </div>
+                      </div>
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.cycleQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
+                        <div class="flex gap-1.5">
+                          <input v-model.number="grantForm.cycle_quota_value" type="number" min="0" step="0.1" class="form-control min-w-0 flex-1 text-xs" />
+                          <AppSelect
+                            v-model="grantForm.cycle_quota_unit"
+                            :options="trafficUnitOptions"
+                            size="compact"
+                            :aria-label="t('users.credentials.cycleQuota')"
+                            class="w-[72px] shrink-0"
+                          />
+                        </div>
+                      </div>
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.trafficQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
+                        <div class="flex gap-1.5">
+                          <input v-model.number="grantForm.traffic_quota_value" type="number" min="0" step="0.1" class="form-control min-w-0 flex-1 text-xs" />
+                          <AppSelect
+                            v-model="grantForm.traffic_quota_unit"
+                            :options="trafficUnitOptions"
+                            size="compact"
+                            :aria-label="t('users.credentials.trafficQuota')"
+                            class="w-[72px] shrink-0"
+                          />
+                        </div>
+                      </div>
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.trafficUsed') }}</span>
+                        <div class="flex gap-1.5">
+                          <input v-model.number="grantForm.traffic_used_value" type="number" min="0" step="0.1" class="form-control min-w-0 flex-1 text-xs" />
+                          <AppSelect
+                            v-model="grantForm.traffic_used_unit"
+                            :options="trafficUnitOptions"
+                            size="compact"
+                            :aria-label="t('users.credentials.trafficUsed')"
+                            class="w-[72px] shrink-0"
+                          />
+                          <button type="button" class="btn btn-secondary btn-sm shrink-0" :disabled="savingGrant" @click="resetGrantTraffic(g)">
+                            {{ t('users.credentials.resetUsed') }}
+                          </button>
+                        </div>
+                      </div>
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.speedLimit') }}</span>
+                        <input v-model.number="grantForm.speed_limit_mbps" type="number" min="0" class="form-control text-xs" />
+                      </div>
+                      <div class="flex min-w-0 flex-col gap-1.5">
+                        <span class="text-muted">{{ t('users.credentials.clientLimit') }}</span>
+                        <input v-model.number="grantForm.client_limit" type="number" min="0" class="form-control text-xs" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       class="btn btn-danger btn-sm"
@@ -1302,38 +1527,98 @@ watch(
                       {{ t('users.credentials.deleteInstance') }}
                     </button>
                     <div class="flex gap-2">
-                      <button type="button" class="btn btn-secondary btn-sm" :disabled="savingGrant" @click="cancelGrantEdit">
+                      <button type="button" class="btn btn-secondary" :disabled="savingGrant" @click="cancelGrantEdit">
                         {{ t('common.cancel') }}
                       </button>
-                      <button type="button" class="btn btn-primary btn-sm" :disabled="savingGrant" @click="saveGrantEdit(g)">
-                        {{ savingGrant ? t('common.loading') : t('common.save') }}
+                      <button type="button" class="btn btn-primary" :disabled="savingGrant" @click="saveGrantEdit(g)">
+                        {{ savingGrant ? t('common.loading') : t('users.credentials.saveAccessPoint') }}
                       </button>
                     </div>
                   </div>
                 </div>
-              </div>
+              </article>
             </div>
+            <p v-else class="mt-2 text-xs text-muted">{{ t('users.credentials.noAccessPoints') }}</p>
+          </section>
 
-            <!-- Deployments：已归位到对应接入点卡（按 endpointId），此处仅留无对应接入点的残留部署 -->
-            <div v-if="unmatchedDeployments(c).length" class="flex flex-col gap-1 mt-1 border-t border-glass pt-2">
-              <div
-                v-for="d in unmatchedDeployments(c)"
-                :key="`${d.credentialId}:${d.endpointId}:${d.agentNodeId}`"
-                class="flex items-center gap-2 text-xs opacity-90 flex-wrap"
+          <!-- 待绑定凭证：已无任何接入点引用的孤立凭证单独成区 -->
+          <section v-if="orphanCredentials.length">
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="text-sm font-semibold text-main">{{ t('users.credentials.orphanSectionTitle') }}</h3>
+              <span class="whitespace-nowrap rounded-full border border-amber/40 bg-amber/10 px-2 py-0.5 text-[11px] font-medium text-amber">
+                {{ t('users.credentials.orphanCount', { count: orphanCredentials.length }) }}
+              </span>
+            </div>
+            <div class="mt-2 flex flex-col gap-2">
+              <article
+                v-for="c in orphanCredentials"
+                :id="`credential-${c.id}`"
+                :key="c.id"
+                class="rounded-xl border border-glass bg-soft/30 px-3.5 py-3"
+                :class="highlightedCredentialId === c.id ? 'bg-primary/5 ring-1 ring-primary' : ''"
               >
-                <span class="font-mono">{{ d.endpointTag || ('#' + d.endpointId) }}</span>
-                <span class="opacity-70">{{ d.agentName || d.agentNodeId }}</span>
-                <span>desired={{ d.desiredState }}</span>
-                <span>applied={{ d.appliedState }}</span>
-                <span :class="d.agentOnline ? 'text-[var(--accent-emerald)]' : 'text-muted'">{{ d.agentState }}</span>
-                <span v-if="d.lastSyncAt" class="opacity-70">{{ d.lastSyncAt }}</span>
-                <span v-if="d.lastError" class="text-red-400 truncate max-w-[220px]" :title="d.lastError">{{ d.lastError }}</span>
-              </div>
+                <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+                  <button
+                    v-if="c.uuid_value"
+                    type="button"
+                    class="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md border border-glass bg-input px-2 py-0.5 font-mono text-[11px] text-main transition-colors hover:border-primary/40 hover:text-primary"
+                    :title="c.uuid_value"
+                    @click="copyValue(c.uuid_value, 'UUID')"
+                  >
+                    <span class="truncate">{{ shortMaterial(credentialMaterial(c)) }}</span>
+                  </button>
+                  <span
+                    v-else
+                    class="inline-flex max-w-full items-center whitespace-nowrap rounded-md border border-glass bg-input px-2 py-0.5 font-mono text-[11px] text-main"
+                  >
+                    <span class="truncate">{{ shortMaterial(credentialMaterial(c)) }}</span>
+                  </span>
+                  <span class="whitespace-nowrap rounded border border-accent-cyan/30 bg-accent-cyan/15 px-1.5 py-px font-mono text-[10px] font-medium uppercase text-accent-cyan">{{ c.scheme }}</span>
+                  <span class="whitespace-nowrap rounded-full border border-amber/40 bg-amber/10 px-2 py-0.5 text-[11px] font-medium text-amber">{{ t('users.credentials.orphanBadge') }}</span>
+                  <span class="text-xs text-muted">{{ t('users.credentials.notBoundYet') }}</span>
+                  <span class="flex-1"></span>
+                  <button
+                    type="button"
+                    class="inline-flex h-8 items-center rounded-lg border border-primary/50 bg-primary/10 px-3 text-[13px] font-medium text-primary transition-colors hover:bg-primary/20"
+                    @click="startCreateAccessPoint(c)"
+                  >
+                    {{ t('users.credentials.addInstance') }}
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" @click="focusCredentialMaterial(c)">
+                    {{ t('users.credentials.edit') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-danger btn-sm"
+                    :disabled="deletingCredentialId === c.id"
+                    @click="requestDeleteCredential(c, $event)"
+                  >
+                    {{ t('users.credentials.deleteCredential') }}
+                  </button>
+                </div>
+
+                <!-- 孤立凭证的残留部署明细 -->
+                <div v-if="unmatchedDeployments(c).length" class="mt-2 flex flex-col gap-0.5 border-t border-glass pt-2">
+                  <div
+                    v-for="d in unmatchedDeployments(c)"
+                    :key="`${d.credentialId}:${d.endpointId}:${d.agentNodeId}`"
+                    class="flex flex-wrap items-center gap-x-2 text-[11px] text-muted"
+                  >
+                    <span class="font-mono">{{ d.endpointTag || ('#' + d.endpointId) }}</span>
+                    <span>{{ d.agentName || d.agentNodeId }}</span>
+                    <span>desired={{ d.desiredState }}</span>
+                    <span>applied={{ d.appliedState }}</span>
+                    <span :class="d.agentOnline ? 'text-emerald' : ''">{{ d.agentState }}</span>
+                    <span v-if="d.lastSyncAt" class="opacity-70">{{ d.lastSyncAt }}</span>
+                    <span v-if="d.lastError" class="max-w-[260px] truncate text-rose" :title="d.lastError">{{ d.lastError }}</span>
+                  </div>
+                </div>
+                <p v-else-if="!c.deployments?.length" class="mt-1.5 text-[11px] text-amber">
+                  {{ t('users.credentials.noGrantDeploy') }}
+                </p>
+              </article>
             </div>
-            <div v-if="!grantsOf(c).length && !c.deployments?.length" class="text-xs text-amber-400 mt-1">
-              {{ t('users.credentials.noGrantDeploy') }}
-            </div>
-          </div>
+          </section>
         </div>
       </div>
     </div>

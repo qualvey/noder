@@ -7,6 +7,7 @@ import { formatFileSize } from '../utils'
 import { ToastKey, PopoverKey } from '../injectionKeys'
 import EmptyState from './EmptyState.vue'
 import UploadProgressBar from './UploadProgressBar.vue'
+import AppSelect, { type AppSelectOption } from './AppSelect.vue'
 
 const { t } = useI18n()
 const toast = inject(ToastKey)
@@ -18,6 +19,10 @@ const showUpload = ref(false)
 
 const uploadVersion = ref('')
 const uploadChannel = ref<'stable' | 'beta'>('stable')
+const channelOptions: AppSelectOption<'stable' | 'beta'>[] = [
+  { value: 'stable', label: 'stable' },
+  { value: 'beta', label: 'beta' },
+]
 const uploadRemark = ref('')
 const uploadForce = ref(false)
 const uploadFile = ref<File | null>(null)
@@ -156,10 +161,13 @@ onMounted(fetchData)
         </div>
         <div class="form-group">
           <label>通道</label>
-          <select v-model="uploadChannel" class="form-control" :disabled="uploading">
-            <option value="stable">stable</option>
-            <option value="beta">beta</option>
-          </select>
+          <AppSelect
+            v-model="uploadChannel"
+            :options="channelOptions"
+            :disabled="uploading"
+            aria-label="通道"
+            class="w-full"
+          />
         </div>
         <div class="form-group">
           <label>{{ t('files.modal.remarks') }}</label>

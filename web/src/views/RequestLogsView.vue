@@ -5,6 +5,7 @@ import { api } from '../api'
 import type { RequestLog, RequestLogPage, RequestLogStats } from '../types'
 import { copyText } from '../utils'
 import { ToastKey } from '../injectionKeys'
+import AppSelect, { type AppSelectOption } from '../components/AppSelect.vue'
 
 const { t } = useI18n()
 const toast = inject(ToastKey)
@@ -43,6 +44,23 @@ const filters = ref({
   since: '',
   until: '',
 })
+
+const sourceOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: '', label: t('requestLogs.filterSourceAll') },
+  { value: 'mall', label: t('requestLogs.filterSourceMall') },
+  { value: 'agent', label: t('requestLogs.filterSourceAgent') },
+  { value: 'noder', label: t('requestLogs.filterSourceNoder') },
+])
+const directionOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: '', label: t('requestLogs.filterDirectionAll') },
+  { value: 'inbound', label: t('requestLogs.filterDirectionInbound') },
+  { value: 'outbound', label: t('requestLogs.filterDirectionOutbound') },
+])
+const limitOptions: AppSelectOption<number>[] = [
+  { value: 20, label: '20' },
+  { value: 50, label: '50' },
+  { value: 100, label: '100' },
+]
 
 function currentSource() {
   if (logTab.value === 'mall') return 'mall'
@@ -150,8 +168,7 @@ function onReset() {
   filters.value = { source: '', direction: '', method: '', route: '', resource: '', http_status: '', request_id: '', since: '', until: '' }
   fetchPage(1); fetchStats()
 }
-function onLimitChange(e: Event) {
-  const v = Number((e.target as HTMLSelectElement).value)
+function onLimitChange(v: number) {
   limit.value = v
   fetchPage(1)
 }
@@ -279,20 +296,21 @@ onMounted(() => { fetchPage(1); fetchStats() })
       <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-x-3 gap-y-2.5">
         <label class="flex flex-col gap-1.5" v-if="logTab !== 'mall'">
           <span class="text-[0.72rem] text-muted font-semibold">{{ t('requestLogs.filterSource') }}</span>
-          <select v-model="filters.source" class="form-control">
-            <option value="">{{ t('requestLogs.filterSourceAll') }}</option>
-            <option value="mall">{{ t('requestLogs.filterSourceMall') }}</option>
-            <option value="agent">{{ t('requestLogs.filterSourceAgent') }}</option>
-            <option value="noder">{{ t('requestLogs.filterSourceNoder') }}</option>
-          </select>
+          <AppSelect
+            v-model="filters.source"
+            :options="sourceOptions"
+            :aria-label="t('requestLogs.filterSource')"
+            class="w-full"
+          />
         </label>
         <label class="flex flex-col gap-1.5" v-if="logTab !== 'mall'">
           <span class="text-[0.72rem] text-muted font-semibold">{{ t('requestLogs.filterDirection') }}</span>
-          <select v-model="filters.direction" class="form-control">
-            <option value="">{{ t('requestLogs.filterDirectionAll') }}</option>
-            <option value="inbound">{{ t('requestLogs.filterDirectionInbound') }}</option>
-            <option value="outbound">{{ t('requestLogs.filterDirectionOutbound') }}</option>
-          </select>
+          <AppSelect
+            v-model="filters.direction"
+            :options="directionOptions"
+            :aria-label="t('requestLogs.filterDirection')"
+            class="w-full"
+          />
         </label>
         <label class="flex flex-col gap-1.5">
           <span class="text-[0.72rem] text-muted font-semibold">{{ t('requestLogs.filterMethod') }}</span>
@@ -405,11 +423,13 @@ onMounted(() => { fetchPage(1); fetchStats() })
     <!-- Pagination -->
     <div class="flex justify-between items-center mt-3 flex-wrap gap-2.5 text-[0.85rem]">
       <div>{{ t('releaseLogs.pageInfo', { page, totalPages }) }}
-        <select :value="limit" @change="onLimitChange" class="form-control !w-[72px] !inline-block !px-1.5 !py-1">
-          <option :value="20">20</option>
-          <option :value="50">50</option>
-          <option :value="100">100</option>
-        </select>
+        <AppSelect
+          :model-value="limit"
+          :options="limitOptions"
+          size="compact"
+          class="w-[72px] align-middle"
+          @update:model-value="onLimitChange"
+        />
       </div>
       <div class="flex gap-2 items-center">
         <button class="btn btn-secondary btn-sm" :disabled="page<=1 || loading" @click="fetchPage(page-1)">{{ t('releaseLogs.btnPrev') }}</button>

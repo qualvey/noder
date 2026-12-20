@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // 模板分支管理弹窗
 // 功能：列表 / 创建分支（从模板复制）/ 编辑内容 / 删除
-import { inject, onMounted, reactive, ref, watch } from 'vue'
+import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import type { TemplateBranch, Template } from '../types'
 import { ToastKey, PopoverKey } from '../injectionKeys'
+import AppSelect, { type AppSelectOption } from './AppSelect.vue'
 
 const { t } = useI18n()
 const toast = inject(ToastKey)
@@ -42,6 +43,25 @@ const createForm = reactive({
   content_format: 'json',
   remark: '',
 })
+
+const targetOptions: AppSelectOption<string>[] = [
+  { value: 'sing-box', label: 'Sing-Box' },
+  { value: 'mihomo', label: 'Mihomo' },
+  { value: 'xray', label: 'Xray' },
+]
+const contentFormatOptions: AppSelectOption<string>[] = [
+  { value: 'json', label: 'JSON' },
+  { value: 'yaml', label: 'YAML' },
+]
+const baseTemplateOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: '', label: `-- ${t('templateBranch.noTemplate')} --` },
+  ...templates.value.map((tpl) => ({ value: String(tpl.id), label: `${tpl.name} (${tpl.target})` })),
+])
+const quickCreateId = ref('')
+const quickCreateOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: '', label: `-- ${t('templateBranch.quickCreate')} --` },
+  ...templates.value.map((tpl) => ({ value: String(tpl.id), label: tpl.name })),
+])
 
 async function fetchBranches() {
   loading.value = true
@@ -184,11 +204,10 @@ async function handleCreateFromTemplate(templateId: string) {
   }
 }
 
-function handleQuickCreateChange(e: Event) {
-  const select = e.target as HTMLSelectElement
-  const v = select.value
-  if (v) handleCreateFromTemplate(v)
-  select.value = ''
+function handleQuickCreateChange(v: string) {
+  // 选完即触发快捷创建并复位到占位项（对应原原生 <select> 的 @change + value 复位）
+  quickCreateId.value = ''
+  if (v) void handleCreateFromTemplate(v)
 }
 
 function onOverlayMouseDown(e: MouseEvent) {
@@ -232,29 +251,31 @@ watch(() => props.open, (val) => {
             </div>
             <div class="form-group">
               <label>{{ t('templateBranch.target') }}</label>
-              <select v-model="createForm.target">
-                <option value="sing-box">Sing-Box</option>
-                <option value="mihomo">Mihomo</option>
-                <option value="xray">Xray</option>
-              </select>
+              <AppSelect
+                v-model="createForm.target"
+                :options="targetOptions"
+                :aria-label="t('templateBranch.target')"
+                class="w-full"
+              />
             </div>
             <div class="form-group">
               <label>{{ t('templateBranch.contentFormat') }}</label>
-              <select v-model="createForm.content_format">
-                <option value="json">JSON</option>
-                <option value="yaml">YAML</option>
-              </select>
+              <AppSelect
+                v-model="createForm.content_format"
+                :options="contentFormatOptions"
+                :aria-label="t('templateBranch.contentFormat')"
+                class="w-full"
+              />
             </div>
             <div class="form-group">
               <label>{{ t('templateBranch.baseTemplate') }}</label>
-              <select v-model="createForm.base_template_id">
-                <option value="">-- {{ t('templateBranch.noTemplate') }} --</option>
-                <optgroup :label="t('templateBranch.fromTemplate')">
-                  <option v-for="tpl in templates" :key="tpl.id" :value="String(tpl.id)">
-                    {{ tpl.name }} ({{ tpl.target }})
-                  </option>
-                </optgroup>
-              </select>
+              <AppSelect
+                v-model="createForm.base_template_id"
+                :options="baseTemplateOptions"
+                :aria-label="t('templateBranch.baseTemplate')"
+                menu-min-width="260px"
+                class="w-full"
+              />
             </div>
             <div class="form-group form-span-full">
               <label>{{ t('templateBranch.remark') }}</label>
@@ -277,10 +298,12 @@ watch(() => props.open, (val) => {
             </div>
             <div class="form-group">
               <label>{{ t('templateBranch.contentFormat') }}</label>
-              <select v-model="editForm.content_format">
-                <option value="json">JSON</option>
-                <option value="yaml">YAML</option>
-              </select>
+              <AppSelect
+                v-model="editForm.content_format"
+                :options="contentFormatOptions"
+                :aria-label="t('templateBranch.contentFormat')"
+                class="w-full"
+              />
             </div>
             <div class="form-group form-span-full">
               <label>{{ t('templateBranch.remark') }}</label>
@@ -312,15 +335,14 @@ watch(() => props.open, (val) => {
           <button class="btn btn-primary" @click="openCreate">
             + {{ t('templateBranch.create') }}
           </button>
-          <select
-            class="branch-quick-create"
-            @change="handleQuickCreateChange"
-          >
-            <option value="">-- {{ t('templateBranch.quickCreate') }} --</option>
-            <option v-for="tpl in templates" :key="tpl.id" :value="String(tpl.id)">
-              {{ tpl.name }}
-            </option>
-          </select>
+          <AppSelect
+            :model-value="quickCreateId"
+            :options="quickCreateOptions"
+            :aria-label="t('templateBranch.quickCreate')"
+            menu-min-width="220px"
+            class="w-[220px] max-w-full shrink-0"
+            @update:model-value="handleQuickCreateChange"
+          />
         </div>
 
         <div v-if="loading" class="branch-state-message">
@@ -415,13 +437,6 @@ watch(() => props.open, (val) => {
   gap: 12px;
   margin-bottom: 16px;
 }
-.branch-quick-create {
-  padding: 8px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--border-glass);
-  background: var(--bg-elevated);
-  color: var(--text-main);
-}
 .branch-state-message {
   text-align: center;
   padding: 40px;
@@ -453,7 +468,6 @@ watch(() => props.open, (val) => {
   color: var(--text-main);
 }
 .form-group input,
-.form-group select,
 .form-group textarea {
   padding: 8px 12px;
   border-radius: 6px;
@@ -463,7 +477,6 @@ watch(() => props.open, (val) => {
   font-size: 0.9rem;
 }
 .form-group input:focus,
-.form-group select:focus,
 .form-group textarea:focus {
   outline: none;
   border-color: var(--primary);

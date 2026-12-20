@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AppSelect, { type AppSelectOption } from '../components/AppSelect.vue'
 
 const watermarkEnabled = defineModel<boolean>('watermarkEnabled', { required: true })
 const watermarkText = defineModel<string>('watermarkText', { required: true })
@@ -33,6 +34,11 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const fontStyleOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: 'normal', label: t('tools.watermark.fontNormal') },
+  { value: 'bold', label: t('tools.watermark.fontBold') },
+  { value: 'italic', label: t('tools.watermark.fontItalic') },
+])
 const extractInput = ref<HTMLInputElement | null>(null)
 
 function onExtractFileChange(e: Event) {
@@ -52,7 +58,7 @@ function onExtractFileChange(e: Event) {
       <div class="preset-list"><button v-for="preset in presets" :key="preset" @click="emit('preset-click', preset)">{{ preset }}</button></div>
     </div>
     <div class="setting-block">
-      <div class="setting-label"><label>{{ t('tools.watermark.fontLabel') }}</label><select v-model="fontStyle"><option value="normal">{{ t('tools.watermark.fontNormal') }}</option><option value="bold">{{ t('tools.watermark.fontBold') }}</option><option value="italic">{{ t('tools.watermark.fontItalic') }}</option></select></div>
+      <div class="setting-label"><label>{{ t('tools.watermark.fontLabel') }}</label><AppSelect v-model="fontStyle" :options="fontStyleOptions" :aria-label="t('tools.watermark.fontLabel')" size="compact" class="w-[118px] shrink-0" /></div>
       <div class="range-row"><label>{{ t('tools.watermark.sizeLabel') }} <b>{{ fontSize }}px</b></label><input v-model.number="fontSize" type="range" min="12" max="120" /></div>
       <div class="range-row"><label>{{ t('tools.watermark.opacityLabel') }} <b>{{ Math.round(opacity * 100) }}%</b></label><input v-model.number="opacity" type="range" min="0.05" max="1" step="0.05" /></div>
       <div class="range-row"><label>{{ t('tools.watermark.angleLabel') }} <b>{{ angle }}°</b></label><input v-model.number="angle" type="range" min="-90" max="90" /></div>
@@ -90,8 +96,8 @@ function onExtractFileChange(e: Event) {
 .toggle i { display: block; width: 14px; height: 14px; border-radius: 50%; background: white; transition: .2s; }
 .toggle.on { background: var(--primary); }
 .toggle.on i { transform: translateX(13px); }
-.text-input, .setting-label select { min-width: 0; border: 1px solid var(--border-glass); border-radius: 7px; padding: 8px 9px; outline: none; background: var(--bg-input); color: var(--text-main); font: inherit; font-size: .7rem; }
-.text-input:focus, .setting-label select:focus { border-color: var(--primary); }
+.text-input { min-width: 0; border: 1px solid var(--border-glass); border-radius: 7px; padding: 8px 9px; outline: none; background: var(--bg-input); color: var(--text-main); font: inherit; font-size: .7rem; }
+.text-input:focus { border-color: var(--primary); }
 .preset-list { display: flex; flex-wrap: wrap; gap: 5px; }
 .preset-list button { border: 1px solid var(--border-glass); border-radius: 5px; padding: 4px 6px; background: transparent; color: var(--text-muted); cursor: pointer; font-size: .6rem; }
 .range-row { display: grid; gap: 6px; }

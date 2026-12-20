@@ -10,6 +10,7 @@ import TemplateBranchModal from '../components/TemplateBranchModal.vue'
 import ContextMenu from '../components/ContextMenu.vue'
 import UserDownloadHistoryModal from '../components/UserDownloadHistoryModal.vue'
 import UserTable from '../components/UserTable.vue'
+import AppSelect, { type AppSelectOption } from '../components/AppSelect.vue'
 import { ToastKey, PopoverKey, MetricsKey } from '../injectionKeys'
 import { useFuzzySearch } from '../composables'
 import { useUserCopyActions } from '../composables/useUserCopyActions'
@@ -166,6 +167,11 @@ type BindingFilter = 'all' | 'bound' | 'unbound'
 type UserSort = 'recent' | 'downloads' | 'name'
 const bindingFilter = ref<BindingFilter>('all')
 const sortBy = ref<UserSort>('recent')
+const sortOptions = computed<AppSelectOption<UserSort>[]>(() => [
+  { value: 'recent', label: t('users.sortRecent'), icon: 'clock' },
+  { value: 'downloads', label: t('users.sortDownloads'), icon: 'download' },
+  { value: 'name', label: t('users.sortName'), icon: 'sort-name' },
+])
 const bindingChips = computed<{ value: BindingFilter; label: string }[]>(() => [
   { value: 'all', label: t('users.filterAll') },
   { value: 'bound', label: t('users.filterBound') },
@@ -336,15 +342,13 @@ onMounted(() => fetchData())
           </button>
         </div>
         <div class="flex flex-wrap items-center gap-3 ml-auto">
-          <select
+          <AppSelect
             v-model="sortBy"
-            class="bg-elevated border border-glass rounded-lg h-9 px-2 text-sm text-main outline-none focus:border-primary cursor-pointer"
-            :aria-label="t('users.sortRecent')"
-          >
-            <option value="recent">{{ t('users.sortRecent') }}</option>
-            <option value="downloads">{{ t('users.sortDownloads') }}</option>
-            <option value="name">{{ t('users.sortName') }}</option>
-          </select>
+            :options="sortOptions"
+            :prefix="t('users.sortLabel')"
+            :aria-label="t('users.sortLabel')"
+            menu-min-width="220px"
+          />
           <span class="text-sm text-dim whitespace-nowrap">{{ t('users.showingCount', { shown: visibleUsers.length, total: users.length }) }}</span>
         </div>
       </div>

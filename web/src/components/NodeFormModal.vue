@@ -2,7 +2,7 @@
 // 节点新增/编辑表单弹窗
 // 自包含：表单状态 / JSON 导入 / 协议联动 / Ctrl+V 快捷提取
 // 契约：props { open, editing }，emits { close, saved }
-import { inject, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, inject, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import type { Node } from '../types'
@@ -10,6 +10,7 @@ import { parseNodeJson, parseVlessUrl } from '../utils'
 import { TUIC_CONGESTION_CONTROLS, UTLS_FINGERPRINTS, VLESS_FLOWS, isEnumValue, normalizeTransportType } from '../constants'
 import { ToastKey, type ToastType } from '../injectionKeys'
 import { useStorage } from '../composables/useStorage'
+import AppSelect, { type AppSelectOption } from './AppSelect.vue'
 
 const { t } = useI18n()
 
@@ -73,6 +74,34 @@ const securityOptions: Record<string, string[]> = {
   vless: ['reality', 'tls'],
   anytls: ['tls', 'reality', 'auto', 'none'],
 }
+
+type NodeProtocol = 'tuic' | 'vless' | 'anytls'
+const protocolOptions: AppSelectOption<NodeProtocol>[] = [
+  { value: 'tuic', label: 'TUIC' },
+  { value: 'vless', label: 'VLESS' },
+  { value: 'anytls', label: 'AnyTLS' },
+]
+const securitySelectOptions = computed<AppSelectOption<string>[]>(() =>
+  (securityOptions[form.protocol] || ['tls']).map((opt) => ({ value: opt, label: opt.toUpperCase() })),
+)
+const congestionOptions = computed<AppSelectOption<string>[]>(() =>
+  TUIC_CONGESTION_CONTROLS.map((v) => ({ value: v, label: v })),
+)
+const fingerprintOptions = computed<AppSelectOption<string>[]>(() =>
+  UTLS_FINGERPRINTS.map((v) => ({ value: v, label: v })),
+)
+const flowOptions = computed<AppSelectOption<string>[]>(() =>
+  VLESS_FLOWS.map((v) => ({ value: v, label: v === '' ? t('nodes.form.noFlow') : v })),
+)
+const transportOptions = computed<AppSelectOption<string>[]>(() => [
+  { value: 'direct', label: 'direct' },
+  { value: 'ws', label: 'WebSocket (ws)' },
+  { value: 'grpc', label: 'gRPC' },
+  { value: 'http', label: 'HTTP' },
+  { value: 'quic', label: 'QUIC' },
+  { value: 'httpupgrade', label: 'HTTPUpgrade' },
+  ...(form.protocol === 'vless' ? [{ value: 'xhttp', label: 'XHTTP (仅 Xray + TLS)' } as AppSelectOption<string>] : []),
+])
 
 function resetForm() {
   Object.assign(form, {
@@ -149,6 +178,16 @@ function onTransportChange() {
     form.security = 'tls'
     form.flow = ''
   }
+}
+
+// AppSelect 选中回调：先写回表单再走联动（对应原原生 <select> 的 @change）
+function onProtocolSelect(v: NodeProtocol) {
+  form.protocol = v
+  onProtocolChange()
+}
+function onTransportSelect(v: string) {
+  form.transport_type = v
+  onTransportChange()
 }
 
 async function saveNode() {
@@ -306,11 +345,13 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
         </div>
         <div class="form-group">
           <label>{{ t('nodes.form.protocol') }}</label>
-          <select v-model="form.protocol" class="form-control" @change="onProtocolChange">
-            <option value="tuic">TUIC</option>
-            <option value="vless">VLESS</option>
-            <option value="anytls">AnyTLS</option>
-          </select>
+          <AppSelect
+            :model-value="form.protocol"
+            :options="protocolOptions"
+            :aria-label="t('nodes.form.protocol')"
+            class="w-full"
+            @update:model-value="onProtocolSelect"
+          />
         </div>
         <div class="form-group">
           <label>{{ t('nodes.form.serverPort') }}</label>
@@ -322,9 +363,13 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
         </div>
         <div class="form-group">
           <label>{{ t('nodes.form.security') }}</label>
-          <select v-model="form.security" class="form-control" :disabled="form.transport_type === 'xhttp'">
-            <option v-for="opt in securityOptions[form.protocol] || ['tls']" :key="opt" :value="opt">{{ opt.toUpperCase() }}</option>
-          </select>
+          <AppSelect
+            v-model="form.security"
+            :options="securitySelectOptions"
+            :disabled="form.transport_type === 'xhttp'"
+            :aria-label="t('nodes.form.security')"
+            class="w-full"
+          />
         </div>
         <div class="form-group">
           <label>{{ t('nodes.form.sni') }}</label>
@@ -333,11 +378,12 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 
         <div v-if="form.protocol === 'tuic'" class="form-group">
           <label>{{ t('nodes.form.congestionControl') }}</label>
-          <select v-model="form.congestion_control" class="form-control">
-            <option value="bbr">bbr</option>
-            <option value="cubic">cubic</option>
-            <option value="new_reno">new_reno</option>
-          </select>
+          <AppSelect
+            v-model="form.congestion_control"
+            :options="congestionOptions"
+            :aria-label="t('nodes.form.congestionControl')"
+            class="w-full"
+          />
         </div>
 
         <div v-if="form.security === 'reality' && form.transport_type !== 'xhttp'" class="form-span reality-panel">
@@ -351,29 +397,33 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
           </div>
           <div class="form-group">
             <label>{{ t('nodes.form.fingerprint') }}</label>
-            <select v-model="form.fingerprint" class="form-control">
-              <option v-for="fp in UTLS_FINGERPRINTS" :key="fp" :value="fp">{{ fp }}</option>
-            </select>
+            <AppSelect
+              v-model="form.fingerprint"
+              :options="fingerprintOptions"
+              :aria-label="t('nodes.form.fingerprint')"
+              class="w-full"
+            />
           </div>
           <div class="form-group">
             <label>{{ t('nodes.form.flow') }}</label>
-            <select v-model="form.flow" class="form-control">
-              <option v-for="fl in VLESS_FLOWS" :key="fl" :value="fl">{{ fl === '' ? t('nodes.form.noFlow') : fl }}</option>
-            </select>
+            <AppSelect
+              v-model="form.flow"
+              :options="flowOptions"
+              :aria-label="t('nodes.form.flow')"
+              class="w-full"
+            />
           </div>
         </div>
 
         <div v-if="['vless', 'anytls'].includes(form.protocol)" class="form-group">
           <label>{{ t('nodes.form.transport') }}</label>
-          <select v-model="form.transport_type" class="form-control" @change="onTransportChange">
-            <option value="direct">direct</option>
-            <option value="ws">WebSocket (ws)</option>
-            <option value="grpc">gRPC</option>
-            <option value="http">HTTP</option>
-            <option value="quic">QUIC</option>
-            <option value="httpupgrade">HTTPUpgrade</option>
-            <option v-if="form.protocol === 'vless'" value="xhttp">XHTTP (仅 Xray + TLS)</option>
-          </select>
+          <AppSelect
+            :model-value="form.transport_type"
+            :options="transportOptions"
+            :aria-label="t('nodes.form.transport')"
+            class="w-full"
+            @update:model-value="onTransportSelect"
+          />
         </div>
         <div v-if="['vless', 'anytls'].includes(form.protocol)" class="form-group">
           <label>{{ t('nodes.form.path') }}</label>
