@@ -197,7 +197,7 @@ onMounted(() => { fetchPage(1); fetchStats() })
       </div>
     </div>
 
-    <div class="inline-flex items-center gap-1 p-1 mb-4 rounded-[9px] border border-glass bg-soft backdrop-blur-md select-none" role="tablist" :aria-label="t('requestLogs.title')">
+    <div class="inline-flex max-w-full overflow-x-auto items-center gap-1 p-1 mb-4 rounded-[9px] border border-glass bg-soft backdrop-blur-md select-none" role="tablist" :aria-label="t('requestLogs.title')">
       <button
         type="button"
         role="tab"

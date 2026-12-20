@@ -1,10 +1,11 @@
 @import 'tailwindcss';
 
 /* Tailwind 4 语义 token：复用 CSS 变量（单一主题来源，明暗主题自动跟随）。
- * 使用 rgb 通道 + <alpha-value> 以支持 bg-primary/50 等透明度修饰符。 */
+ * Tailwind v4 原生通过 color-mix() 支持 bg-primary/15 等透明度修饰符，
+ * 不能使用 Tailwind v3 的 rgb(... / <alpha-value>) 占位语法。 */
 @theme {
-  --color-primary: rgb(var(--primary-rgb) / <alpha-value>);
-  --color-primary-hover: rgb(var(--primary-hover-rgb) / <alpha-value>);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-muted: var(--text-muted);
   --color-dim: var(--text-dim);
   --color-soft: var(--bg-soft);
@@ -14,9 +15,9 @@
   --color-card: var(--bg-card);
   --color-hover: var(--bg-hover);
   --color-hover-weak: var(--bg-hover-weak);
-  --color-emerald: rgb(var(--accent-emerald-rgb) / <alpha-value>);
-  --color-rose: rgb(var(--accent-rose-rgb) / <alpha-value>);
-  --color-amber: rgb(var(--accent-amber-rgb) / <alpha-value>);
+  --color-emerald: var(--accent-emerald);
+  --color-rose: var(--accent-rose);
+  --color-amber: var(--accent-amber);
   --color-highlight-subtle: var(--highlight-subtle);
   --color-highlight-soft: var(--highlight-soft);
   --color-highlight-strong: var(--highlight-strong);

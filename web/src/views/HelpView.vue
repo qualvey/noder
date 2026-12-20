@@ -32,8 +32,8 @@ const dlLink = `${origin}/dl/{file_id}?token={${tokenHint}}`
       <h4 class="help-item-title">{{ t('help.item4Title') }}</h4>
       <div class="code-viewer code-viewer-spaced">{{ dlLink }}</div>
       <div class="help-item-desc">
-        <strong>{{ t('help.item4DescZipLabel') }}</strong>{{ t('help.item4DescZipText') }}
-        <strong>{{ t('help.item4DescRegularLabel') }}</strong>{{ t('help.item4DescRegularText') }}
+        <strong>{{ t('help.item4DescZipLabel') }}</strong><code class="px-1 py-0.5 rounded bg-soft border border-glass font-mono text-xs">USER_TOKEN</code>{{ t('help.item4DescZipText') }}
+        <strong>{{ t('help.item4DescRegularLabel') }}</strong><code class="px-1 py-0.5 rounded bg-soft border border-glass font-mono text-xs">SHARED_TOKEN</code> {{ t('help.item4DescRegularText') }}
       </div>
 
       <h4 class="help-item-title">{{ t('help.item4bTitle') }}</h4>
