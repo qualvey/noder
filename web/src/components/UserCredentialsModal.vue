@@ -77,6 +77,16 @@ const createMode = ref<'new' | 'existing'>('new')
 const createCredentialId = ref('')
 const createMaterial = ref({ uuid_value: '', username: '', password: '' })
 const highlightedGrantId = ref<string | null>(null)
+// 独立创建凭证（P2-A）：无入口机先建 pending_binding 孤立凭证，部署邮箱可手输。
+const creatingStandalone = ref(false)
+const savingStandalone = ref(false)
+const standaloneForm = ref<{ scheme: 'vless' | 'tuic' | 'socks'; email: string; uuid_value: string; username: string; password: string }>({
+  scheme: 'vless',
+  email: '',
+  uuid_value: '',
+  username: '',
+  password: '',
+})
 const savingGrant = ref(false)
 const deletingCredentialId = ref<string | null>(null)
 const grantForm = ref<GrantFormState>(emptyGrantForm())
@@ -275,6 +285,11 @@ const showCreatePassword = computed(
   () => createNodeProtocol.value === 'tuic' || createNodeProtocol.value === 'socks' || createNodeProtocol.value === 'socks5',
 )
 
+// 独立凭证材料字段按所选 scheme 显隐（与后端校验一致）。
+const showStandaloneUuid = computed(() => standaloneForm.value.scheme !== 'socks')
+const showStandaloneUsername = computed(() => standaloneForm.value.scheme === 'socks')
+const showStandalonePassword = computed(() => standaloneForm.value.scheme !== 'vless')
+
 // 切入口机后已选凭证变为不可选时清空选择，避免提交必然 400/409 的组合。
 watch(
   () => grantForm.value.endpoint_id,
@@ -376,6 +391,7 @@ function startEditGrant(g: CredentialGrantView) {
     return
   }
   cancelCreateAccessPoint()
+  cancelStandalone()
   editingGrantId.value = g.id
   const cyc = secondsToCycle(g.cycleSeconds)
   const cycQ = bytesToTraffic(g.cycleQuotaBytes, 'GB')
@@ -415,6 +431,54 @@ function cancelCreateAccessPoint() {
 function cancelGrantEdit() {
   editingGrantId.value = null
   cancelCreateAccessPoint()
+  cancelStandalone()
+}
+
+function resetStandalone() {
+  standaloneForm.value = { scheme: 'vless', email: '', uuid_value: '', username: '', password: '' }
+}
+
+function cancelStandalone() {
+  creatingStandalone.value = false
+  resetStandalone()
+}
+
+function startCreateStandalone() {
+  editingGrantId.value = null
+  cancelEdit()
+  cancelCreateAccessPoint()
+  resetStandalone()
+  creatingStandalone.value = true
+  void nextTick(() => {
+    document.getElementById('standalone-credential-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
+}
+
+async function saveStandaloneCredential() {
+  if (!props.user) return
+  savingStandalone.value = true
+  try {
+    const f = standaloneForm.value
+    const created = await api.credentials.create({
+      user_id: props.user.id,
+      scheme: f.scheme,
+      ...(f.email.trim() ? { email: f.email.trim() } : {}),
+      ...(showStandaloneUuid.value && f.uuid_value.trim() ? { uuid_value: f.uuid_value.trim() } : {}),
+      ...(showStandaloneUsername.value && f.username.trim() ? { username: f.username.trim() } : {}),
+      ...(showStandalonePassword.value && f.password.trim() ? { password: f.password.trim() } : {}),
+    })
+    toast?.(t('users.credentials.credentialCreatedOrphan'), 'info')
+    cancelStandalone()
+    await load()
+    emit('updated')
+    await nextTick(() => {
+      document.getElementById(`credential-${created.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+  } catch (e) {
+    toast?.((e as Error).message, 'error')
+  } finally {
+    savingStandalone.value = false
+  }
 }
 
 // 统一新建接入点入口：无参 = 默认新建凭证模式；带凭证 = 预填 existing 模式
@@ -426,6 +490,7 @@ function startCreateAccessPoint(prefill?: CredentialView) {
   }
   editingGrantId.value = null
   cancelEdit()
+  cancelStandalone()
   resetCreateState()
   creatingAccessPoint.value = true
   if (prefill) {
@@ -803,11 +868,79 @@ watch(
               </button>
             </div>
           </div>
-          <div v-if="!creatingAccessPoint" class="flex flex-col gap-2">
+          <div v-if="!creatingAccessPoint && !creatingStandalone" class="flex flex-col gap-2">
             <div v-if="!credentials.length" class="text-xs text-muted">{{ t('users.credentials.empty') }}</div>
-            <div class="flex justify-end">
+            <div class="flex justify-end gap-2">
+              <button type="button" class="btn btn-secondary btn-sm" @click="startCreateStandalone">
+                + {{ t('users.credentials.credentialModeNew') }}
+              </button>
               <button type="button" class="btn btn-secondary btn-sm" @click="startCreateAccessPoint()">
                 + {{ t('users.credentials.newAccessPoint') }}
+              </button>
+            </div>
+          </div>
+          <!-- 独立创建凭证（P2-A）：先建待绑定孤立凭证，部署邮箱可手输 -->
+          <div
+            v-if="creatingStandalone"
+            id="standalone-credential-form"
+            class="flex flex-col gap-3 rounded-lg border border-glass p-3 bg-soft/50"
+          >
+            <div class="text-xs font-semibold">{{ t('users.credentials.newStandaloneCredential') }}</div>
+            <div class="text-xs text-muted">{{ t('users.credentials.standaloneHint') }}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label class="flex flex-col gap-1">
+                <span class="text-muted">{{ t('users.credentials.schemeLabel') }}</span>
+                <select v-model="standaloneForm.scheme" class="form-control text-xs">
+                  <option value="vless">VLESS</option>
+                  <option value="tuic">TUIC</option>
+                  <option value="socks">SOCKS</option>
+                </select>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-muted">{{ t('users.credentials.deploymentEmail') }}</span>
+                <input
+                  v-model="standaloneForm.email"
+                  class="form-control font-mono text-xs"
+                  :placeholder="t('users.credentials.deploymentEmailPlaceholder')"
+                />
+              </label>
+            </div>
+            <div v-if="showStandaloneUuid" class="flex gap-2">
+              <input
+                v-model="standaloneForm.uuid_value"
+                class="form-control font-mono text-xs flex-1 min-w-0"
+                :placeholder="t('users.credentials.materialUuidPlaceholder')"
+              />
+              <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="standaloneForm.uuid_value = randomUUID()">
+                {{ t('users.credentials.random') }}
+              </button>
+            </div>
+            <div v-if="showStandaloneUsername || showStandalonePassword" class="flex flex-col sm:flex-row gap-2">
+              <input
+                v-if="showStandaloneUsername"
+                v-model="standaloneForm.username"
+                class="form-control text-xs flex-1 min-w-0"
+                :placeholder="t('users.credentials.materialUsernamePlaceholder')"
+              />
+              <template v-if="showStandalonePassword">
+                <input
+                  v-model="standaloneForm.password"
+                  class="form-control font-mono text-xs flex-1 min-w-0"
+                  type="password"
+                  autocomplete="new-password"
+                  :placeholder="t('users.credentials.materialPasswordPlaceholder')"
+                />
+                <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="standaloneForm.password = randomPassword()">
+                  {{ t('users.credentials.random') }}
+                </button>
+              </template>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="savingStandalone" @click="cancelStandalone">
+                {{ t('common.cancel') }}
+              </button>
+              <button type="button" class="btn btn-primary btn-sm" :disabled="savingStandalone" @click="saveStandaloneCredential">
+                {{ savingStandalone ? t('common.loading') : t('users.credentials.newStandaloneCredential') }}
               </button>
             </div>
           </div>

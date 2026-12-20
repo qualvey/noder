@@ -219,6 +219,17 @@ export interface CredentialRotateResult extends Credential {
   affected_endpoint_ids?: number[]
 }
 
+// 独立创建凭证（无入口机）：建 pending_binding 孤立凭证，后续经 existing 模式绑接入点。
+// email 可手输（含 @）；留空由后端生成 c_<credential_id>@manual。uuid/username/password 可选自动生成。
+export interface CredentialCreateInput {
+  user_id: number
+  scheme: 'vless' | 'tuic' | 'socks'
+  email?: string
+  uuid_value?: string
+  username?: string
+  password?: string
+}
+
 export interface CredentialDeploymentView {
   credentialId: string
   endpointId: number

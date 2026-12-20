@@ -1,5 +1,5 @@
 // API 客户端：统一鉴权、错误处理、相对路径（兼容子路径反代）
-import type { AccessGrant, AccessGrantCreateInput, AccessGrantUpdateInput, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, SingboxRelease, Template, TemplateBranch, TemplateHistory, User, UserDownload, XrayRelease } from './types'
+import type { AccessGrant, AccessGrantCreateInput, AccessGrantUpdateInput, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialCreateInput, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, SingboxRelease, Template, TemplateBranch, TemplateHistory, User, UserDownload, XrayRelease } from './types'
 
 const base = import.meta.env.BASE_URL
 // dev 下 BASE_URL 为 '/'，build 后为 './'
@@ -205,6 +205,8 @@ export const api = {
       const suffix = userId ? `?user_id=${userId}` : ''
       return request<Credential[]>(`/api/credentials${suffix}`)
     },
+    create: (body: CredentialCreateInput) =>
+      request<Credential>('/api/credentials', { method: 'POST', body }),
     update: (id: string, body: { uuid_value?: string; username?: string; password?: string; status?: string; expires_at?: string | null }) =>
       request<CredentialRotateResult>(`/api/credentials/${encodeURIComponent(id)}`, { method: 'PUT', body }),
     remove: (id: string) =>

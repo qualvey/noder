@@ -748,6 +748,137 @@ func TestCreateAccessGrantNewCredentialSocksManual(t *testing.T) {
 	}
 }
 
+// P2-A：独立创建凭证（无入口机）——手输部署邮箱落 username/display_name，
+// 留空自动生成 c_<id>@manual；建出 pending_binding 孤立凭证，可经 existing
+// 模式绑定接入点；跨用户绑定、重复邮箱、非法入参分别被拒。
+func TestCreateStandaloneCredential(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterDomainRoutes(r)
+	RegisterUserRoutes(r)
+	ctx := context.Background()
+
+	u := &model.User{Name: "standalone-user", Token: uuid.NewString(), IsActive: true, Status: "active"}
+	if _, err := db.DB.NewInsert().Model(u).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other := &model.User{Name: "standalone-other", Token: uuid.NewString(), IsActive: true, Status: "active"}
+	if _, err := db.DB.NewInsert().Model(other).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	node := seedV3Node(t, "standalone-vless", "ep-standalone-vless", "vless")
+
+	// 手输邮箱 + UUID 的 vless 孤立凭证。
+	manualUUID := uuid.NewString()
+	w := doAdmin(t, r, "POST", "/api/credentials", map[string]any{
+		"user_id":     u.ID,
+		"scheme":      "vless",
+		"email":       "alice@hk-01",
+		"uuid_value":  manualUUID,
+	})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("standalone vless create status=%d body=%s", w.Code, w.Body.String())
+	}
+	var cred model.Credential
+	if err := json.Unmarshal(w.Body.Bytes(), &cred); err != nil {
+		t.Fatalf("decode standalone credential: %v", err)
+	}
+	if cred.Scheme != "vless" || cred.Status != model.CredentialStatusPendingBinding || !cred.IsDefault {
+		t.Fatalf("unexpected standalone credential: %+v", cred)
+	}
+	if cred.Username == nil || *cred.Username != "alice@hk-01" || cred.DisplayName == nil || *cred.DisplayName != "alice@hk-01" {
+		t.Fatalf("manual email must land in username/display_name: %+v", cred)
+	}
+	if cred.UUIDValue == nil || *cred.UUIDValue != manualUUID {
+		t.Fatalf("manual uuid not persisted: %+v", cred)
+	}
+
+	// 总览：孤立可见（1 凭证 0 grant）。
+	wOverview := doAdmin(t, r, "GET", "/api/admin/users/"+itoa64(u.ID)+"/credentials", nil)
+	var overview []CredentialOverview
+	if err := json.Unmarshal(wOverview.Body.Bytes(), &overview); err != nil || len(overview) != 1 || len(overview[0].Grants) != 0 {
+		t.Fatalf("expected 1 orphan credential in overview, got %d %v body=%s", len(overview), err, wOverview.Body.String())
+	}
+
+	// 跨用户绑定被拒；本用户 existing 绑定成功。
+	wCross := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id": other.ID, "endpoint_id": node.ID, "credential_id": cred.ID,
+	})
+	if wCross.Code != http.StatusBadRequest {
+		t.Fatalf("cross-user bind: expected 400, got %d %s", wCross.Code, wCross.Body.String())
+	}
+	wBind := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id": u.ID, "endpoint_id": node.ID, "credential_id": cred.ID,
+	})
+	if wBind.Code != http.StatusOK {
+		t.Fatalf("bind standalone credential: expected 200, got %d %s", wBind.Code, wBind.Body.String())
+	}
+
+	// 留空邮箱/材料自动生成（tuic 自动邮箱带 @manual、自动密码；非首个凭证不默认）。
+	w2 := doAdmin(t, r, "POST", "/api/credentials", map[string]any{"user_id": u.ID, "scheme": "tuic"})
+	if w2.Code != http.StatusCreated {
+		t.Fatalf("standalone tuic create status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var cred2 model.Credential
+	if err := json.Unmarshal(w2.Body.Bytes(), &cred2); err != nil {
+		t.Fatalf("decode tuic standalone: %v", err)
+	}
+	if cred2.Username == nil || !strings.Contains(*cred2.Username, "@manual") || cred2.IsDefault {
+		t.Fatalf("auto email/default wrong for tuic standalone: %+v", cred2)
+	}
+	var cred2DB model.Credential
+	if err := db.DB.NewSelect().Model(&cred2DB).Where("id = ?", cred2.ID).Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cred2DB.PasswordCiphertext == nil || *cred2DB.PasswordCiphertext == "" {
+		t.Fatalf("tuic standalone must auto-generate password: %+v", cred2DB)
+	}
+
+	// socks：手输用户名/密码，邮箱只落 display_name。
+	w3 := doAdmin(t, r, "POST", "/api/credentials", map[string]any{
+		"user_id":  u.ID,
+		"scheme":   "socks",
+		"email":    "socks-user@manual",
+		"username": "bob-socks",
+		"password": "bob-secret",
+	})
+	if w3.Code != http.StatusCreated {
+		t.Fatalf("standalone socks create status=%d body=%s", w3.Code, w3.Body.String())
+	}
+	var cred3 model.Credential
+	if err := json.Unmarshal(w3.Body.Bytes(), &cred3); err != nil {
+		t.Fatalf("decode socks standalone: %v", err)
+	}
+	if cred3.Username == nil || *cred3.Username != "bob-socks" || cred3.DisplayName == nil || *cred3.DisplayName != "socks-user@manual" {
+		t.Fatalf("socks standalone username/email wrong: %+v", cred3)
+	}
+	if strings.Contains(w3.Body.String(), "bob-secret") {
+		t.Fatalf("create response must not echo password: %s", w3.Body.String())
+	}
+
+	// 重复手输邮箱 → 409；非法邮箱/UUID/scheme → 400；用户不存在 → 404。
+	wDup := doAdmin(t, r, "POST", "/api/credentials", map[string]any{
+		"user_id": other.ID, "scheme": "vless", "email": "alice@hk-01",
+	})
+	if wDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate manual email: expected 409, got %d %s", wDup.Code, wDup.Body.String())
+	}
+	for name, body := range map[string]map[string]any{
+		"bad email":  {"user_id": u.ID, "scheme": "vless", "email": "not-an-email"},
+		"bad uuid":   {"user_id": u.ID, "scheme": "vless", "uuid_value": "not-a-uuid"},
+		"bad scheme": {"user_id": u.ID, "scheme": "bogus"},
+	} {
+		wBad := doAdmin(t, r, "POST", "/api/credentials", body)
+		if wBad.Code != http.StatusBadRequest {
+			t.Fatalf("%s: expected 400, got %d %s", name, wBad.Code, wBad.Body.String())
+		}
+	}
+	wMissing := doAdmin(t, r, "POST", "/api/credentials", map[string]any{"user_id": 999999, "scheme": "vless"})
+	if wMissing.Code != http.StatusNotFound {
+		t.Fatalf("missing user: expected 404, got %d %s", wMissing.Code, wMissing.Body.String())
+	}
+}
+
 // 用户写接口严格校验：已废弃字段（endpoints/uuid 等）明确 400 而非静默丢弃。
 func TestUserWriteRejectsDeprecatedFields(t *testing.T) {
 	r, cleanup := setupServiceTest(t)

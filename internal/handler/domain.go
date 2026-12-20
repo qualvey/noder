@@ -22,6 +22,7 @@ func RegisterDomainRoutes(r chi.Router) {
 	r.Route("/api/credentials", func(r chi.Router) {
 		r.Use(AdminAuth)
 		r.Get("/", ListCredentials)
+		r.Post("/", CreateCredential)
 		r.Put("/{id}", UpdateCredential)
 		r.Delete("/{id}", DeleteCredential)
 	})
@@ -473,6 +474,115 @@ func DeleteCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	RespondJSON(w, http.StatusOK, map[string]string{"message": "Credential deleted"})
+}
+
+// CredentialCreateInput 独立创建凭证入参（P2-A）：无入口机、无 grant，
+// 建出 pending_binding 孤立凭证，后续经 credential_mode=existing 绑定接入点。
+// Email 为部署邮箱（派生邮箱）：可手输（含 @，非 socks 时同时作为 username，
+// 部署期 credentialEmail 优先采用），留空自动生成 c_<credential_id>@manual。
+// 手输邮箱无自动派生的全局唯一保证，故服务端做全局唯一校验，重复 409。
+type CredentialCreateInput struct {
+	UserID    int64   `json:"user_id"`
+	Scheme    string  `json:"scheme"`
+	Email     *string `json:"email"`
+	UUIDValue *string `json:"uuid_value"`
+	Username  *string `json:"username"`
+	Password  *string `json:"password"`
+}
+
+func CreateCredential(w http.ResponseWriter, r *http.Request) {
+	var req CredentialCreateInput
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
+		return
+	}
+	if req.UserID <= 0 {
+		RespondError(w, http.StatusBadRequest, "user_id is required")
+		return
+	}
+	scheme := strings.ToLower(strings.TrimSpace(req.Scheme))
+	if scheme != "vless" && scheme != "tuic" && scheme != "socks" {
+		RespondError(w, http.StatusBadRequest, "invalid scheme: expected vless, tuic or socks")
+		return
+	}
+	var owner model.User
+	if err := db.DB.NewSelect().Model(&owner).Where("id = ?", req.UserID).Scan(r.Context()); err != nil {
+		RespondError(w, http.StatusNotFound, "User not found")
+		return
+	}
+	isSocks := scheme == "socks"
+	isTuic := scheme == "tuic"
+
+	credID := uuid.NewString()
+	email := ""
+	if req.Email != nil {
+		email = strings.TrimSpace(*req.Email)
+	}
+	if email != "" {
+		local, domain, ok := strings.Cut(email, "@")
+		if !ok || local == "" || domain == "" || strings.Contains(domain, "@") {
+			RespondError(w, http.StatusBadRequest, "invalid email: must be in form name@domain")
+			return
+		}
+		if n, err := db.DB.NewSelect().Model((*model.Credential)(nil)).
+			Where("username = ? OR display_name = ?", email, email).Count(r.Context()); err == nil && n > 0 {
+			RespondError(w, http.StatusConflict, "email already in use by another credential")
+			return
+		}
+	} else {
+		// 无入口机场景的自动派生：后缀 manual 只保证全局唯一（credID 唯一），
+		// 不参与出口路由匹配；手输邮箱时由运营者自选后缀并承担其语义。
+		email = fmt.Sprintf("c_%s@manual", credID)
+	}
+
+	uuidVal := uuid.NewString()
+	if req.UUIDValue != nil && strings.TrimSpace(*req.UUIDValue) != "" {
+		trimmed := strings.TrimSpace(*req.UUIDValue)
+		if _, err := uuid.Parse(trimmed); err != nil {
+			RespondError(w, http.StatusBadRequest, "invalid uuid_value: must be a UUID")
+			return
+		}
+		uuidVal = trimmed
+	}
+	username := email
+	if isSocks {
+		username = fmt.Sprintf("u%d_%s", req.UserID, strings.ReplaceAll(credID[:8], "-", ""))
+		if req.Username != nil && strings.TrimSpace(*req.Username) != "" {
+			username = strings.TrimSpace(*req.Username)
+		}
+	}
+	var password *string
+	if isSocks || isTuic {
+		pwd := "pwd_" + randomHex(12)
+		if req.Password != nil && strings.TrimSpace(*req.Password) != "" {
+			pwd = strings.TrimSpace(*req.Password)
+		}
+		password = &pwd
+	} else if req.Password != nil && strings.TrimSpace(*req.Password) != "" {
+		pwd := strings.TrimSpace(*req.Password)
+		password = &pwd
+	}
+	isDefault := false
+	if n, err := db.DB.NewSelect().Model((*model.Credential)(nil)).Where("user_id = ?", req.UserID).Count(r.Context()); err == nil && n == 0 {
+		isDefault = true
+	}
+	cred := &model.Credential{
+		ID:                 credID,
+		UserID:             req.UserID,
+		Scheme:             scheme,
+		DisplayName:        &email,
+		Username:           &username,
+		UUIDValue:          &uuidVal,
+		PasswordCiphertext: password,
+		SecretConfig:       "{}",
+		Status:             model.CredentialStatusPendingBinding,
+		IsDefault:          isDefault,
+	}
+	if _, err := db.DB.NewInsert().Model(cred).Exec(r.Context()); err != nil {
+		RespondError(w, http.StatusInternalServerError, fmt.Sprintf("create credential: %v", err))
+		return
+	}
+	RespondJSON(w, http.StatusCreated, cred)
 }
 
 type AccessGrantInput struct {

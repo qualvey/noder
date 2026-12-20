@@ -1,7 +1,7 @@
 # 用户接入点与凭证统一编辑工作指南
 
 > 日期：2026-12-20
-> 状态：P0、P1 已落地（弹窗保留嵌套过渡形态，扁平化后置，见 §5；P2 两个决策门默认不做）
+> 状态：P0、P1、P2-A 已落地（弹窗保留嵌套过渡形态，扁平化后置，见 §5；P2-B 接入点换绑默认不做）
 > 定位：把已定稿的领域模型（`docs/spec/domain_model_er.md`）落到管理台交互上——正名行内两个入口、统一接入点创建、明确共享/孤立凭证的编辑规则，并给出分阶段可勾选清单。本文不改变领域模型；如与代码现状冲突，以代码为准并回写本文。
 > 关联代码：`web/src/components/UserFormModal.vue`、`UserCredentialsModal.vue`、`UserTable.vue`、`internal/handler/domain.go`、`internal/handler/users.go`、`internal/handler/domain_credential_test.go`
 
@@ -60,7 +60,7 @@
 | 新建接入点同时新建凭证（`credential_mode=new`，可选手输材料） | 已有 | `buildManualCredential`：材料显式优先、缺省按协议生成，与建 grant 原子同提交 |
 | 材料轮换差分提交 + 自动下发 | 已有 | `UpdateCredential` / `TestUpdateCredentialRotateUUID` |
 | 孤立凭证删除、商城锁定 | 已有 | `TestDeleteOrphanCredential`、`TestMallManagedAccessGrantLocked` |
-| 独立创建凭证（无接入点） | **管理端无此接口** | `/api/credentials` 仅 GET/PUT/DELETE，无 POST；孤立凭证目前只能被动产生（删光 grant、商城待绑定）|
+| 独立创建凭证（无接入点） | 已有（P2-A 落地后） | `POST /api/credentials`（`CreateCredential`，AdminAuth）：`user_id`/`scheme`/可选材料，部署邮箱可手输、留空生成 `c_<credential_id>@manual`，状态 `pending_binding`；前端凭证池「新建凭证」表单 |
 | 接入点换绑凭证/改入口机 | **不支持** | 更新入参无 `credential_id`/`endpoint_id` |
 
 ### 4.2 前端：模型正确，呈现滞后
@@ -175,15 +175,15 @@
 **决策门 A：是否需要独立创建凭证（主动预置资源池）？**
 现状孤立凭证只能被动产生。若业务要“先建凭证、后选型绑定”，才需要：
 
-- [ ] 后端新增 `POST /api/credentials`（AdminAuth）：入参 `user_id`、`scheme`、可选材料；校验用户存在、按 scheme 校验/生成材料；状态 `pending_binding`；首个凭证 `is_default` 逻辑与 `buildManualCredential` 对齐。
-- [ ] 先决设计问题：`buildManualCredential` 的派生邮箱带入口机后缀，独立凭证没有入口机，邮箱后缀规则须先定（不得与既有派生冲突、不得在后绑入口机时变更），并评估 Agent 部署/计量对邮箱的依赖后再编码。
-- [ ] 前端凭证池“新建凭证”表单（无入口机与 grant 参数），创建后孤立卡出现，提供后续绑定入口。
-- [ ] 测试：建孤立凭证 → 选它新建接入点（existing）成功；跨用户选择被拒；商城凭证不受影响。
+- [x] 后端新增 `POST /api/credentials`（AdminAuth）：入参 `user_id`、`scheme`、可选材料；校验用户存在、按 scheme 校验/生成材料；状态 `pending_binding`；首个凭证 `is_default` 逻辑与 `buildManualCredential` 对齐。
+- [x] 先决设计问题：`buildManualCredential` 的派生邮箱带入口机后缀，独立凭证没有入口机，邮箱后缀规则须先定（不得与既有派生冲突、不得在后绑入口机时变更），并评估 Agent 部署/计量对邮箱的依赖后再编码。**结论（落地时定）**：部署邮箱由运营者手输（须含 `@`，非 socks 时同时落 `username`/`display_name`，部署期 `credentialEmail` 优先采用、绑定入口机后不变）；留空自动生成 `c_<credential_id>@manual`（靠 credential_id 保证唯一，后缀不参与出口路由匹配）。手输无自动唯一保证，故创建时做全局唯一校验（`username`/`display_name` 重复 409）。
+- [x] 前端凭证池“新建凭证”表单（无入口机与 grant 参数），创建后孤立卡出现，提供后续绑定入口。
+- [x] 测试：建孤立凭证 → 选它新建接入点（existing）成功；跨用户选择被拒；商城凭证不受影响（`TestCreateStandaloneCredential`；商城锁定由既有 `TestMallManagedAccessGrantLocked` 覆盖）。
 
 **决策门 B：是否需要接入点换绑凭证/改入口机？**
 默认结论：不做。绑定不可变保护了计量与部署连续性；真要换绑应作为独立迁移操作设计（旧部署撤销、新部署下发、配额/已用/到期如何迁移需明示），不得混进参数编辑表单顺手切换。
 
-在两个决策门有明确结论前，孤立凭证的定位写为：**被动产生的可复用残留资源——可复用绑定、可单独编辑、可删除；不是需要主动运营的资源池。**
+决策门 A 已立项落地后，孤立凭证定位更新为：**既可被动产生（删光 grant、商城待绑定），也可经「新建凭证」主动预置——两者均为可复用绑定、可单独编辑、可删除的待绑定资源**；决策门 B（换绑）仍不做。
 
 ## 8. 测试与验收场景
 
@@ -227,7 +227,7 @@ go test ./internal/handler/ -run 'TestUpdateCredentialRotateUUID|TestMallManaged
 
 | 编号 | 问题 | 默认 |
 |---|---|---|
-| D1 | 孤立凭证是主动预置池还是被动残留？ | 被动残留（P2-A 不做） |
+| D1 | 孤立凭证是主动预置池还是被动残留？ | 两者并存：被动残留 + 经「新建凭证」主动预置（P2-A 已落地，部署邮箱手输/自动 `@manual`） |
 | D2 | 新建接入点的新凭证是否暴露手输材料？ | 暴露为可选字段，留空自动生成 |
 | D3 | 接入点是否可换绑凭证/改入口机？ | 不做（P2-B 另行立项） |
 | D4 | 弹窗先扁平化还是先保留嵌套？ | 排期允许则扁平化；否则嵌套过渡（§5）。落地时取嵌套过渡：保留“凭证卡 → 其下接入点”形态，仅完成统一新建表单、影响提示与部署归位（前端派生过滤，不新增接口），扁平化后置 |
