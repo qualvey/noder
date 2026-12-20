@@ -15,9 +15,35 @@
         <div class="field-footer"><span>{{ inputText.length }} 个字符</span><div><button class="button button-ghost" @click="handleClear">清空</button><button class="button button-primary" @click="handleGenerate">生成二维码</button></div></div>
       </div>
       <div class="qr-panel qr-preview-panel" :class="{ ready: qrText }">
-        <qrcode-vue v-if="qrText" :value="qrText" :size="size" level="L" render-as="svg" class="qr-code" />
+        <div v-if="qrText" ref="qrContainerRef" class="qr-code">
+          <qrcode-vue
+            :value="qrText"
+            :size="exportSize"
+            :margin="2"
+            level="L"
+            render-as="canvas"
+            class="block rounded-md"
+            :style="{ width: `${size}px`, height: `${size}px` }"
+          />
+        </div>
         <div v-else class="empty-state"><span class="empty-icon">⌁</span><strong>二维码预览</strong><p>生成后会显示在这里</p></div>
-        <p v-if="qrText" class="preview-hint">内容已锁定，修改输入后请重新生成</p>
+        <div v-if="qrText" class="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            class="min-h-[34px] cursor-pointer rounded-lg border border-primary bg-primary px-3.5 py-1.5 text-[0.72rem] font-bold text-white transition hover:bg-primary-hover"
+            @click="handleSaveImage"
+          >
+            保存图片
+          </button>
+          <button
+            type="button"
+            class="min-h-[34px] cursor-pointer rounded-lg border border-glass bg-soft px-3.5 py-1.5 text-[0.72rem] font-bold text-main transition hover:bg-hover-weak"
+            @click="handleCopyImage"
+          >
+            复制图片
+          </button>
+        </div>
+        <p v-if="qrText" class="preview-hint">右键可直接另存或复制，修改输入后请重新生成</p>
       </div>
     </div>
 
@@ -42,24 +68,61 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, inject } from 'vue'
+import { ref, computed, onMounted, onUnmounted, inject } from 'vue'
 import QrcodeVue from 'qrcode.vue'
 import jsQR from 'jsqr'
 import { ToastKey, type ToastType } from '../injectionKeys'
 
 const toast = inject<ToastType extends never ? never : (msg: string, type?: ToastType) => void>(ToastKey)
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     size?: number
   }>(),
   { size: 220 },
 )
 
+const exportSize = computed(() => Math.max(props.size * 2, 440))
+
 const mode = ref<'generate' | 'scan'>('generate')
 
 const inputText = ref('')
 const qrText = ref('')
+const qrContainerRef = ref<HTMLElement | null>(null)
+
+function getQrCanvas(): HTMLCanvasElement | null {
+  return qrContainerRef.value?.querySelector('canvas') ?? null
+}
+
+function handleSaveImage() {
+  const canvas = getQrCanvas()
+  if (!canvas) return
+  const link = document.createElement('a')
+  link.download = `qrcode-${Date.now()}.png`
+  link.href = canvas.toDataURL('image/png')
+  link.click()
+  toast?.('二维码已保存为 PNG', 'success')
+}
+
+async function handleCopyImage() {
+  const canvas = getQrCanvas()
+  if (!canvas) return
+  if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+    toast?.('当前浏览器不支持复制图片，请右键保存或点击保存图片', 'error')
+    return
+  }
+  try {
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+    if (!blob) {
+      toast?.('生成图片失败，请重试', 'error')
+      return
+    }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+    toast?.('二维码图片已复制到剪贴板', 'success')
+  } catch {
+    toast?.('复制图片失败，请右键复制或点击保存图片', 'error')
+  }
+}
 
 function handleGenerate() {
   if (!inputText.value.trim()) return
