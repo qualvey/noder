@@ -232,13 +232,63 @@ export interface CredentialDeploymentView {
   agentState: string
 }
 
+export interface AccessGrantCreateInput {
+  user_id: number
+  endpoint_id: number
+  credential_id: string
+  status?: string
+  display_name?: string | null
+  remark?: string | null
+  starts_at?: string | null
+  expires_at?: string | null
+  traffic_reset_at?: string | null
+  cycle_seconds?: number
+  cycle_quota_bytes?: number
+  traffic_quota_bytes?: number
+  speed_limit_mbps?: number
+  client_limit?: number
+  plan_type?: string | null
+}
+
+export interface AccessGrantUpdateInput {
+  status?: string
+  display_name?: string | null
+  remark?: string | null
+  starts_at?: string | null
+  clear_starts_at?: boolean
+  expires_at?: string | null
+  clear_expires_at?: boolean
+  traffic_reset_at?: string | null
+  clear_traffic_reset_at?: boolean
+  cycle_seconds?: number
+  cycle_quota_bytes?: number
+  traffic_quota_bytes?: number
+  traffic_used_bytes?: number
+  reset_traffic?: boolean
+  speed_limit_mbps?: number
+  client_limit?: number
+  plan_type?: string | null
+}
+
 export interface CredentialGrantView {
   id: string
   endpointId: number
   endpointTag?: string
+  displayName?: string | null
   status: string
   format?: string | null
+  remark?: string | null
+  startsAt?: string | null
   expiresAt?: string | null
+  trafficResetAt?: string | null
+  cycleSeconds: number
+  cycleQuotaBytes: number
+  trafficQuotaBytes: number
+  trafficUsedBytes: number
+  trafficUpdatedAt?: string | null
+  speedLimitMbps: number
+  clientLimit: number
+  planType?: string | null
 }
 
 export interface CredentialTargetAgentView {

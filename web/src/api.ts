@@ -1,5 +1,5 @@
 // API 客户端：统一鉴权、错误处理、相对路径（兼容子路径反代）
-import type { AccessGrant, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, SingboxRelease, Template, TemplateBranch, TemplateHistory, User, UserDownload, XrayRelease } from './types'
+import type { AccessGrant, AccessGrantCreateInput, AccessGrantUpdateInput, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, SingboxRelease, Template, TemplateBranch, TemplateHistory, User, UserDownload, XrayRelease } from './types'
 
 const base = import.meta.env.BASE_URL
 // dev 下 BASE_URL 为 '/'，build 后为 './'
@@ -213,6 +213,12 @@ export const api = {
       const suffix = userId ? `?user_id=${userId}` : ''
       return request<AccessGrant[]>(`/api/access-grants${suffix}`)
     },
+    create: (body: AccessGrantCreateInput) =>
+      request<AccessGrant>('/api/access-grants', { method: 'POST', body }),
+    update: (id: string, body: AccessGrantUpdateInput) =>
+      request<AccessGrant>(`/api/access-grants/${encodeURIComponent(id)}`, { method: 'PUT', body }),
+    remove: (id: string) =>
+      request<{ message: string }>(`/api/access-grants/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   },
   files: {
     list: () => request<DistFile[]>('/api/files'),
