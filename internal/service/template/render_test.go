@@ -199,8 +199,8 @@ func TestDetectTemplateTypeFromZipChecksLauncherWhenConfigIsPlaceholder(t *testi
 func TestTargetTemplateContextsAreIsolated(t *testing.T) {
 	sni := "example.com"
 	user := &model.User{Token: "token"}
-	endpoints := []*model.Endpoint{{
-		Node: &model.Node{
+	endpoints := []*model.ResolvedNode{{
+		Endpoint: &model.Endpoint{
 			Protocol:      "vless",
 			Tag:           "node",
 			ServerAddress: "127.0.0.1",

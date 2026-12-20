@@ -50,9 +50,9 @@ func createClientUser(t *testing.T, name, password string, active bool) *model.U
 	return u
 }
 
-func createClientNode(t *testing.T, tag string) *model.Node {
+func createClientNode(t *testing.T, tag string) *model.Endpoint {
 	t.Helper()
-	n := &model.Node{
+	n := &model.Endpoint{
 		Tag: tag, NodeName: tag, Protocol: "vless",
 		ServerAddress: "cdn.example.com", ServerPort: 443,
 		Security: "reality", SNI: new("cdn.example.com"),
@@ -99,12 +99,15 @@ func TestClientLoginRefreshHeartbeatNodesDevicesKick(t *testing.T) {
 	defer cleanup()
 	u := createClientUser(t, "user1", "P@ssw0rd", true)
 	n := createClientNode(t, "HK-01")
-	_, _ = db.DB.NewInsert().Model(&model.UserNodeLink{UserID: u.ID, NodeID: n.ID}).Exec(t.Context())
-	_, _ = db.DB.NewInsert().Model(&model.Endpoint{
-		UserID: u.ID, NodeID: &n.ID, Tag: n.Tag, UUID: "11111111-1111-1111-1111-111111111111",
-		Status: "active", IsActive: true, SortOrder: 0,
+	credID := "11111111-1111-1111-1111-111111111111"
+	_, _ = db.DB.NewInsert().Model(&model.Credential{
+		ID: credID, UserID: u.ID, Scheme: "vless", UUIDValue: &credID,
+		SecretConfig: "{}", Status: model.CredentialStatusActive,
 	}).Exec(t.Context())
-	_ = db.ProjectLegacyUser(t.Context(), u.ID)
+	_, _ = db.DB.NewInsert().Model(&model.AccessGrant{
+		ID: "grant-client-1", UserID: u.ID, EndpointID: n.ID, CredentialID: credID,
+		DisplayName: &n.Tag, Status: model.AccessGrantStatusActive, OverrideConfig: "{}",
+	}).Exec(t.Context())
 
 	// 1. login
 	rec := doClientJSON(t, r, "POST", "/api/v1/client/auth/login", map[string]any{

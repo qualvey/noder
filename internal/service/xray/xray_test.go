@@ -11,17 +11,16 @@ import (
 )
 
 func testXrayUser() *model.User {
-	uuid := "11111111-1111-4111-8111-111111111111"
-	return &model.User{UUID: &uuid}
+	return &model.User{Token: "11111111-1111-4111-8111-111111111111"}
 }
 
-func testXrayNode() *model.Node {
+func testXrayNode() *model.Endpoint {
 	sni := "www.example.com"
 	publicKey := "public-key"
 	shortID := "01234567"
 	fingerprint := "chrome"
 	flow := "xtls-rprx-vision"
-	return &model.Node{
+	return &model.Endpoint{
 		Tag:           "vless-01",
 		Protocol:      "vless",
 		ServerAddress: "example.com",
@@ -63,7 +62,7 @@ func TestBuildXrayXHTTPOutbound(t *testing.T) {
 	sni := "test.ryugo.org"
 	path := "/api/v1/data"
 	flow := ""
-	node := &model.Node{
+	node := &model.Endpoint{
 		Tag:           "xhttp",
 		Protocol:      "vless",
 		ServerAddress: "test.ryugo.org",
@@ -120,7 +119,7 @@ func TestGenerateXrayConfigPreservesTemplateAndRejectsDuplicateTag(t *testing.T)
 		t.Fatal(err)
 	}
 
-	cfg, err := GenerateXrayConfig([]*model.Node{testXrayNode()}, testXrayUser())
+	cfg, err := GenerateXrayConfig([]*model.Endpoint{testXrayNode()}, testXrayUser())
 	if err != nil {
 		t.Fatalf("GenerateXrayConfig failed: %v", err)
 	}
@@ -140,13 +139,13 @@ func TestGenerateXrayConfigPreservesTemplateAndRejectsDuplicateTag(t *testing.T)
 
 	duplicate := testXrayNode()
 	duplicate.Tag = "direct"
-	if _, err := GenerateXrayConfig([]*model.Node{duplicate}, testXrayUser()); err == nil {
+	if _, err := GenerateXrayConfig([]*model.Endpoint{duplicate}, testXrayUser()); err == nil {
 		t.Error("expected duplicate tag error")
 	}
 }
 
 func TestGenerateXrayConfigSkipsUnsupportedEndpoints(t *testing.T) {
-	tuic := &model.Node{
+	tuic := &model.Endpoint{
 		Tag:           "tuic-01",
 		Protocol:      "tuic",
 		ServerAddress: "tuic.example.com",
@@ -157,9 +156,9 @@ func TestGenerateXrayConfigSkipsUnsupportedEndpoints(t *testing.T) {
 
 	cfg, err := GenerateXrayConfigFromTemplate(
 		map[string]any{"outbounds": []any{}},
-		[]*model.Endpoint{
-			{Node: tuic, Tag: "tuic-01", UUID: "tuic-uuid", IsActive: true},
-			{Node: vless, Tag: "vless-01", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
+		[]*model.ResolvedNode{
+			{Endpoint: tuic, Tag: "tuic-01", UUID: "tuic-uuid", IsActive: true},
+			{Endpoint: vless, Tag: "vless-01", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
 		},
 		testXrayUser(),
 	)
@@ -192,9 +191,9 @@ func TestGenerateXrayConfigPrependsUserNodesAndRewritesDNSProxy(t *testing.T) {
 				},
 			},
 		},
-		[]*model.Endpoint{
-			{Node: first, Tag: "node-a", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
-			{Node: second, Tag: "node-b", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
+		[]*model.ResolvedNode{
+			{Endpoint: first, Tag: "node-a", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
+			{Endpoint: second, Tag: "node-b", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
 		},
 		testXrayUser(),
 	)
@@ -321,9 +320,9 @@ func TestGenerateXrayConfigReconcilesInvalidOutboundTags(t *testing.T) {
 		},
 	}
 
-	endpoints := []*model.Endpoint{
-		{Node: primaryNode, Tag: "primary-proxy", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
-		{Node: secondaryNode, Tag: "secondary-proxy", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
+	endpoints := []*model.ResolvedNode{
+		{Endpoint: primaryNode, Tag: "primary-proxy", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
+		{Endpoint: secondaryNode, Tag: "secondary-proxy", UUID: "11111111-1111-4111-8111-111111111111", IsActive: true},
 	}
 
 	cfg, err := GenerateXrayConfigFromTemplate(template, endpoints, testXrayUser())
@@ -436,8 +435,8 @@ func TestGenerateXrayConfigReconcilesNoActiveEndpoints(t *testing.T) {
 }
 
 func TestGenerateXrayConfigSelectsFirstActiveEndpoint(t *testing.T) {
-	inactiveEp := &model.Endpoint{
-		Node:     testXrayNode(),
+	inactiveEp := &model.ResolvedNode{
+		Endpoint:     testXrayNode(),
 		Tag:      "inactive-ep",
 		UUID:     "11111111-1111-4111-8111-111111111111",
 		IsActive: false,
@@ -445,22 +444,22 @@ func TestGenerateXrayConfigSelectsFirstActiveEndpoint(t *testing.T) {
 
 	inactiveNode := testXrayNode()
 	inactiveNode.IsActive = false
-	inactiveNodeEp := &model.Endpoint{
-		Node:     inactiveNode,
+	inactiveNodeEp := &model.ResolvedNode{
+		Endpoint:     inactiveNode,
 		Tag:      "inactive-node",
 		UUID:     "11111111-1111-4111-8111-111111111111",
 		IsActive: true,
 	}
 
-	tuicNode := &model.Node{
+	tuicNode := &model.Endpoint{
 		Tag:           "tuic-node",
 		Protocol:      "tuic",
 		ServerAddress: "tuic.example.com",
 		ServerPort:    443,
 		IsActive:      true,
 	}
-	tuicEp := &model.Endpoint{
-		Node:     tuicNode,
+	tuicEp := &model.ResolvedNode{
+		Endpoint:     tuicNode,
 		Tag:      "tuic-node",
 		UUID:     "11111111-1111-4111-8111-111111111111",
 		IsActive: true,
@@ -468,8 +467,8 @@ func TestGenerateXrayConfigSelectsFirstActiveEndpoint(t *testing.T) {
 
 	activeNode := testXrayNode()
 	activeNode.Tag = "active-vless"
-	activeEp := &model.Endpoint{
-		Node:     activeNode,
+	activeEp := &model.ResolvedNode{
+		Endpoint:     activeNode,
 		Tag:      "active-vless",
 		UUID:     "11111111-1111-4111-8111-111111111111",
 		IsActive: true,
@@ -487,7 +486,7 @@ func TestGenerateXrayConfigSelectsFirstActiveEndpoint(t *testing.T) {
 		},
 	}
 
-	cfg, err := GenerateXrayConfigFromTemplate(template, []*model.Endpoint{inactiveEp, inactiveNodeEp, tuicEp, activeEp}, testXrayUser())
+	cfg, err := GenerateXrayConfigFromTemplate(template, []*model.ResolvedNode{inactiveEp, inactiveNodeEp, tuicEp, activeEp}, testXrayUser())
 	if err != nil {
 		t.Fatalf("GenerateXrayConfigFromTemplate failed: %v", err)
 	}
@@ -518,14 +517,14 @@ func TestGenerateXrayConfigWithProductionTemplate(t *testing.T) {
 
 	node := testXrayNode()
 	node.Tag = "hongkong-01"
-	endpoint := &model.Endpoint{
-		Node:     node,
+	endpoint := &model.ResolvedNode{
+		Endpoint:     node,
 		Tag:      "hongkong-01",
 		UUID:     "11111111-1111-4111-8111-111111111111",
 		IsActive: true,
 	}
 
-	cfg, err := GenerateXrayConfigFromEndpoints([]*model.Endpoint{endpoint}, testXrayUser())
+	cfg, err := GenerateXrayConfigFromEndpoints([]*model.ResolvedNode{endpoint}, testXrayUser())
 	if err != nil {
 		t.Fatalf("GenerateXrayConfigFromEndpoints failed with production template: %v", err)
 	}

@@ -17,7 +17,7 @@ import (
 	"noder/internal/model"
 )
 
-func setupAgentTest(t *testing.T) (*chi.Mux, *model.AgentNode, *model.Node, func()) {
+func setupAgentTest(t *testing.T) (*chi.Mux, *model.AgentNode, *model.Endpoint, func()) {
 	tmpDir, err := os.MkdirTemp("", "noder-agent-test-*")
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func setupAgentTest(t *testing.T) (*chi.Mux, *model.AgentNode, *model.Node, func
 	nodeTag := "line-hk-01"
 	inboundTag := "in-443"
 	flow := "xtls-rprx-vision"
-	node := &model.Node{
+	node := &model.Endpoint{
 		ID:            101,
 		Tag:           nodeTag,
 		InboundTag:    &inboundTag,
@@ -640,7 +640,7 @@ func TestAgentStateSyncNotBound(t *testing.T) {
 	ctx := context.Background()
 
 	// create another node without binding
-	otherNode := &model.Node{ID: 999, Tag: "other-01", NodeName: "other", Protocol: "vless", ServerAddress: "5.5.5.5", ServerPort: 443, IsActive: true, Status: "active"}
+	otherNode := &model.Endpoint{ID: 999, Tag: "other-01", NodeName: "other", Protocol: "vless", ServerAddress: "5.5.5.5", ServerPort: 443, IsActive: true, Status: "active"}
 	if _, err := db.DB.NewInsert().Model(otherNode).Exec(ctx); err != nil {
 		t.Fatalf("insert other node: %v", err)
 	}
@@ -1089,7 +1089,7 @@ func TestAgentHeartbeatEndpointProjection(t *testing.T) {
 	}
 
 	// Verify Node was auto-projected
-	var projectedNode model.Node
+	var projectedNode model.Endpoint
 	err := db.DB.NewSelect().Model(&projectedNode).Where("inbound_tag = ?", "in-8443").Scan(ctx)
 	if err != nil {
 		t.Fatalf("expected projected node in DB: %v", err)
@@ -1306,14 +1306,14 @@ func TestAgentHeartbeatEndpointProjectionMultiAgentIsolation(t *testing.T) {
 	var binding1 model.EndpointAgentBinding
 	if err := db.DB.NewSelect().Model(&binding1).
 		Where("agent_node_id = ?", agent1.ID).
-		Where("endpoint_id IN (SELECT id FROM node WHERE inbound_tag = ?)", "in-shared-443").
+		Where("endpoint_id IN (SELECT id FROM endpoints WHERE inbound_tag = ?)", "in-shared-443").
 		Scan(ctx); err != nil {
 		t.Fatalf("agent1 binding missing: %v", err)
 	}
 	var binding2 model.EndpointAgentBinding
 	if err := db.DB.NewSelect().Model(&binding2).
 		Where("agent_node_id = ?", agent2.ID).
-		Where("endpoint_id IN (SELECT id FROM node WHERE inbound_tag = ?)", "in-shared-443").
+		Where("endpoint_id IN (SELECT id FROM endpoints WHERE inbound_tag = ?)", "in-shared-443").
 		Scan(ctx); err != nil {
 		t.Fatalf("agent2 binding missing: %v", err)
 	}
@@ -1322,7 +1322,7 @@ func TestAgentHeartbeatEndpointProjectionMultiAgentIsolation(t *testing.T) {
 		t.Fatalf("isolation violation: agent1 and agent2 projected the same endpoint ID %d", binding1.EndpointID)
 	}
 
-	var node1, node2 model.Node
+	var node1, node2 model.Endpoint
 	_ = db.DB.NewSelect().Model(&node1).Where("id = ?", binding1.EndpointID).Scan(ctx)
 	_ = db.DB.NewSelect().Model(&node2).Where("id = ?", binding2.EndpointID).Scan(ctx)
 

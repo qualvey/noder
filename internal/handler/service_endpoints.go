@@ -39,7 +39,7 @@ type serviceEndpointBindingRow struct {
 // Agent status is reported independently from binding status, so an active
 // binding to an offline agent is still visible to the caller.
 func ListServiceEndpoints(w http.ResponseWriter, r *http.Request) {
-	var nodes []model.Node
+	var nodes []model.Endpoint
 	if err := db.DB.NewSelect().Model(&nodes).
 		OrderExpr("sort_order ASC, id ASC").
 		Scan(r.Context()); err != nil {

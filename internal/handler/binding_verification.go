@@ -44,7 +44,7 @@ func isBindingVerified(b *model.EndpointAgentBinding) bool {
 	}
 }
 
-func isEndpointVerified(n *model.Node) bool {
+func isEndpointVerified(n *model.Endpoint) bool {
 	if n == nil {
 		return false
 	}
@@ -62,7 +62,7 @@ func isEndpointVerified(n *model.Node) bool {
 // isAgentOnlineForVerifiedEndpoint combines agent online + binding verified
 func isAgentOnlineForVerifiedEndpoint(ctx context.Context, endpointID int64) bool {
 	// gate: endpoint must be verified or agentless
-	var ep model.Node
+	var ep model.Endpoint
 	if err := db.DB.NewSelect().Model(&ep).Where("id = ?", endpointID).Scan(ctx); err == nil {
 		if !isEndpointVerified(&ep) {
 			// still requires verified endpoint unless agentless
@@ -84,7 +84,7 @@ func isAgentOnlineForVerifiedEndpoint(ctx context.Context, endpointID int64) boo
 	return err == nil && exists
 }
 
-func verifyBindingClaim(ctx context.Context, binding *model.EndpointAgentBinding, node *model.Node, claimToken, inboundTag, listenAddr string, listenPort int, configHash string) (bool, string) {
+func verifyBindingClaim(ctx context.Context, binding *model.EndpointAgentBinding, node *model.Endpoint, claimToken, inboundTag, listenAddr string, listenPort int, configHash string) (bool, string) {
 	if binding == nil || node == nil {
 		return false, "binding or endpoint not found"
 	}

@@ -35,7 +35,7 @@ func TestBindingVerificationFlow(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("create node %d %s", w.Code, w.Body.String())
 	}
-	var node model.Node
+	var node model.Endpoint
 	if err := db.DB.NewSelect().Model(&node).Where("tag = ?", "verify-ep").Scan(t.Context()); err != nil {
 		t.Fatalf("load node %v", err)
 	}
@@ -81,7 +81,7 @@ func TestBindingVerificationFlow(t *testing.T) {
 	if b.VerificationStatus != "active" {
 		t.Fatalf("expected active got %s", b.VerificationStatus)
 	}
-	var n2 model.Node
+	var n2 model.Endpoint
 	_ = db.DB.NewSelect().Model(&n2).Where("id = ?", node.ID).Scan(t.Context())
 	if n2.VerificationStatus != "verified" {
 		t.Fatalf("expected verified got %s", n2.VerificationStatus)
@@ -95,7 +95,7 @@ func TestBindingVerificationFlow(t *testing.T) {
 	if w5.Code != 200 {
 		t.Fatalf("create 2 %d %s", w5.Code, w5.Body.String())
 	}
-	var node2 model.Node
+	var node2 model.Endpoint
 	_ = db.DB.NewSelect().Model(&node2).Where("tag = ?", "verify-ep2").Scan(t.Context())
 	bindBody2, _ := json.Marshal(map[string]any{"endpoint_id": node2.ID})
 	req6 := httptest.NewRequest("POST", "/api/agents/ag_verify_01/bindings", bytes.NewReader(bindBody2))
@@ -144,9 +144,9 @@ func TestServiceEndpointsVerificationFiltering(t *testing.T) {
 	defer cleanup()
 	ctx := t.Context()
 	// create verified and pending endpoints
-	verifiedNode := &model.Node{Tag: "verified-ep", NodeName: "verified", Protocol: "vless", ServerAddress: "10.0.0.1", ServerPort: 443, IsActive: true, Status: "active", VerificationStatus: "verified", NetworkMode: "direct"}
-	pendingNode := &model.Node{Tag: "pending-ep", NodeName: "pending", Protocol: "vless", ServerAddress: "10.0.0.2", ServerPort: 443, IsActive: true, Status: "active", VerificationStatus: "pending", NetworkMode: "direct"}
-	for _, n := range []*model.Node{verifiedNode, pendingNode} {
+	verifiedNode := &model.Endpoint{Tag: "verified-ep", NodeName: "verified", Protocol: "vless", ServerAddress: "10.0.0.1", ServerPort: 443, IsActive: true, Status: "active", VerificationStatus: "verified", NetworkMode: "direct"}
+	pendingNode := &model.Endpoint{Tag: "pending-ep", NodeName: "pending", Protocol: "vless", ServerAddress: "10.0.0.2", ServerPort: 443, IsActive: true, Status: "active", VerificationStatus: "pending", NetworkMode: "direct"}
+	for _, n := range []*model.Endpoint{verifiedNode, pendingNode} {
 		if _, err := db.DB.NewInsert().Model(n).Exec(ctx); err != nil {
 			t.Fatalf("insert node %v", err)
 		}
@@ -232,7 +232,7 @@ func TestProvisionRequiresVerifiedBinding(t *testing.T) {
 	RegisterAgentAdminRoutes(r)
 	ctx := t.Context()
 	// create endpoint pending
-	pendingNode := &model.Node{Tag: "prov-pending", NodeName: "prov-pending", Protocol: "vless", ServerAddress: "10.0.0.10", ServerPort: 443, IsActive: true, Status: "active", VerificationStatus: "pending", NetworkMode: "direct", EndpointCode: func() *string { s := "ep-prov-pending"; return &s }()}
+	pendingNode := &model.Endpoint{Tag: "prov-pending", NodeName: "prov-pending", Protocol: "vless", ServerAddress: "10.0.0.10", ServerPort: 443, IsActive: true, Status: "active", VerificationStatus: "pending", NetworkMode: "direct", EndpointCode: func() *string { s := "ep-prov-pending"; return &s }()}
 	if _, err := db.DB.NewInsert().Model(pendingNode).Exec(ctx); err != nil {
 		t.Fatalf("insert pending %v", err)
 	}

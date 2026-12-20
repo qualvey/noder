@@ -18,14 +18,14 @@ func TestBuildMihomoEndpointProxy_NilCheck(t *testing.T) {
 	if _, err := BuildMihomoEndpointProxy(nil); err == nil {
 		t.Fatal("expected error when endpoint is nil")
 	}
-	if _, err := BuildMihomoEndpointProxy(&model.Endpoint{Node: nil}); err == nil {
+	if _, err := BuildMihomoEndpointProxy(&model.ResolvedNode{Endpoint: nil}); err == nil {
 		t.Fatal("expected error when endpoint node is nil")
 	}
 }
 
 func TestBuildMihomoEndpointProxy_XHTTPRejected(t *testing.T) {
-	ep := &model.Endpoint{
-		Node: &model.Node{
+	ep := &model.ResolvedNode{
+		Endpoint: &model.Endpoint{
 			Tag:           "vless-xhttp",
 			Protocol:      "vless",
 			ServerAddress: "example.com",
@@ -46,9 +46,9 @@ func TestBuildMihomoEndpointProxy_XHTTPRejected(t *testing.T) {
 }
 
 func TestBuildMihomoEndpointProxy_VlessReality(t *testing.T) {
-	ep := &model.Endpoint{
+	ep := &model.ResolvedNode{
 		Tag: "tokyo-vless",
-		Node: &model.Node{
+		Endpoint: &model.Endpoint{
 			Tag:           "node-tag",
 			NodeName:      "Tokyo Node",
 			Protocol:      "vless",
@@ -101,9 +101,9 @@ func TestBuildMihomoEndpointProxy_VlessReality(t *testing.T) {
 
 func TestBuildMihomoEndpointProxy_Tuic(t *testing.T) {
 	pwd := "tuic-secret-pass"
-	ep := &model.Endpoint{
+	ep := &model.ResolvedNode{
 		Tag: "tuic-hk",
-		Node: &model.Node{
+		Endpoint: &model.Endpoint{
 			Tag:               "node-tuic",
 			Protocol:          "tuic",
 			ServerAddress:     "198.51.100.20",
@@ -146,7 +146,7 @@ func TestBuildMihomoEndpointProxy_Tuic(t *testing.T) {
 }
 
 func TestBuildMihomoProxy_UserFallback(t *testing.T) {
-	node := &model.Node{
+	node := &model.Endpoint{
 		Tag:           "fallback-node",
 		Protocol:      "vless",
 		ServerAddress: "198.51.100.30",
@@ -172,12 +172,12 @@ func TestBuildMihomoProxy_UserFallback(t *testing.T) {
 
 func TestGenerateMihomoConfigFromEndpoints_FilteringAndGroups(t *testing.T) {
 	pwd := "pass123"
-	ep1 := &model.Endpoint{
+	ep1 := &model.ResolvedNode{
 		Tag:      "ep-active-1",
 		IsActive: true,
 		UUID:     "uuid-1",
 		Password: &pwd,
-		Node: &model.Node{
+		Endpoint: &model.Endpoint{
 			Tag:           "node-active-1",
 			Protocol:      "vless",
 			ServerAddress: "1.1.1.1",
@@ -187,11 +187,11 @@ func TestGenerateMihomoConfigFromEndpoints_FilteringAndGroups(t *testing.T) {
 			IsActive:      true,
 		},
 	}
-	epInactiveEp := &model.Endpoint{
+	epInactiveEp := &model.ResolvedNode{
 		Tag:      "ep-inactive",
 		IsActive: false,
 		UUID:     "uuid-2",
-		Node: &model.Node{
+		Endpoint: &model.Endpoint{
 			Tag:           "node-2",
 			Protocol:      "vless",
 			ServerAddress: "2.2.2.2",
@@ -201,11 +201,11 @@ func TestGenerateMihomoConfigFromEndpoints_FilteringAndGroups(t *testing.T) {
 			IsActive:      true,
 		},
 	}
-	epInactiveNode := &model.Endpoint{
+	epInactiveNode := &model.ResolvedNode{
 		Tag:      "ep-inactive-node",
 		IsActive: true,
 		UUID:     "uuid-3",
-		Node: &model.Node{
+		Endpoint: &model.Endpoint{
 			Tag:           "node-3",
 			Protocol:      "vless",
 			ServerAddress: "3.3.3.3",
@@ -216,7 +216,7 @@ func TestGenerateMihomoConfigFromEndpoints_FilteringAndGroups(t *testing.T) {
 		},
 	}
 
-	cfg, err := GenerateMihomoConfigFromEndpoints([]*model.Endpoint{ep1, epInactiveEp, epInactiveNode}, &model.User{Token: "test"})
+	cfg, err := GenerateMihomoConfigFromEndpoints([]*model.ResolvedNode{ep1, epInactiveEp, epInactiveNode}, &model.User{Token: "test"})
 	if err != nil {
 		t.Fatalf("GenerateMihomoConfigFromEndpoints failed: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestGenerateMihomoConfigFromEndpoints_FilteringAndGroups(t *testing.T) {
 }
 
 func TestBuildMihomoConfigYAML(t *testing.T) {
-	node := &model.Node{
+	node := &model.Endpoint{
 		Tag:           "yaml-node",
 		Protocol:      "vless",
 		ServerAddress: "1.2.3.4",
@@ -277,7 +277,7 @@ func TestBuildMihomoConfigYAML(t *testing.T) {
 		Token: "yaml-user-token",
 	}
 
-	yamlBytes, err := BuildMihomoConfigYAML([]*model.Node{node}, user)
+	yamlBytes, err := BuildMihomoConfigYAML([]*model.Endpoint{node}, user)
 	if err != nil {
 		t.Fatalf("BuildMihomoConfigYAML failed: %v", err)
 	}

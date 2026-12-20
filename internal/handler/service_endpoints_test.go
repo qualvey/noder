@@ -17,11 +17,11 @@ func TestListServiceEndpoints(t *testing.T) {
 	defer cleanup()
 
 	ctx := t.Context()
-	baselineCount, err := db.DB.NewSelect().Model((*model.Node)(nil)).Count(ctx)
+	baselineCount, err := db.DB.NewSelect().Model((*model.Endpoint)(nil)).Count(ctx)
 	if err != nil {
 		t.Fatalf("count existing endpoints: %v", err)
 	}
-	noBinding := &model.Node{
+	noBinding := &model.Endpoint{
 		Tag:           "tuic-01",
 		NodeName:      "TUIC 高速专线 01",
 		Protocol:      "tuic",
@@ -31,7 +31,7 @@ func TestListServiceEndpoints(t *testing.T) {
 		Status:        "active",
 		SortOrder:     1000000,
 	}
-	bound := &model.Node{
+	bound := &model.Endpoint{
 		Tag:           "vless-02",
 		NodeName:      "VLESS REALITY 专线 02",
 		Protocol:      "vless",
@@ -41,7 +41,7 @@ func TestListServiceEndpoints(t *testing.T) {
 		Status:        "active",
 		SortOrder:     1000001,
 	}
-	inactive := &model.Node{
+	inactive := &model.Endpoint{
 		Tag:           "disabled-03",
 		NodeName:      "Disabled endpoint",
 		Protocol:      "vless",
@@ -51,7 +51,7 @@ func TestListServiceEndpoints(t *testing.T) {
 		Status:        "disabled",
 		SortOrder:     1000002,
 	}
-	for _, node := range []*model.Node{noBinding, bound, inactive} {
+	for _, node := range []*model.Endpoint{noBinding, bound, inactive} {
 		if _, err := db.DB.NewInsert().Model(node).Exec(ctx); err != nil {
 			t.Fatalf("insert endpoint: %v", err)
 		}

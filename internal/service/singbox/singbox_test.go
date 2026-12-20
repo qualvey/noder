@@ -8,7 +8,7 @@ import (
 )
 
 func TestBuildSingboxOutbound(t *testing.T) {
-	node := &model.Node{
+	node := &model.Endpoint{
 		Tag:           "hk-tuic",
 		Protocol:      "tuic",
 		ServerAddress: "1.2.3.4",
@@ -37,7 +37,7 @@ func TestBuildSingboxOutbound(t *testing.T) {
 }
 
 func TestBuildSingboxOutboundDoesNotEmitTCPTransport(t *testing.T) {
-	node := &model.Node{
+	node := &model.Endpoint{
 		Tag:           "vless-tcp",
 		Protocol:      "vless",
 		ServerAddress: "1.2.3.4",
@@ -62,7 +62,7 @@ func TestBuildSingboxOutboundDoesNotEmitTCPTransport(t *testing.T) {
 }
 
 func TestBuildSingboxOutboundDoesNotEmitUnsupportedTransport(t *testing.T) {
-	node := &model.Node{
+	node := &model.Endpoint{
 		Tag:           "vless-invalid-transport",
 		Protocol:      "vless",
 		ServerAddress: "1.2.3.4",
@@ -87,7 +87,7 @@ func TestBuildSingboxOutboundDoesNotEmitUnsupportedTransport(t *testing.T) {
 
 func TestVlessRealityValidation(t *testing.T) {
 	// 缺少 reality 依赖字段测试
-	node := &model.Node{
+	node := &model.Endpoint{
 		Tag:           "vless-bad",
 		Protocol:      "vless",
 		ServerAddress: "1.2.3.4",
@@ -104,7 +104,7 @@ func TestVlessRealityValidation(t *testing.T) {
 }
 
 func TestBuildSingboxEndpointOutbound_MultipleRoutesSameNode(t *testing.T) {
-	node := &model.Node{
+	node := &model.Endpoint{
 		Tag:           "entry-node-default-tag",
 		NodeName:      "HK-Reality-Inbound",
 		Protocol:      "vless",
@@ -119,16 +119,16 @@ func TestBuildSingboxEndpointOutbound_MultipleRoutesSameNode(t *testing.T) {
 		IsActive:      true,
 	}
 
-	epDirect := &model.Endpoint{
-		Node:      node,
+	epDirect := &model.ResolvedNode{
+		Endpoint:      node,
 		Tag:       "🇭🇰 香港 01 - 直连",
 		UUID:      "11111111-1111-1111-1111-111111111111",
 		IsActive:  true,
 		SortOrder: 0,
 	}
 
-	epWarp := &model.Endpoint{
-		Node:      node,
+	epWarp := &model.ResolvedNode{
+		Endpoint:      node,
 		Tag:       "🇺🇸 美国 02 - WARP 出口",
 		UUID:      "22222222-2222-2222-2222-222222222222",
 		IsActive:  true,
@@ -164,7 +164,7 @@ func TestBuildSingboxEndpointOutbound_MultipleRoutesSameNode(t *testing.T) {
 }
 
 func TestGenerateSingboxConfig_EndpointURLTestMembership(t *testing.T) {
-	node1 := &model.Node{
+	node1 := &model.Endpoint{
 		ID: 1, Tag: "node-1", Protocol: "vless", ServerAddress: "one.example.com", ServerPort: 443,
 		Security: "reality", SNI: new("one.example.com"), PublicKey: new("public-key-1"),
 		ShortID: new("0001"), Fingerprint: new("chrome"), IsActive: true,
@@ -177,9 +177,9 @@ func TestGenerateSingboxConfig_EndpointURLTestMembership(t *testing.T) {
 			map[string]any{"type": "urltest", "tag": "urltest", "outbounds": []any{}},
 		},
 	}
-	result, err := GenerateSingboxConfigFromTemplate(cfg, []*model.Endpoint{
-		{NodeID: &node1.ID, Node: node1, Tag: "node-1-default", UUID: "uuid-1", IsActive: true, IsURLTest: &useURLTest},
-		{NodeID: &node1.ID, Node: node1, Tag: "node-1-dns", UUID: "uuid-2", IsActive: true, IsURLTest: &excludeFromURLTest},
+	result, err := GenerateSingboxConfigFromTemplate(cfg, []*model.ResolvedNode{
+		{EndpointID: &node1.ID, Endpoint: node1, Tag: "node-1-default", UUID: "uuid-1", IsActive: true, IsURLTest: &useURLTest},
+		{EndpointID: &node1.ID, Endpoint: node1, Tag: "node-1-dns", UUID: "uuid-2", IsActive: true, IsURLTest: &excludeFromURLTest},
 	}, nil)
 	if err != nil {
 		t.Fatalf("GenerateSingboxConfigFromTemplate failed: %v", err)

@@ -166,17 +166,14 @@ func TestServiceAddUserCredential(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", credW.Code, credW.Body.String())
 	}
 
-	// Verify in DB
-	var ep model.Endpoint
-	err := db.DB.NewSelect().Model(&ep).Where("tag = ?", "HK-Dedicated-01").Scan(t.Context())
+	// Verify canonical credential in DB
+	var cred model.Credential
+	err := db.DB.NewSelect().Model(&cred).Where("display_name = ?", "HK-Dedicated-01").Scan(t.Context())
 	if err != nil {
-		t.Fatalf("endpoint not found in DB: %v", err)
+		t.Fatalf("credential not found in DB: %v", err)
 	}
-	if ep.NodeID != nil {
-		t.Fatalf("expected node_id to be nil (pending binding), got %v", *ep.NodeID)
-	}
-	if ep.Status != "pending_binding" {
-		t.Fatalf("expected status 'pending_binding', got %s", ep.Status)
+	if cred.Status != model.CredentialStatusPendingBinding {
+		t.Fatalf("expected status 'pending_binding', got %s", cred.Status)
 	}
 
 	// 3. Duplicate tag should return 400
@@ -269,7 +266,7 @@ func TestSocks5AntiAffinityAllocationAndGostAuth(t *testing.T) {
 
 	// 1. Create 2 Socks5 mother machines with different IPs in US
 	countryUS := "US"
-	node1 := &model.Node{
+	node1 := &model.Endpoint{
 		Tag:           "US-Socks-01",
 		NodeName:      "US-Socks-01",
 		Protocol:      "socks5",
@@ -278,7 +275,7 @@ func TestSocks5AntiAffinityAllocationAndGostAuth(t *testing.T) {
 		Country:       &countryUS,
 		IsActive:      true,
 	}
-	node2 := &model.Node{
+	node2 := &model.Endpoint{
 		Tag:           "US-Socks-02",
 		NodeName:      "US-Socks-02",
 		Protocol:      "socks5",
@@ -287,7 +284,7 @@ func TestSocks5AntiAffinityAllocationAndGostAuth(t *testing.T) {
 		Country:       &countryUS,
 		IsActive:      true,
 	}
-	if _, err := db.DB.NewInsert().Model(&[]*model.Node{node1, node2}).Exec(t.Context()); err != nil {
+	if _, err := db.DB.NewInsert().Model(&[]*model.Endpoint{node1, node2}).Exec(t.Context()); err != nil {
 		t.Fatalf("failed to insert test mother nodes: %v", err)
 	}
 

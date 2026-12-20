@@ -30,10 +30,10 @@ func InitDB() (*bun.DB, error) {
 		return nil, err
 	}
 	DB.RegisterModel(
-		(*model.UserNodeLink)(nil), (*model.User)(nil), (*model.Node)(nil), (*model.Endpoint)(nil),
+		(*model.User)(nil), (*model.Endpoint)(nil),
 		(*model.Credential)(nil), (*model.AccessGrant)(nil), (*model.AgentNode)(nil),
 		(*model.AgentBootstrapToken)(nil),
-		(*model.EndpointAgentBinding)(nil), (*model.CredentialDeployment)(nil), (*model.LegacyMigrationMap)(nil),
+		(*model.EndpointAgentBinding)(nil), (*model.CredentialDeployment)(nil),
 		(*model.SubscriptionOperation)(nil), (*model.AgentTrafficReport)(nil),
 		(*model.ServiceReleaseLog)(nil), (*model.AgentHealthLog)(nil),
 		(*model.ClientDevice)(nil), (*model.WebhookEvent)(nil), (*model.MallOrder)(nil),
@@ -48,9 +48,6 @@ func InitDB() (*bun.DB, error) {
 
 	if err := SeedDefaultData(ctx); err != nil {
 		return nil, fmt.Errorf("failed to seed data: %w", err)
-	}
-	if err := ProjectLegacyData(ctx); err != nil {
-		return nil, fmt.Errorf("failed to project legacy domain data: %w", err)
 	}
 
 	return DB, nil
@@ -74,23 +71,22 @@ func OpenDB() (*bun.DB, error) {
 	}
 
 	DB.RegisterModel(
-		(*model.UserNodeLink)(nil), (*model.User)(nil), (*model.Node)(nil), (*model.Endpoint)(nil),
+		(*model.User)(nil), (*model.Endpoint)(nil),
 		(*model.Credential)(nil), (*model.AccessGrant)(nil), (*model.AgentNode)(nil),
-		(*model.EndpointAgentBinding)(nil), (*model.CredentialDeployment)(nil), (*model.LegacyMigrationMap)(nil),
+		(*model.EndpointAgentBinding)(nil), (*model.CredentialDeployment)(nil),
 		(*model.SubscriptionOperation)(nil), (*model.AgentTrafficReport)(nil),
 		(*model.ServiceReleaseLog)(nil), (*model.AgentHealthLog)(nil),
 		(*model.ClientDevice)(nil), (*model.WebhookEvent)(nil), (*model.MallOrder)(nil),
 		(*model.ServiceRequestLog)(nil), (*model.RequestLog)(nil), (*model.SingboxRelease)(nil),
+		(*model.XrayRelease)(nil),
 	)
 	return DB, nil
 }
 
 func CreateDBAndTables(ctx context.Context) error {
 	models := []any{
-		(*model.UserNodeLink)(nil),
-		(*model.Node)(nil),
-		(*model.User)(nil),
 		(*model.Endpoint)(nil),
+		(*model.User)(nil),
 		(*model.DistFile)(nil),
 		(*model.UserDownloadLog)(nil),
 		(*model.Template)(nil),
@@ -103,7 +99,6 @@ func CreateDBAndTables(ctx context.Context) error {
 		(*model.AgentBootstrapToken)(nil),
 		(*model.EndpointAgentBinding)(nil),
 		(*model.CredentialDeployment)(nil),
-		(*model.LegacyMigrationMap)(nil),
 		(*model.SubscriptionOperation)(nil),
 		(*model.AgentTrafficReport)(nil),
 		(*model.ServiceReleaseLog)(nil),
@@ -131,12 +126,6 @@ func CreateDBAndTables(ctx context.Context) error {
 	if _, err := DB.NewCreateIndex().Model((*model.UserDownloadLog)(nil)).IfNotExists().Index("user_download_log_user_time_idx").Column("user_id", "downloaded_at").Exec(ctx); err != nil {
 		return err
 	}
-	if _, err := DB.NewCreateIndex().Model((*model.Endpoint)(nil)).IfNotExists().Index("endpoint_user_id_idx").Column("user_id").Exec(ctx); err != nil {
-		return err
-	}
-	if _, err := DB.NewCreateIndex().Model((*model.Endpoint)(nil)).IfNotExists().Index("endpoint_node_id_idx").Column("node_id").Exec(ctx); err != nil {
-		return err
-	}
 	if _, err := DB.NewCreateIndex().Model((*model.Credential)(nil)).IfNotExists().Index("credential_user_id_idx").Column("user_id").Exec(ctx); err != nil {
 		return err
 	}
@@ -146,50 +135,34 @@ func CreateDBAndTables(ctx context.Context) error {
 	if _, err := DB.NewCreateIndex().Model((*model.AccessGrant)(nil)).IfNotExists().Index("access_grant_credential_idx").Column("credential_id").Exec(ctx); err != nil {
 		return err
 	}
-	// D10（权益粒度 = 订单项）：同用户同 endpoint 可有多条 grant（不同出口/多份订阅），
-	// 旧唯一索引 user+endpoint 已弃用（scripts/migrate_d10.sh 负责存量库 DROP）。
-	// 这里也主动 DROP，保证存量库即使未跑脚本也能自愈。
 	_, _ = DB.ExecContext(ctx, "DROP INDEX IF EXISTS access_grant_user_endpoint_idx")
-	// 唯一性按订单约束：external_ref（Mall 的 order_item_id）唯一——防重复交付 + 幂等。
-	// 注意：credential_id 不做全局唯一。legacy 投影里多个 grant 共享同一 credential
-	// （同 UUID 渲染到多个节点）是合法状态；D10 新权益由 activate 语义保证每次新建凭证。
-	// 存量库 CREATE TABLE IF NOT EXISTS 不会补列。必须先 ADD COLUMN 再建唯一索引：
-	// 列不存在时，SQLite 会把双引号标识符 "external_ref" 当成字符串常量，
-	// 唯一索引就建在同一个字面量上，多行即报 UNIQUE constraint failed。
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN external_ref VARCHAR")
 	if _, err := DB.NewCreateIndex().Model((*model.AccessGrant)(nil)).IfNotExists().Index("access_grant_external_ref_idx").Unique().Column("external_ref").Exec(ctx); err != nil {
 		return err
 	}
-
-	// 存量数据平滑迁移：将 usernodelink 转为 endpoint. Keep this SQL
-	// portable because the same compatibility schema is used by SQLite and
-	// PostgreSQL during the one-time import.
-	_, _ = DB.ExecContext(ctx, `
-		INSERT INTO endpoint (user_id, node_id, tag, uuid, password, is_active, sort_order)
-		SELECT l.user_id, l.node_id,
-		       COALESCE(NULLIF(n.tag, ''), n.node_name, 'Node-' || n.id),
-		       COALESCE(NULLIF(u.uuid, ''), NULLIF(u.token, ''), 'legacy-' || CAST(u.id AS TEXT)),
-		       u.password,
-		       TRUE,
-		       0
-		FROM usernodelink l
-		JOIN "user" u ON l.user_id = u.id
-		JOIN node n ON l.node_id = n.id
-		WHERE NOT EXISTS (
-			SELECT 1 FROM endpoint e WHERE e.user_id = l.user_id AND e.node_id = l.node_id
-		)
-	`)
-
-	// 兼容旧库迁移 (ALTER TABLE)
-	nodeCols := []string{"public_key", "short_id", "fingerprint", "flow", "remark", "tag", "congestion_control", "sort_order", "country", "status", "config", "inbound_tag"}
-	for _, col := range nodeCols {
-		_, _ = DB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE node ADD COLUMN %s VARCHAR", col))
+	// 核心唯一性不变量：同一 (endpoint_id, credential_id) 不允许存在多条有效 AccessGrant。
+	// pending_procurement 占位单 (endpoint_id = 0) 不受限制。
+	if _, err := DB.ExecContext(ctx, `
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_access_grants_active_ep_cred
+		ON access_grants (endpoint_id, credential_id)
+		WHERE endpoint_id > 0 AND status IN ('pending', 'active')
+	`); err != nil {
+		return err
 	}
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET tag = node_name WHERE tag IS NULL OR tag = ''")
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET inbound_tag = tag WHERE inbound_tag IS NULL OR inbound_tag = ''")
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET transport_type = NULL, path = NULL WHERE protocol = 'tuic'")
 
-	userCols := []string{"remark", "config_override", "node_order", "template_branch_id", "external_id", "independent_node_ids", "status", "password_hash"}
+	// 兼容旧库迁移：若仍存在 node 表则重命名为 endpoints
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE node RENAME TO endpoints")
+
+	// 兼容旧库迁移 (ALTER TABLE endpoints)
+	epCols := []string{"public_key", "short_id", "fingerprint", "flow", "remark", "tag", "congestion_control", "sort_order", "country", "status", "config", "inbound_tag"}
+	for _, col := range epCols {
+		_, _ = DB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE endpoints ADD COLUMN %s VARCHAR", col))
+	}
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET tag = node_name WHERE tag IS NULL OR tag = ''")
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET inbound_tag = tag WHERE inbound_tag IS NULL OR inbound_tag = ''")
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET transport_type = NULL, path = NULL WHERE protocol = 'tuic'")
+
+	userCols := []string{"remark", "config_override", "template_branch_id", "external_id", "status", "password_hash"}
 	for _, col := range userCols {
 		_, _ = DB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE \"user\" ADD COLUMN %s VARCHAR", col))
 	}
@@ -197,26 +170,6 @@ func CreateDBAndTables(ctx context.Context) error {
 	if _, err := DB.NewCreateIndex().Model((*model.User)(nil)).IfNotExists().Index("user_external_id_idx").Column("external_id").Exec(ctx); err != nil {
 		return err
 	}
-
-	endpointCols := []string{"username", "status", "country", "is_urltest"}
-	for _, col := range endpointCols {
-		_, _ = DB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE endpoint ADD COLUMN %s VARCHAR", col))
-	}
-	_, _ = DB.ExecContext(ctx, "UPDATE endpoint SET status = 'active' WHERE status IS NULL OR status = ''")
-	// Migrate the former node-level urltest exclusion to endpoint-level flags.
-	_, _ = DB.ExecContext(ctx, "UPDATE endpoint SET is_urltest = TRUE WHERE is_urltest IS NULL")
-	_, _ = DB.ExecContext(ctx, `
-		UPDATE endpoint
-		SET is_urltest = FALSE
-		WHERE node_id IS NOT NULL
-		  AND EXISTS (
-			SELECT 1 FROM "user" u
-			WHERE u.id = endpoint.user_id
-			  AND (',' || replace(replace(replace(COALESCE(u.independent_node_ids, ''), '[', ''), ']', ''), ' ', '') || ',')
-			      LIKE '%,' || CAST(endpoint.node_id AS TEXT) || ',%'
-		  )
-	`)
-	_, _ = DB.ExecContext(ctx, "UPDATE \"user\" SET independent_node_ids = NULL WHERE independent_node_ids IS NOT NULL")
 
 	// D10 Mall delivery: subscription fields on access_grants.
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE access_grants ADD COLUMN format VARCHAR")
@@ -275,24 +228,13 @@ func CreateDBAndTables(ctx context.Context) error {
 		return err
 	}
 
-	// 清理历史上节点删除失败后遗留的端点和用户-节点关联。
-	_, _ = DB.ExecContext(ctx, `
-		DELETE FROM endpoint
-		WHERE node_id IS NOT NULL
-		  AND NOT EXISTS (SELECT 1 FROM node WHERE node.id = endpoint.node_id)
-	`)
-	_, _ = DB.ExecContext(ctx, `
-		DELETE FROM usernodelink
-		WHERE NOT EXISTS (SELECT 1 FROM node WHERE node.id = usernodelink.node_id)
-	`)
-
 	fileCols := []string{"source_url", "cached_at", "download_name"}
 	for _, col := range fileCols {
 		_, _ = DB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE distfile ADD COLUMN %s VARCHAR", col))
 	}
 
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN is_agentless BOOLEAN NOT NULL DEFAULT false")
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET is_agentless = false WHERE is_agentless IS NULL")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoints ADD COLUMN is_agentless BOOLEAN NOT NULL DEFAULT false")
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET is_agentless = false WHERE is_agentless IS NULL")
 
 	if _, err := DB.NewCreateIndex().Model((*model.ServiceReleaseLog)(nil)).IfNotExists().Index("service_release_logs_sub_time_idx").Column("subscription_id", "created_at").Exec(ctx); err != nil {
 		return err
@@ -321,9 +263,9 @@ func CreateDBAndTables(ctx context.Context) error {
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE request_logs ADD COLUMN response_body TEXT")
 
 	// v3.0 端点业务编码：历史行回填 ep-<id>，新建行由管理 API 自动生成。
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN endpoint_code VARCHAR")
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET endpoint_code = 'ep-' || CAST(id AS VARCHAR) WHERE endpoint_code IS NULL OR endpoint_code = ''")
-	if _, err := DB.NewCreateIndex().Model((*model.Node)(nil)).IfNotExists().Index("node_endpoint_code_idx").Unique().Column("endpoint_code").Exec(ctx); err != nil {
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoints ADD COLUMN endpoint_code VARCHAR")
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET endpoint_code = 'ep-' || CAST(id AS VARCHAR) WHERE endpoint_code IS NULL OR endpoint_code = ''")
+	if _, err := DB.NewCreateIndex().Model((*model.Endpoint)(nil)).IfNotExists().Index("endpoints_endpoint_code_idx").Unique().Column("endpoint_code").Exec(ctx); err != nil {
 		return err
 	}
 
@@ -351,15 +293,15 @@ func CreateDBAndTables(ctx context.Context) error {
 	_, _ = DB.ExecContext(ctx, "UPDATE access_grants SET status = 'revoked' WHERE status IN ('disabled','activation_failed')")
 
 	// Endpoint-Agent 绑定验证（2026-12-02）：区分 advertised 与 listen，意图标→验证后置
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN network_mode VARCHAR NOT NULL DEFAULT 'direct'")
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN advertised_address VARCHAR")
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN advertised_port INTEGER")
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN listen_address VARCHAR")
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN listen_port INTEGER")
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN verification_status VARCHAR NOT NULL DEFAULT 'verified'")
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node ADD COLUMN last_verified_at TIMESTAMP")
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET network_mode='direct' WHERE network_mode IS NULL OR network_mode=''")
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET verification_status='verified' WHERE verification_status IS NULL OR verification_status=''")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoints ADD COLUMN network_mode VARCHAR NOT NULL DEFAULT 'direct'")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoints ADD COLUMN advertised_address VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoints ADD COLUMN advertised_port INTEGER")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoints ADD COLUMN listen_address VARCHAR")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoints ADD COLUMN listen_port INTEGER")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoints ADD COLUMN verification_status VARCHAR NOT NULL DEFAULT 'verified'")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoints ADD COLUMN last_verified_at TIMESTAMP")
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET network_mode='direct' WHERE network_mode IS NULL OR network_mode=''")
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET verification_status='verified' WHERE verification_status IS NULL OR verification_status=''")
 	// agentless endpoints remain verified; pending intended only for newly created non-agentless via hardened path
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN verification_status VARCHAR NOT NULL DEFAULT 'active'")
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN claim_token_hash VARCHAR")
@@ -368,16 +310,15 @@ func CreateDBAndTables(ctx context.Context) error {
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN verified_by VARCHAR")
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE endpoint_agent_bindings ADD COLUMN last_verify_error TEXT")
 	_, _ = DB.ExecContext(ctx, "UPDATE endpoint_agent_bindings SET verification_status='active' WHERE verification_status IS NULL OR verification_status=''")
-	// legacy migration: mark existing active bindings as legacy, and corresponding nodes as legacy for observability
-	// legacy is considered verified for delivery (backward compat) but surfaces in UI as needing re-verification
 	_, _ = DB.ExecContext(ctx, "UPDATE endpoint_agent_bindings SET verification_status='legacy' WHERE verification_status='active' AND status='active' AND verified_at IS NULL AND claim_token_hash IS NULL")
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET verification_status='legacy' WHERE verification_status='verified' AND is_agentless = false AND id IN (SELECT endpoint_id FROM endpoint_agent_bindings WHERE verification_status='legacy')")
-	// handle SQLite boolean 0/1 vs false
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET verification_status='legacy' WHERE verification_status='verified' AND (is_agentless = 0) AND id IN (SELECT endpoint_id FROM endpoint_agent_bindings WHERE verification_status='legacy')")
-	// background bulk verification: legacy bindings with recent heartbeat ready auto-promote to verified
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET verification_status='legacy' WHERE verification_status='verified' AND is_agentless = false AND id IN (SELECT endpoint_id FROM endpoint_agent_bindings WHERE verification_status='legacy')")
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET verification_status='legacy' WHERE verification_status='verified' AND (is_agentless = 0) AND id IN (SELECT endpoint_id FROM endpoint_agent_bindings WHERE verification_status='legacy')")
 	verifyLegacyBindings(ctx)
-	// expiry: legacy bindings older than 7 days without heartbeat downgrade to pending (configurable, keep pending for manual verify)
-	// we keep legacy effective but log warning for ops; no auto-downgrade yet to avoid breaking prod without explicit flag
+
+	// 清理已废弃的 legacy 表（如存量库中仍存在）
+	_, _ = DB.ExecContext(ctx, "DROP TABLE IF EXISTS usernodelink")
+	_, _ = DB.ExecContext(ctx, "DROP TABLE IF EXISTS legacy_migration_map")
+	_, _ = DB.ExecContext(ctx, "DROP TABLE IF EXISTS endpoint")
 
 	return nil
 }
@@ -445,13 +386,13 @@ func SeedDefaultData(ctx context.Context) error {
 	// 确保默认模板存在
 	seedTemplates(ctx)
 
-	// 检查是否有节点
-	count, _ := DB.NewSelect().Model((*model.Node)(nil)).Count(ctx)
+	// 检查是否有入口机端点
+	count, _ := DB.NewSelect().Model((*model.Endpoint)(nil)).Count(ctx)
 	if count > 0 {
 		return nil
 	}
 
-	tuicNode := &model.Node{
+	tuicEp := &model.Endpoint{
 		NodeName:          "TUIC 高速专线 01",
 		Tag:               "tuic-01",
 		Protocol:          "tuic",
@@ -460,10 +401,11 @@ func SeedDefaultData(ctx context.Context) error {
 		Security:          "tls",
 		SNI:               new("tuic.example.com"),
 		CongestionControl: new("bbr"),
+		Status:            "active",
 		IsActive:          true,
 	}
 
-	vlessNode := &model.Node{
+	vlessEp := &model.Endpoint{
 		NodeName:      "VLESS REALITY 专线 02",
 		Tag:           "vless-02",
 		Protocol:      "vless",
@@ -475,10 +417,11 @@ func SeedDefaultData(ctx context.Context) error {
 		ShortID:       new("1a91"),
 		Fingerprint:   new("chrome"),
 		Flow:          new("xtls-rprx-vision"),
+		Status:        "active",
 		IsActive:      true,
 	}
 
-	anytlsNode := &model.Node{
+	anytlsEp := &model.Endpoint{
 		NodeName:      "AnyTLS 极速专线 03",
 		Tag:           "anytls-03",
 		Protocol:      "anytls",
@@ -486,40 +429,49 @@ func SeedDefaultData(ctx context.Context) error {
 		ServerPort:    8443,
 		Security:      "tls",
 		SNI:           new("anytls.example.com"),
+		Status:        "active",
 		IsActive:      true,
 	}
 
-	if _, err := DB.NewInsert().Model(&[]*model.Node{tuicNode, vlessNode, anytlsNode}).Exec(ctx); err != nil {
+	if _, err := DB.NewInsert().Model(&[]*model.Endpoint{tuicEp, vlessEp, anytlsEp}).Exec(ctx); err != nil {
 		return err
 	}
 	// v3.0：种子节点同样回填端点业务编码。
-	_, _ = DB.ExecContext(ctx, "UPDATE node SET endpoint_code = 'ep-' || CAST(id AS VARCHAR) WHERE endpoint_code IS NULL OR endpoint_code = ''")
+	_, _ = DB.ExecContext(ctx, "UPDATE endpoints SET endpoint_code = 'ep-' || CAST(id AS VARCHAR) WHERE endpoint_code IS NULL OR endpoint_code = ''")
 
 	testUser := &model.User{
 		Name:     "张三",
 		Token:    "my-secret-token",
-		UUID:     new(uuid.New().String()),
-		Password: new(randomHex(4)),
 		IsActive: true,
+		Status:   "active",
 	}
 	if _, err := DB.NewInsert().Model(testUser).Exec(ctx); err != nil {
 		return err
 	}
 
-	// 关联用户与节点
-	links := []*model.UserNodeLink{
-		{UserID: testUser.ID, NodeID: tuicNode.ID},
-		{UserID: testUser.ID, NodeID: vlessNode.ID},
-		{UserID: testUser.ID, NodeID: anytlsNode.ID},
+	defaultUUID := uuid.New().String()
+	defaultPassword := randomHex(4)
+	seedCred := &model.Credential{
+		ID:                 uuid.NewString(),
+		UserID:             testUser.ID,
+		Scheme:             "generic",
+		DisplayName:        new("默认凭证"),
+		UUIDValue:          &defaultUUID,
+		PasswordCiphertext: &defaultPassword,
+		SecretConfig:       "{}",
+		Status:             model.CredentialStatusActive,
+		IsDefault:          true,
 	}
-	_, _ = DB.NewInsert().Model(&links).Exec(ctx)
+	if _, err := DB.NewInsert().Model(seedCred).Exec(ctx); err != nil {
+		return err
+	}
 
-	endpoints := []*model.Endpoint{
-		{UserID: testUser.ID, NodeID: &tuicNode.ID, Tag: tuicNode.Tag, UUID: *testUser.UUID, Password: testUser.Password, Status: "active", IsActive: true, SortOrder: 0},
-		{UserID: testUser.ID, NodeID: &vlessNode.ID, Tag: vlessNode.Tag, UUID: *testUser.UUID, Password: testUser.Password, Status: "active", IsActive: true, SortOrder: 1},
-		{UserID: testUser.ID, NodeID: &anytlsNode.ID, Tag: anytlsNode.Tag, UUID: *testUser.UUID, Password: testUser.Password, Status: "active", IsActive: true, SortOrder: 2},
+	grants := []*model.AccessGrant{
+		{ID: uuid.NewString(), UserID: testUser.ID, EndpointID: tuicEp.ID, CredentialID: seedCred.ID, DisplayName: new(tuicEp.Tag), Status: model.AccessGrantStatusActive, IsURLTest: true, SortOrder: 0, OverrideConfig: "{}"},
+		{ID: uuid.NewString(), UserID: testUser.ID, EndpointID: vlessEp.ID, CredentialID: seedCred.ID, DisplayName: new(vlessEp.Tag), Status: model.AccessGrantStatusActive, IsURLTest: true, SortOrder: 1, OverrideConfig: "{}"},
+		{ID: uuid.NewString(), UserID: testUser.ID, EndpointID: anytlsEp.ID, CredentialID: seedCred.ID, DisplayName: new(anytlsEp.Tag), Status: model.AccessGrantStatusActive, IsURLTest: true, SortOrder: 2, OverrideConfig: "{}"},
 	}
-	_, _ = DB.NewInsert().Model(&endpoints).Exec(ctx)
+	_, _ = DB.NewInsert().Model(&grants).Exec(ctx)
 
 	// 默认模板
 	seedTemplates(ctx)

@@ -43,7 +43,7 @@ func isAgentOnlineForEndpoint(ctx context.Context, endpointID int64) bool {
 	// 同时要求绑定已验证、endpoint 已验证（agentless 除外）。
 	cutoff := time.Now().UTC().Add(-90 * time.Second)
 	// endpoint verification gate
-	var ep model.Node
+	var ep model.Endpoint
 	if err := db.DB.NewSelect().Model(&ep).Where("id = ?", endpointID).Scan(ctx); err == nil {
 		if !isEndpointVerified(&ep) {
 			return false

@@ -26,7 +26,7 @@ func TestContractMatrix(t *testing.T) {
 	ctx := context.Background()
 
 	// 端点：复用种子默认节点 ep-1（默认编码形态）+ 新建语义编码节点。
-	var seedEp1 model.Node
+	var seedEp1 model.Endpoint
 	if err := db.DB.NewSelect().Model(&seedEp1).Where("endpoint_code = ?", "ep-1").Scan(ctx); err != nil {
 		t.Fatalf("seed ep-1 missing: %v", err)
 	}

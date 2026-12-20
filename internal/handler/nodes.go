@@ -112,7 +112,7 @@ func CreateNode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body["endpoint_code"] = code
-		exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("endpoint_code = ?", code).Exists(r.Context())
+		exists, _ := db.DB.NewSelect().Model((*model.Endpoint)(nil)).Where("endpoint_code = ?", code).Exists(r.Context())
 		if exists {
 			RespondError(w, http.StatusBadRequest, fmt.Sprintf("endpoint_code '%s' 已被使用", code))
 			return
@@ -120,7 +120,7 @@ func CreateNode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nodeData, _ := json.Marshal(body)
-	var node model.Node
+	var node model.Endpoint
 	_ = json.Unmarshal(nodeData, &node)
 
 	if _, err := db.DB.NewInsert().Model(&node).Exec(r.Context()); err != nil {
@@ -130,7 +130,7 @@ func CreateNode(w http.ResponseWriter, r *http.Request) {
 
 	if node.EndpointCode == nil || strings.TrimSpace(*node.EndpointCode) == "" {
 		gen := fmt.Sprintf("ep-%d", node.ID)
-		_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).Set("endpoint_code = ?", gen).Where("id = ?", node.ID).Exec(r.Context())
+		_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).Set("endpoint_code = ?", gen).Where("id = ?", node.ID).Exec(r.Context())
 		node.EndpointCode = &gen
 	}
 
@@ -138,7 +138,7 @@ func CreateNode(w http.ResponseWriter, r *http.Request) {
 }
 
 func ListNodes(w http.ResponseWriter, r *http.Request) {
-	var nodes []*model.Node
+	var nodes []*model.Endpoint
 	err := db.DB.NewSelect().
 		Model(&nodes).
 		OrderExpr("sort_order ASC, id ASC").
@@ -148,7 +148,7 @@ func ListNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if nodes == nil {
-		nodes = []*model.Node{}
+		nodes = []*model.Endpoint{}
 	}
 	RespondJSON(w, http.StatusOK, nodes)
 }
@@ -161,7 +161,7 @@ func GetNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var node model.Node
+	var node model.Endpoint
 	err = db.DB.NewSelect().Model(&node).Where("id = ?", id).Scan(r.Context())
 	if err != nil {
 		RespondError(w, http.StatusNotFound, "Node not found")
@@ -179,7 +179,7 @@ func UpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var existing model.Node
+	var existing model.Endpoint
 	if err := db.DB.NewSelect().Model(&existing).Where("id = ?", id).Scan(r.Context()); err != nil {
 		RespondError(w, http.StatusNotFound, "Node not found")
 		return
@@ -244,7 +244,7 @@ func UpdateNode(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			merged["endpoint_code"] = code
-			exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("endpoint_code = ? AND id != ?", code, id).Exists(r.Context())
+			exists, _ := db.DB.NewSelect().Model((*model.Endpoint)(nil)).Where("endpoint_code = ? AND id != ?", code, id).Exists(r.Context())
 			if exists {
 				RespondError(w, http.StatusBadRequest, fmt.Sprintf("endpoint_code '%s' 已被使用", code))
 				return
@@ -289,19 +289,21 @@ func DeleteNode(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Delete dependent records before the node. This ordering is required when
-	// SQLite foreign-key enforcement is enabled, and keeps user endpoints from
-	// becoming visible orphan records.
-	if _, err := tx.NewDelete().Model((*model.Endpoint)(nil)).Where("node_id = ?", id).Exec(r.Context()); err != nil {
+	// Delete dependent control-plane and grant records before the endpoint.
+	if _, err := tx.NewDelete().Model((*model.AccessGrant)(nil)).Where("endpoint_id = ?", id).Exec(r.Context()); err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if _, err := tx.NewDelete().Model((*model.UserNodeLink)(nil)).Where("node_id = ?", id).Exec(r.Context()); err != nil {
+	if _, err := tx.NewDelete().Model((*model.EndpointAgentBinding)(nil)).Where("endpoint_id = ?", id).Exec(r.Context()); err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := tx.NewDelete().Model((*model.CredentialDeployment)(nil)).Where("endpoint_id = ?", id).Exec(r.Context()); err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	res, err := tx.NewDelete().Model((*model.Node)(nil)).Where("id = ?", id).Exec(r.Context())
+	res, err := tx.NewDelete().Model((*model.Endpoint)(nil)).Where("id = ?", id).Exec(r.Context())
 	if err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return

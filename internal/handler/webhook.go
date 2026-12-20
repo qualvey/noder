@@ -170,7 +170,7 @@ func ensureGrantSubToken(ctx context.Context, grant *model.AccessGrant) string {
 // buildDeliveredData 组装 subscription.delivered 的 data 段。
 // v3.1 契约：token 为按订阅凭证（sub_tok_*），subUrl 为 path 形态 /sub/<token>；
 // 同时保留 userToken/subUrlLegacy 供存量 Mall 兼容。
-func buildDeliveredData(r *http.Request, grant *model.AccessGrant, user *model.User, node *model.Node) map[string]any {
+func buildDeliveredData(r *http.Request, grant *model.AccessGrant, user *model.User, node *model.Endpoint) map[string]any {
 	baseURL := getBaseURL(r)
 	subToken := grantSubToken(grant)
 	if subToken == "" {
@@ -228,10 +228,10 @@ func buildDeliveredData(r *http.Request, grant *model.AccessGrant, user *model.U
 }
 
 // loadGrantParties 加载 grant 关联的 user 与 node（webhook payload 用）。
-func loadGrantParties(ctx context.Context, grant *model.AccessGrant) (*model.User, *model.Node) {
+func loadGrantParties(ctx context.Context, grant *model.AccessGrant) (*model.User, *model.Endpoint) {
 	var user model.User
 	_ = db.DB.NewSelect().Model(&user).Where("id = ?", grant.UserID).Scan(ctx)
-	var node model.Node
+	var node model.Endpoint
 	_ = db.DB.NewSelect().Model(&node).Where("id = ?", grant.EndpointID).Scan(ctx)
 	return &user, &node
 }
@@ -267,7 +267,7 @@ func deliverGrant(ctx context.Context, r *http.Request, grant *model.AccessGrant
 			"credential_id", grant.CredentialID, "error", err)
 	}
 	// socks 直连 / 免 Agent 节点无需下发部署。
-	var ep model.Node
+	var ep model.Endpoint
 	needDeploy := false
 	if err := db.DB.NewSelect().Model(&ep).Where("id = ?", grant.EndpointID).Scan(ctx); err == nil {
 		isSocks := grant.Format != nil && *grant.Format == "socks"

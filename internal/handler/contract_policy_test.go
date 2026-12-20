@@ -14,14 +14,14 @@ import (
 )
 
 // validAgentlessVless seeding: 与种子 vless-02 同等齐备的 reality 参数，保证可渲染。
-func seedValidAgentlessVless(t *testing.T, tag, code string) *model.Node {
+func seedValidAgentlessVless(t *testing.T, tag, code string) *model.Endpoint {
 	t.Helper()
 	sni := "www.example.com"
 	pk := "PUBLIC_KEY_0123456789abcdef0123456789ab"
 	sid := "abcd1234"
 	fp := "chrome"
 	fl := "xtls-rprx-vision"
-	n := &model.Node{
+	n := &model.Endpoint{
 		Tag: tag, NodeName: tag, Protocol: "vless",
 		ServerAddress: "198.51.100.10", ServerPort: 443,
 		Security: "reality", SNI: &sni,
@@ -75,11 +75,11 @@ func TestSingleGrantSubIsolation(t *testing.T) {
 
 	// 层断言：各 token 只解析出自己的单个出参。
 	uA, epsA, err := subscriptionEndpoints(ctx, tokA)
-	if err != nil || len(epsA) != 1 || epsA[0].NodeID == nil || *epsA[0].NodeID != a.ID {
+	if err != nil || len(epsA) != 1 || epsA[0].EndpointID == nil || *epsA[0].EndpointID != a.ID {
 		t.Fatalf("tokA endpoints=%v err=%v", epsA, err)
 	}
 	_, epsB, err := subscriptionEndpoints(ctx, tokB)
-	if err != nil || len(epsB) != 1 || epsB[0].NodeID == nil || *epsB[0].NodeID != b.ID {
+	if err != nil || len(epsB) != 1 || epsB[0].EndpointID == nil || *epsB[0].EndpointID != b.ID {
 		t.Fatalf("tokB endpoints=%v err=%v", epsB, err)
 	}
 	_ = uA

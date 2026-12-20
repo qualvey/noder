@@ -171,8 +171,8 @@ func AddUserServiceCredential(w http.ResponseWriter, r *http.Request) {
 	// canonical row, otherwise a rejected compatibility stub would leave an
 	// orphan Credential.
 	tagExists, _ := db.DB.NewSelect().
-		Model((*model.Endpoint)(nil)).
-		Where("user_id = ? AND tag = ?", user.ID, nodeTag).
+		Model((*model.Credential)(nil)).
+		Where("user_id = ? AND display_name = ?", user.ID, nodeTag).
 		Exists(r.Context())
 	if tagExists {
 		RespondServiceError(w, http.StatusBadRequest, fmt.Sprintf("添加凭证失败：该用户已存在同名节点凭证 '%s'", nodeTag))
@@ -218,25 +218,7 @@ func AddUserServiceCredential(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	count, _ := db.DB.NewSelect().Model((*model.Endpoint)(nil)).Where("user_id = ?", user.ID).Count(r.Context())
-
-	ep := &model.Endpoint{
-		UserID:    user.ID,
-		NodeID:    nil, // 待绑定物理机
-		Tag:       nodeTag,
-		UUID:      credUUID,
-		Password:  req.Password,
-		Status:    "pending_binding",
-		IsActive:  true,
-		SortOrder: count,
-		Remark:    req.Remark,
-	}
-
-	if _, err := db.DB.NewInsert().Model(ep).Exec(r.Context()); err != nil {
-		RespondServiceError(w, http.StatusInternalServerError, fmt.Sprintf("添加凭证失败：%v", err))
-		return
-	}
-
+	// Credential 已在上方写入或更新（pending_binding）。不再写旧 endpoint 表。
 	RespondServiceSuccess(w, nil)
 }
 
@@ -296,7 +278,7 @@ func RenderConfigStateless(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var endpoints []*model.Endpoint
+	var endpoints []*model.ResolvedNode
 	for i, nr := range req.Nodes {
 		proto := strings.ToLower(strings.TrimSpace(nr.Protocol))
 		if proto == "" {
@@ -311,7 +293,7 @@ func RenderConfigStateless(w http.ResponseWriter, r *http.Request) {
 				sec = "reality"
 			}
 		}
-		n := &model.Node{
+		n := &model.Endpoint{
 			Tag:               nr.Tag,
 			NodeName:          nr.Tag,
 			Protocol:          proto,
@@ -328,8 +310,8 @@ func RenderConfigStateless(w http.ResponseWriter, r *http.Request) {
 			Path:              nr.Path,
 			IsActive:          true,
 		}
-		ep := &model.Endpoint{
-			Node:      n,
+		ep := &model.ResolvedNode{
+			Endpoint:  n,
 			Tag:       nr.Tag,
 			UUID:      nr.UUID,
 			Password:  nr.Password,

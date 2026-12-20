@@ -48,7 +48,7 @@ func TestWebhookSignedDelivery(t *testing.T) {
 
 	node := seedV3Node(t, "WH-Node-01", "ep-wh-01", "vless")
 	// 免 Agent 节点：provision 当场交付并入队 delivered
-	_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).Set("is_agentless = ?", true).Where("id = ?", node.ID).Exec(ctx)
+	_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).Set("is_agentless = ?", true).Where("id = ?", node.ID).Exec(ctx)
 	w := doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-wh-001", "ep-wh-01"))
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("provision %d %s", w.Code, w.Body.String())

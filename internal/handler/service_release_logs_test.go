@@ -38,7 +38,7 @@ func TestListServiceReleaseLogs_PaginationAndFilters(t *testing.T) {
 	defer cleanup()
 
 	// Seed a node and subscription to generate real release logs via release flow
-	node := &model.Node{Tag: "vless-01", NodeName: "VLESS 01", Protocol: "vless", ServerAddress: "1.1.1.1", ServerPort: 443, IsActive: true, Status: "active"}
+	node := &model.Endpoint{Tag: "vless-01", NodeName: "VLESS 01", Protocol: "vless", ServerAddress: "1.1.1.1", ServerPort: 443, IsActive: true, Status: "active"}
 	if _, err := db.DB.NewInsert().Model(node).Exec(t.Context()); err != nil {
 		t.Fatalf("insert node %v", err)
 	}

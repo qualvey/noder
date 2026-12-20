@@ -275,7 +275,7 @@ func TestAssign_AwaitingDispatch_BindStaticAgentless_InstantDelivered(t *testing
 
 	// 2. 创建一个免 Agent 静态节点 (IsAgentless=true)
 	staticNode := seedV3Node(t, "STATIC-02", "ep-static-02", "vless")
-	_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+	_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).
 		Set("is_agentless = true").
 		Where("id = ?", staticNode.ID).Exec(ctx)
 

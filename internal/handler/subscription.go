@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/uptrace/bun"
 	"noder/internal/contract"
 	"noder/internal/db"
 	"noder/internal/model"
@@ -97,7 +96,7 @@ func ensureTuicCredentialPassword(ctx context.Context, grant *model.AccessGrant)
 
 // singleGrantEndpoint 将单份授权投影为订阅出参（与 GetActiveDomainEndpoints 单条语义一致）。
 // revoked/expired/超量/凭证不可用返回对应闸门错误；socks5 无 sing-box 出参返回 404。
-func singleGrantEndpoint(grant *model.AccessGrant) (*model.Endpoint, error) {
+func singleGrantEndpoint(grant *model.AccessGrant) (*model.ResolvedNode, error) {
 	if grant == nil {
 		return nil, &contract.APIError{StatusCode: http.StatusUnauthorized, Detail: "Invalid or inactive user token"}
 	}
@@ -133,26 +132,29 @@ func singleGrantEndpoint(grant *model.AccessGrant) (*model.Endpoint, error) {
 		tag = *grant.TagOverride
 	}
 	urlTest := grant.IsURLTest
-	return &model.Endpoint{
-		ID:        grant.EndpointID,
-		UserID:    grant.UserID,
-		NodeID:    &grant.EndpointID,
-		Node:      ep,
-		Tag:       tag,
-		UUID:      uuidValue,
-		Username:  grant.Credential.Username,
-		Password:  grant.Credential.EffectivePassword(),
-		Status:    model.AccessGrantStatusActive,
-		IsActive:  true,
-		IsURLTest: &urlTest,
-		SortOrder: grant.SortOrder,
-		Remark:    grant.Remark,
+	epID := grant.EndpointID
+	return &model.ResolvedNode{
+		ID:         grant.EndpointID,
+		GrantID:    grant.ID,
+		UserID:     grant.UserID,
+		EndpointID: &epID,
+		Endpoint:   ep,
+		Tag:        tag,
+		UUID:       uuidValue,
+		Username:   grant.Credential.Username,
+		Password:   grant.Credential.EffectivePassword(),
+		Status:     model.AccessGrantStatusActive,
+		Country:    grant.Country,
+		IsActive:   true,
+		IsURLTest:  &urlTest,
+		SortOrder:  grant.SortOrder,
+		Remark:     grant.Remark,
 	}, nil
 }
 
 // subscriptionEndpoints 按 token 解析订阅出参：sub_tok_* 收窄到单份授权，
 // 普通 user token 走整户出参。返回用户与出参列表。
-func subscriptionEndpoints(ctx context.Context, token string) (*model.User, []*model.Endpoint, error) {
+func subscriptionEndpoints(ctx context.Context, token string) (*model.User, []*model.ResolvedNode, error) {
 	if strings.HasPrefix(strings.TrimSpace(token), "sub_tok_") {
 		user, grant, err := resolveSubGrant(ctx, strings.TrimSpace(token))
 		if err != nil {
@@ -165,7 +167,7 @@ func subscriptionEndpoints(ctx context.Context, token string) (*model.User, []*m
 		if err != nil {
 			return nil, nil, err
 		}
-		return user, []*model.Endpoint{ep}, nil
+		return user, []*model.ResolvedNode{ep}, nil
 	}
 	user, err := getActiveUser(ctx, token)
 	if err != nil {
@@ -186,11 +188,6 @@ func getActiveUser(ctx context.Context, token string) (*model.User, error) {
 	var user model.User
 	err := db.DB.NewSelect().
 		Model(&user).
-		Relation("Endpoints", func(q *bun.SelectQuery) *bun.SelectQuery {
-			return q.Order("endpoint.sort_order ASC", "endpoint.id ASC")
-		}).
-		Relation("Endpoints.Node").
-		Relation("Nodes").
 		Where("?TableAlias.token = ?", token).
 		Scan(ctx)
 	if err != nil || !user.IsActive || user.Status == "disabled" {
@@ -199,67 +196,20 @@ func getActiveUser(ctx context.Context, token string) (*model.User, error) {
 	return &user, nil
 }
 
-func getUserActiveEndpoints(user *model.User) []*model.Endpoint {
-	// Resolve the refactored domain first. The projection call is additive and
-	// makes legacy admin bindings visible without allowing them to overwrite an
-	// existing canonical grant.
-	if user != nil && user.ID > 0 && db.DB != nil {
-		_ = db.ProjectLegacyUser(context.Background(), user.ID)
-		if endpoints, found, err := db.GetActiveDomainEndpoints(context.Background(), user.ID); err == nil && found {
-			return endpoints
-		}
+func getUserActiveEndpoints(user *model.User) []*model.ResolvedNode {
+	if user == nil || user.ID <= 0 || db.DB == nil {
+		return nil
 	}
-
-	// Once endpoint records exist, they are the source of truth. Do not fall
-	// back to the legacy user-node links when all endpoints are disabled:
-	// an explicitly disabled endpoint must not be rendered.
-	if len(user.Endpoints) > 0 {
-		var res []*model.Endpoint
-		for _, ep := range user.Endpoints {
-			if ep.IsActive && ep.Node != nil && ep.Node.IsActive && ep.Node.Protocol != "socks5" {
-				res = append(res, ep)
-			}
-		}
-		return res
+	resolved, err := db.GetActiveResolvedNodes(context.Background(), user.ID)
+	if err != nil {
+		return nil
 	}
-
-	// 兜底：兼容只有 usernodelink 的存量情况
-	nodes := getUserOrderedActiveNodes(user)
-	userUUID := user.Token
-	if user.UUID != nil && *user.UUID != "" {
-		userUUID = *user.UUID
-	}
-	var pwd *string
-	if user.Password != nil && *user.Password != "" {
-		pwd = user.Password
-	} else if user.Token != "" {
-		pwd = &user.Token
-	}
-
-	var res []*model.Endpoint
-	for i, n := range nodes {
-		if n.Protocol == "socks5" {
-			continue
-		}
-		tag := n.Tag
-		if tag == "" {
-			tag = n.NodeName
-		}
-		res = append(res, &model.Endpoint{
-			Node:      n,
-			Tag:       tag,
-			UUID:      userUUID,
-			Password:  pwd,
-			IsActive:  n.IsActive,
-			SortOrder: i,
-		})
-	}
-	return res
+	return resolved
 }
 
-func rejectXHTTPForCore(w http.ResponseWriter, endpoints []*model.Endpoint, core string) bool {
+func rejectXHTTPForCore(w http.ResponseWriter, endpoints []*model.ResolvedNode, core string) bool {
 	for _, ep := range endpoints {
-		if ep != nil && ep.Node != nil && contract.NormalizeTransportType(ep.Node.TransportType) == "xhttp" {
+		if ep != nil && ep.Endpoint != nil && contract.NormalizeTransportType(ep.Endpoint.TransportType) == "xhttp" {
 			HandleAPIError(w, contract.NewBadRequest(fmt.Sprintf("%s 暂不支持 xhttp 传输层，请使用 Xray 渲染", core)))
 			return true
 		}
@@ -267,35 +217,17 @@ func rejectXHTTPForCore(w http.ResponseWriter, endpoints []*model.Endpoint, core
 	return false
 }
 
-func getUserOrderedActiveNodes(user *model.User) []*model.Node {
-	orderedIDs := user.GetSortedNodeIDs()
-	activeMap := make(map[int64]*model.Node)
-	for _, n := range user.Nodes {
-		if n.IsActive && n.Protocol != "socks5" {
-			activeMap[n.ID] = n
-		}
-	}
-
-	var res []*model.Node
-	for _, id := range orderedIDs {
-		if n, ok := activeMap[id]; ok {
-			res = append(res, n)
-		}
-	}
-	return res
-}
-
 // getKnownTokens 收集节点中已存在的 token，用于模板渲染时的兜底替换
-func getKnownTokens(endpoints []*model.Endpoint) []string {
+func getKnownTokens(endpoints []*model.ResolvedNode) []string {
 	var tokens []string
 	for _, ep := range endpoints {
-		if ep == nil || ep.Node == nil {
+		if ep == nil || ep.Endpoint == nil {
 			continue
 		}
-		switch ep.Node.Protocol {
+		switch ep.Endpoint.Protocol {
 		case "vless":
-			if ep.Node.Flow != nil && *ep.Node.Flow != "" {
-				tokens = append(tokens, *ep.Node.Flow)
+			if ep.Endpoint.Flow != nil && *ep.Endpoint.Flow != "" {
+				tokens = append(tokens, *ep.Endpoint.Flow)
 			}
 		case "tuic":
 			// TUIC 节点没有独立 token，使用用户的 uuid/password
@@ -392,12 +324,12 @@ func GetUserNodes(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, map[string]any{
 			"id":             ep.ID,
-			"node_id":        ep.NodeID,
+			"node_id":        ep.EndpointID,
 			"tag":            ep.Tag,
-			"node_name":      ep.Node.NodeName,
-			"protocol":       ep.Node.Protocol,
-			"server_address": ep.Node.ServerAddress,
-			"server_port":    ep.Node.ServerPort,
+			"node_name":      ep.Endpoint.NodeName,
+			"protocol":       ep.Endpoint.Protocol,
+			"server_address": ep.Endpoint.ServerAddress,
+			"server_port":    ep.Endpoint.ServerPort,
 			"outbound":       ob,
 		})
 	}
@@ -499,10 +431,10 @@ func VerifyUserToken(w http.ResponseWriter, r *http.Request) {
 		endpointIDs = append(endpointIDs, ep.ID)
 		endpointsSummary = append(endpointsSummary, map[string]any{
 			"id":        ep.ID,
-			"node_id":   ep.NodeID,
+			"node_id":   ep.EndpointID,
 			"tag":       ep.Tag,
-			"node_name": ep.Node.NodeName,
-			"protocol":  ep.Node.Protocol,
+			"node_name": ep.Endpoint.NodeName,
+			"protocol":  ep.Endpoint.Protocol,
 		})
 	}
 

@@ -128,7 +128,7 @@ func installEndpointList(ctx context.Context, agentID string) ([]agentInstallEnd
 		Tag        string `bun:"tag"`
 	}
 	if err := db.DB.NewSelect().TableExpr("endpoint_agent_bindings AS b").
-		Join("JOIN node AS n ON n.id = b.endpoint_id").
+		Join("JOIN endpoints AS n ON n.id = b.endpoint_id").
 		ColumnExpr("b.endpoint_id, COALESCE(n.inbound_tag, n.tag) AS inbound_tag, n.tag").
 		Where("b.agent_node_id = ? AND b.status = ?", agentID, "active").
 		OrderExpr("b.endpoint_id ASC").Scan(ctx, &rows); err != nil {
@@ -215,7 +215,7 @@ func CreateAgentInstallToken(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seen[endpoint.EndpointID] = true
-		var node model.Node
+		var node model.Endpoint
 		if err := db.DB.NewSelect().Model(&node).Where("id = ?", endpoint.EndpointID).Scan(r.Context()); err != nil {
 			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": fmt.Sprintf("endpoint %d not found", endpoint.EndpointID)})
 			return
@@ -267,7 +267,7 @@ func CreateAgentInstallToken(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = tx.Rollback() }()
 	if len(normalizedEndpoints) > 0 {
 		for _, endpoint := range normalizedEndpoints {
-			var nd model.Node
+			var nd model.Endpoint
 			_ = tx.NewSelect().Model(&nd).Where("id = ?", endpoint.EndpointID).Scan(r.Context())
 			needsVerification := nd.ID != 0 && !nd.IsAgentless && !strings.EqualFold(nd.Protocol, "socks") && !strings.EqualFold(nd.Protocol, "socks5")
 			// 已验证的绑定不应被重签 install-token 降级为 pending
@@ -313,7 +313,7 @@ func CreateAgentInstallToken(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if needsVerification && verificationStatus == model.VerificationStatusPending {
-				_, _ = tx.NewUpdate().Model((*model.Node)(nil)).
+				_, _ = tx.NewUpdate().Model((*model.Endpoint)(nil)).
 					Set("verification_status = ?", model.EndpointVerificationPending).
 					Where("id = ? AND verification_status != ?", endpoint.EndpointID, model.EndpointVerificationVerified).Exec(r.Context())
 			}

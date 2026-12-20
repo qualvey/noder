@@ -212,11 +212,11 @@ func zipEntryProgressWeight(f *zip.File, rendered bool) uint64 {
 	return weight
 }
 
-func RenderTemplateText(text string, user *model.User, nodes []*model.Node, knownTokens []string) string {
+func RenderTemplateText(text string, user *model.User, nodes []*model.Endpoint, knownTokens []string) string {
 	return RenderTemplateTextWithContext(text, user, BuildTemplateContext(user, nodes, strings.Contains(text, MihomoPlaceholder)), knownTokens)
 }
 
-func RenderTemplateTextFromEndpoints(text string, user *model.User, endpoints []*model.Endpoint, knownTokens []string) string {
+func RenderTemplateTextFromEndpoints(text string, user *model.User, endpoints []*model.ResolvedNode, knownTokens []string) string {
 	return RenderTemplateTextWithContext(text, user, BuildTemplateContextFromEndpoints(user, endpoints, strings.Contains(text, MihomoPlaceholder)), knownTokens)
 }
 
@@ -249,15 +249,15 @@ func RenderTemplateTextWithContext(text string, user *model.User, ctx map[string
 			}
 			if strings.HasSuffix(cleanKey, "uuid") {
 				u := ""
-				if user.UUID != nil {
-					u = *user.UUID
+				if ctx := BuildTemplateContextFromEndpoints(user, nil, false); ctx != nil {
+					u = ctx["UUID"]
 				}
 				return keyPart + qL + u + qR
 			}
 			if strings.HasSuffix(cleanKey, "password") {
 				p := ""
-				if user.Password != nil {
-					p = *user.Password
+				if ctx := BuildTemplateContextFromEndpoints(user, nil, false); ctx != nil {
+					p = ctx["PASSWORD"]
 				}
 				return keyPart + qL + p + qR
 			}
@@ -275,11 +275,11 @@ func RenderTemplateTextWithContext(text string, user *model.User, ctx map[string
 	return text
 }
 
-func RenderZipForUser(zipData []byte, templateName *string, user *model.User, nodes []*model.Node, knownTokens []string) ([]byte, error) {
+func RenderZipForUser(zipData []byte, templateName *string, user *model.User, nodes []*model.Endpoint, knownTokens []string) ([]byte, error) {
 	return RenderZipForUserWithProgress(zipData, templateName, user, nodes, knownTokens, nil)
 }
 
-func RenderZipForUserWithProgress(zipData []byte, templateName *string, user *model.User, nodes []*model.Node, knownTokens []string, onProgress func(processed, total uint64)) ([]byte, error) {
+func RenderZipForUserWithProgress(zipData []byte, templateName *string, user *model.User, nodes []*model.Endpoint, knownTokens []string, onProgress func(processed, total uint64)) ([]byte, error) {
 	pipeline := singboxPipeline()
 	return renderZipForUserWithProgress(zipData, templateName, user, knownTokens, func(data []byte) map[string]string {
 		return BuildTemplateContext(user, nodes, strings.Contains(string(data), MihomoPlaceholder))
@@ -288,15 +288,15 @@ func RenderZipForUserWithProgress(zipData []byte, templateName *string, user *mo
 
 // RenderZipForUserWithProgressFromEndpoints renders a user ZIP using endpoint
 // records as the source of truth, including each endpoint's is_active switch.
-func RenderZipForUserWithProgressFromEndpoints(zipData []byte, templateName *string, user *model.User, endpoints []*model.Endpoint, knownTokens []string, onProgress func(processed, total uint64)) ([]byte, error) {
+func RenderZipForUserWithProgressFromEndpoints(zipData []byte, templateName *string, user *model.User, endpoints []*model.ResolvedNode, knownTokens []string, onProgress func(processed, total uint64)) ([]byte, error) {
 	return RenderZipForUserWithProgressFromEndpointsForTargetAndBaseURL(zipData, templateName, user, endpoints, knownTokens, TemplateTypeSing, "", onProgress)
 }
 
-func RenderZipForUserWithProgressFromEndpointsForTarget(zipData []byte, templateName *string, user *model.User, endpoints []*model.Endpoint, knownTokens []string, templateType string, onProgress func(processed, total uint64)) ([]byte, error) {
+func RenderZipForUserWithProgressFromEndpointsForTarget(zipData []byte, templateName *string, user *model.User, endpoints []*model.ResolvedNode, knownTokens []string, templateType string, onProgress func(processed, total uint64)) ([]byte, error) {
 	return RenderZipForUserWithProgressFromEndpointsForTargetAndBaseURL(zipData, templateName, user, endpoints, knownTokens, templateType, "", onProgress)
 }
 
-func RenderZipForUserWithProgressFromEndpointsForTargetAndBaseURL(zipData []byte, templateName *string, user *model.User, endpoints []*model.Endpoint, knownTokens []string, templateType string, baseURL string, onProgress func(processed, total uint64)) ([]byte, error) {
+func RenderZipForUserWithProgressFromEndpointsForTargetAndBaseURL(zipData []byte, templateName *string, user *model.User, endpoints []*model.ResolvedNode, knownTokens []string, templateType string, baseURL string, onProgress func(processed, total uint64)) ([]byte, error) {
 	pipeline := pipelineForType(templateType)
 	return renderZipForUserWithProgress(zipData, templateName, user, knownTokens, func(data []byte) map[string]string {
 		return pipeline.buildContext(user, endpoints, strings.Contains(string(data), MihomoPlaceholder), baseURL)
@@ -418,7 +418,7 @@ func renderZipForUserWithProgress(zipData []byte, templateName *string, user *mo
 
 // RenderZipForUserTo renders only the selected ZIP member and writes its bytes to dst.
 // This avoids recompressing every file when the personalized content is a single config.
-func RenderZipForUserTo(zipData []byte, templateName *string, user *model.User, nodes []*model.Node, knownTokens []string, dst io.Writer) error {
+func RenderZipForUserTo(zipData []byte, templateName *string, user *model.User, nodes []*model.Endpoint, knownTokens []string, dst io.Writer) error {
 	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
 	if err != nil {
 		return err

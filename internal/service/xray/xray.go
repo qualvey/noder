@@ -37,11 +37,11 @@ func LoadXrayTemplate() (map[string]any, error) {
 	return cfg, nil
 }
 
-func BuildXrayEndpointOutbound(ep *model.Endpoint) (map[string]any, error) {
-	if ep == nil || ep.Node == nil {
+func BuildXrayEndpointOutbound(ep *model.ResolvedNode) (map[string]any, error) {
+	if ep == nil || ep.Endpoint == nil {
 		return nil, errors.New("endpoint and node are required")
 	}
-	node := ep.Node
+	node := ep.Endpoint
 	if !strings.EqualFold(node.Protocol, "vless") {
 		return nil, contract.NewBadRequest(fmt.Sprintf("Xray only supports vless, got '%s'", node.Protocol))
 	}
@@ -168,23 +168,20 @@ func BuildXrayEndpointOutbound(ep *model.Endpoint) (map[string]any, error) {
 	}, nil
 }
 
-func BuildXrayOutbound(node *model.Node, user *model.User) (map[string]any, error) {
+func BuildXrayOutbound(node *model.Endpoint, user *model.User) (map[string]any, error) {
 	tag := node.Tag
 	if tag == "" {
 		tag = node.NodeName
 	}
 	userUUID := user.Token
-	if user.UUID != nil && *user.UUID != "" {
-		userUUID = *user.UUID
-	}
-	return BuildXrayEndpointOutbound(&model.Endpoint{
-		Node: node,
+	return BuildXrayEndpointOutbound(&model.ResolvedNode{
+		Endpoint: node,
 		Tag:  tag,
 		UUID: userUUID,
 	})
 }
 
-func GenerateXrayConfigFromTemplate(cfg map[string]any, endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
+func GenerateXrayConfigFromTemplate(cfg map[string]any, endpoints []*model.ResolvedNode, user *model.User) (map[string]any, error) {
 	seenTags := make(map[string]bool)
 	var templateOutbounds []any
 	if raw, ok := cfg["outbounds"].([]any); ok {
@@ -200,7 +197,7 @@ func GenerateXrayConfigFromTemplate(cfg map[string]any, endpoints []*model.Endpo
 
 	var generatedOutbounds []any
 	for _, ep := range endpoints {
-		if !ep.IsActive || ep.Node == nil || !ep.Node.IsActive || !strings.EqualFold(ep.Node.Protocol, "vless") {
+		if !ep.IsActive || ep.Endpoint == nil || !ep.Endpoint.IsActive || !strings.EqualFold(ep.Endpoint.Protocol, "vless") {
 			continue
 		}
 		outbound, err := BuildXrayEndpointOutbound(ep)
@@ -314,7 +311,7 @@ func xrayRuleHasInboundTag(rule map[string]any, want string) bool {
 	return false
 }
 
-func GenerateXrayConfigFromEndpoints(endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
+func GenerateXrayConfigFromEndpoints(endpoints []*model.ResolvedNode, user *model.User) (map[string]any, error) {
 	cfg, err := LoadXrayTemplate()
 	if err != nil {
 		return nil, err
@@ -322,19 +319,16 @@ func GenerateXrayConfigFromEndpoints(endpoints []*model.Endpoint, user *model.Us
 	return GenerateXrayConfigFromTemplate(cfg, endpoints, user)
 }
 
-func GenerateXrayConfig(nodes []*model.Node, user *model.User) (map[string]any, error) {
-	var endpoints []*model.Endpoint
+func GenerateXrayConfig(nodes []*model.Endpoint, user *model.User) (map[string]any, error) {
+	var endpoints []*model.ResolvedNode
 	userUUID := user.Token
-	if user.UUID != nil && *user.UUID != "" {
-		userUUID = *user.UUID
-	}
 	for i, n := range nodes {
 		tag := n.Tag
 		if tag == "" {
 			tag = n.NodeName
 		}
-		endpoints = append(endpoints, &model.Endpoint{
-			Node:      n,
+		endpoints = append(endpoints, &model.ResolvedNode{
+			Endpoint:      n,
 			Tag:       tag,
 			UUID:      userUUID,
 			IsActive:  n.IsActive,

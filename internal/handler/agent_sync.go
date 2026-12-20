@@ -127,7 +127,7 @@ func AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 					var binding model.EndpointAgentBinding
 					if err := db.DB.NewSelect().Model(&binding).Where("agent_node_id = ? AND endpoint_id = ?", agent.ID, ep.EndpointID).Scan(r.Context()); err == nil {
 						if binding.VerificationStatus == model.VerificationStatusPending || binding.VerificationStatus == model.VerificationStatusVerifying {
-							var node model.Node
+							var node model.Endpoint
 							if err := db.DB.NewSelect().Model(&node).Where("id = ?", ep.EndpointID).Scan(r.Context()); err == nil {
 								lp := 0
 								if ep.ListenPort != nil {
@@ -144,7 +144,7 @@ func AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 										Set("last_sync_at = ?", now).
 										Set("last_error = NULL").
 										Where("agent_node_id = ? AND endpoint_id = ?", agent.ID, ep.EndpointID).Exec(r.Context())
-									_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+									_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).
 										Set("verification_status = ?", model.EndpointVerificationVerified).
 										Set("last_verified_at = ?", now).
 										Where("id = ?", ep.EndpointID).Exec(r.Context())
@@ -174,7 +174,7 @@ func AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		// ep.EndpointID <= 0 and InboundTag != "": check if already bound to this agent
-		var existing model.Node
+		var existing model.Endpoint
 		err := db.DB.NewSelect().Model(&existing).
 			Where("inbound_tag = ? OR (inbound_tag IS NULL AND tag = ?)", ep.InboundTag, ep.InboundTag).
 			Where("id IN (SELECT endpoint_id FROM endpoint_agent_bindings WHERE agent_node_id = ?)", agent.ID).
@@ -278,7 +278,7 @@ func projectInboundToEndpoint(ctx context.Context, agent *model.AgentNode, inbou
 		serverAddr = "127.0.0.1"
 	}
 
-	var existingNode model.Node
+	var existingNode model.Endpoint
 	err := db.DB.NewSelect().Model(&existingNode).
 		Where("inbound_tag = ? OR (inbound_tag IS NULL AND tag = ?)", inboundTag, inboundTag).
 		Where("id IN (SELECT endpoint_id FROM endpoint_agent_bindings WHERE agent_node_id = ?)", agent.ID).
@@ -288,7 +288,7 @@ func projectInboundToEndpoint(ctx context.Context, agent *model.AgentNode, inbou
 	if err == nil {
 		endpointID = existingNode.ID
 		if !existingNode.IsAgentless {
-			_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+			_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).
 				Set("protocol = ?", proto).
 				Set("server_address = ?", serverAddr).
 				Set("server_port = ?", port).
@@ -304,7 +304,7 @@ func projectInboundToEndpoint(ctx context.Context, agent *model.AgentNode, inbou
 		}
 	} else {
 		tagStr := inboundTag
-		newNode := &model.Node{
+		newNode := &model.Endpoint{
 			Tag:                inboundTag,
 			InboundTag:         &tagStr,
 			NodeName:           inboundTag,
@@ -594,7 +594,7 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 	if err := db.DB.NewSelect().Model(&cred).Where("id = ?", d.CredentialID).Scan(r.Context()); err != nil {
 		return nil, err
 	}
-	var ep model.Node
+	var ep model.Endpoint
 	if err := db.DB.NewSelect().Model(&ep).Where("id = ?", d.EndpointID).Scan(r.Context()); err != nil {
 		return nil, err
 	}
@@ -610,15 +610,18 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 			cred.PasswordCiphertext = &pwd
 		}
 	}
-	// Resolve grant for this credential+endpoint (D10 allows multiple; pick most relevant active/latest).
-	var grants []*model.AccessGrant
-	_ = db.DB.NewSelect().Model(&grants).
-		Where("credential_id = ? AND endpoint_id = ?", d.CredentialID, d.EndpointID).
-		OrderExpr("CASE WHEN status='active' THEN 0 ELSE 1 END, id DESC").
-		Limit(1).Scan(r.Context())
+	// Core invariant: at most one active/pending grant per (endpoint_id, credential_id).
+	var grantRow model.AccessGrant
 	var grant *model.AccessGrant
-	if len(grants) > 0 {
-		grant = grants[0]
+	if err := db.DB.NewSelect().Model(&grantRow).
+		Where("credential_id = ? AND endpoint_id = ? AND status IN ('pending', 'active')", d.CredentialID, d.EndpointID).
+		Limit(1).Scan(r.Context()); err == nil {
+		grant = &grantRow
+	} else if err := db.DB.NewSelect().Model(&grantRow).
+		Where("credential_id = ? AND endpoint_id = ?", d.CredentialID, d.EndpointID).
+		OrderExpr("updated_at DESC, id DESC").
+		Limit(1).Scan(r.Context()); err == nil {
+		grant = &grantRow
 	}
 
 	desired := normalizeDesiredState(d.DesiredState)
@@ -741,7 +744,7 @@ func buildDeploymentItem(r *http.Request, agent *model.AgentNode, d *model.Crede
 	}, nil
 }
 
-func credentialEmail(cred *model.Credential, ep *model.Node) string {
+func credentialEmail(cred *model.Credential, ep *model.Endpoint) string {
 	if cred != nil && cred.Username != nil {
 		u := strings.TrimSpace(*cred.Username)
 		if strings.Contains(u, "@") {
@@ -1420,7 +1423,7 @@ func AgentClaimBinding(w http.ResponseWriter, r *http.Request) {
 		respondAgentErr(w, http.StatusNotFound, "ERR_NOT_FOUND", "binding not found")
 		return
 	}
-	var node model.Node
+	var node model.Endpoint
 	if err := db.DB.NewSelect().Model(&node).Where("id = ?", req.EndpointID).Scan(r.Context()); err != nil {
 		respondAgentErr(w, http.StatusNotFound, "ERR_NOT_FOUND", "endpoint not found")
 		return
@@ -1447,7 +1450,7 @@ func AgentClaimBinding(w http.ResponseWriter, r *http.Request) {
 		Set("claim_token_hash = NULL").
 		Set("last_sync_at = ?", now).
 		Where("endpoint_id = ? AND agent_node_id = ?", req.EndpointID, agent.ID).Exec(r.Context())
-	_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+	_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).
 		Set("verification_status = ?", model.EndpointVerificationVerified).
 		Set("last_verified_at = ?", now).
 		Where("id = ?", req.EndpointID).Exec(r.Context())

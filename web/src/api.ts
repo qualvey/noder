@@ -197,13 +197,9 @@ export const api = {
     create: (body: Partial<User>) => request<User>('/api/users', { method: 'POST', body }),
     update: (id: number, body: Partial<User>) => request<User>(`/api/users/${id}`, { method: 'PUT', body }),
     remove: (id: number) => request<{ message: string }>(`/api/users/${id}`, { method: 'DELETE' }),
-    endpoints: (id: number) => request<Endpoint[]>(`/api/users/${id}/endpoints`),
-    addEndpoint: (id: number, body: Partial<Endpoint>) => request<Endpoint>(`/api/users/${id}/endpoints`, { method: 'POST', body }),
-    updateEndpoint: (endpointId: number, body: Partial<Endpoint>) => request<Endpoint>(`/api/users/0/endpoints/${endpointId}`, { method: 'PUT', body }),
-    removeEndpoint: (endpointId: number) => request<{ message: string }>(`/api/users/0/endpoints/${endpointId}`, { method: 'DELETE' }),
   },
   // 正表凭证 / 授权（含商城单）：用户页“凭证”弹窗用。
-  // password 后端不下发，rotate 时只传要改的字段；legacy 映射的 409 指回用户页改。
+  // password 后端不下发，rotate 时只传要改的字段。
   credentials: {
     list: (userId?: number) => {
       const suffix = userId ? `?user_id=${userId}` : ''

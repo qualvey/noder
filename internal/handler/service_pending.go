@@ -25,7 +25,7 @@ import (
 
 // bindPendingGrant 回填空单占位 grant 的端点 + 端点域凭证名。
 // 抽自 deliver-to-order 内联绑定逻辑（service_provision.go），供 assign 与 deliver-to-order 复用。
-func bindPendingGrant(ctx context.Context, grant *model.AccessGrant, endpoint *model.Node, endpointCode string) error {
+func bindPendingGrant(ctx context.Context, grant *model.AccessGrant, endpoint *model.Endpoint, endpointCode string) error {
 	grant.EndpointID = endpoint.ID
 	if _, err := db.DB.NewUpdate().Model(grant).
 		Column("endpoint_id", "updated_at").WherePK().Exec(ctx); err != nil {
@@ -69,7 +69,7 @@ func bindPendingGrant(ctx context.Context, grant *model.AccessGrant, endpoint *m
 	return nil
 }
 
-func endpointUsable(ep *model.Node) bool {
+func endpointUsable(ep *model.Endpoint) bool {
 	return ep != nil && ep.IsActive && (ep.Status == "" || ep.Status == model.AccessGrantStatusActive)
 }
 
@@ -402,7 +402,7 @@ func GetServiceSubscription(w http.ResponseWriter, r *http.Request) {
 	CheckAndResetTrafficCycle(r.Context(), grant, now)
 	effective := effectiveGrantStatus(grant, now)
 	var endpointCode string
-	var ep model.Node
+	var ep model.Endpoint
 	if err := db.DB.NewSelect().Model(&ep).Where("id = ?", grant.EndpointID).Scan(r.Context()); err == nil {
 		if ep.EndpointCode != nil {
 			endpointCode = *ep.EndpointCode

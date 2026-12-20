@@ -68,13 +68,13 @@ func AllocateUserSocks5(w http.ResponseWriter, r *http.Request) {
 		count = 100
 	}
 
-	// 1. 查询该用户在该国家已经使用过的物理 IP
+	// 1. 查询该用户在该国家已经使用过的物理 IP（仅基于权威 access_grants + endpoints）
 	var existingIPs []string
 	_ = db.DB.NewSelect().
-		TableExpr("endpoint AS ep").
+		TableExpr("access_grants AS g").
 		ColumnExpr("DISTINCT n.server_address").
-		Join("JOIN node AS n ON ep.node_id = n.id").
-		Where("ep.user_id = ? AND UPPER(COALESCE(n.country, '')) = ? AND ep.is_active = true AND ep.node_id IS NOT NULL", user.ID, country).
+		Join("JOIN endpoints AS n ON g.endpoint_id = n.id").
+		Where("g.user_id = ? AND UPPER(COALESCE(n.country, '')) = ? AND g.status IN ('pending', 'active') AND g.endpoint_id > 0", user.ID, country).
 		Scan(r.Context(), &existingIPs)
 
 	excludedIPs := make(map[string]bool)
@@ -82,9 +82,9 @@ func AllocateUserSocks5(w http.ResponseWriter, r *http.Request) {
 		excludedIPs[ip] = true
 	}
 
-	// 查询已有 Socks5 节点数用以生成友好编号
+	// 查询已有 Socks5 授权数用以生成友好编号
 	existingSocks5Count, _ := db.DB.NewSelect().
-		Model((*model.Endpoint)(nil)).
+		Model((*model.AccessGrant)(nil)).
 		Where("user_id = ? AND UPPER(COALESCE(country, '')) = ?", user.ID, country).
 		Count(r.Context())
 
@@ -100,22 +100,22 @@ func AllocateUserSocks5(w http.ResponseWriter, r *http.Request) {
 		}
 
 		type NodeWithLoad struct {
-			model.Node
+			model.Endpoint
 			CurrentLoad int `bun:"current_load"`
 		}
 		var candidate NodeWithLoad
 
 		q := db.DB.NewSelect().
-			Model((*model.Node)(nil)).
-			ColumnExpr("node.*").
-			ColumnExpr("(SELECT COUNT(1) FROM endpoint ep WHERE ep.node_id = node.id AND ep.is_active = true) AS current_load").
-			Where("node.protocol = 'socks5' AND UPPER(COALESCE(node.country, '')) = ? AND node.is_active = true", country)
+			Model((*model.Endpoint)(nil)).
+			ColumnExpr("endpoint.*").
+			ColumnExpr("(SELECT COUNT(1) FROM access_grants g WHERE g.endpoint_id = endpoint.id AND g.status IN ('pending', 'active')) AS current_load").
+			Where("endpoint.protocol = 'socks5' AND UPPER(COALESCE(endpoint.country, '')) = ? AND endpoint.is_active = true", country)
 
 		if len(excludedList) > 0 {
-			q = q.Where("node.server_address NOT IN (?)", bun.In(excludedList))
+			q = q.Where("endpoint.server_address NOT IN (?)", bun.In(excludedList))
 		}
 
-		err := q.OrderExpr("current_load ASC, node.id ASC").Limit(1).Scan(r.Context(), &candidate)
+		err := q.OrderExpr("current_load ASC, endpoint.id ASC").Limit(1).Scan(r.Context(), &candidate)
 
 		username := fmt.Sprintf("u%d_%s_%02d", user.ID, strings.ToLower(country), seq)
 		pwd := fmt.Sprintf("pwd_%s", randomHex(8))
@@ -129,26 +129,38 @@ func AllocateUserSocks5(w http.ResponseWriter, r *http.Request) {
 			// 成功找到最优候选母鸡
 			excludedIPs[candidate.ServerAddress] = true
 
-			ep := &model.Endpoint{
-				UserID:    user.ID,
-				NodeID:    &candidate.ID,
-				Tag:       tag,
-				UUID:      uuid.New().String(),
-				Username:  &username,
-				Password:  &pwd,
-				Status:    "active",
-				Country:   &country,
-				IsActive:  true,
-				SortOrder: int(seq),
-				Remark:    req.Remark,
+			cred := &model.Credential{
+				ID:                 uuid.NewString(),
+				UserID:             user.ID,
+				Scheme:             "socks",
+				DisplayName:        &tag,
+				UUIDValue:          new(uuid.NewString()),
+				Username:           &username,
+				PasswordCiphertext: &pwd,
+				SecretConfig:       "{}",
+				Status:             model.CredentialStatusActive,
 			}
-			_, _ = db.DB.NewInsert().Model(ep).Exec(r.Context())
+			_, _ = db.DB.NewInsert().Model(cred).Exec(r.Context())
+			grant := &model.AccessGrant{
+				ID:             uuid.NewString(),
+				UserID:         user.ID,
+				EndpointID:     candidate.ID,
+				CredentialID:   cred.ID,
+				DisplayName:    &tag,
+				Status:         model.AccessGrantStatusActive,
+				Country:        &country,
+				IsURLTest:      false,
+				SortOrder:      int(seq),
+				OverrideConfig: "{}",
+				Remark:         req.Remark,
+			}
+			_, _ = db.DB.NewInsert().Model(grant).Exec(r.Context())
 
 			proxyFormat := fmt.Sprintf("%s:%d:%s:%s", candidate.ServerAddress, candidate.ServerPort, username, pwd)
 			proxyURL := fmt.Sprintf("socks5://%s:%s@%s:%d#%s", username, pwd, candidate.ServerAddress, candidate.ServerPort, tag)
 
 			items = append(items, Socks5ItemResp{
-				EndpointID:  ep.ID,
+				EndpointID:  candidate.ID,
 				Status:      "active",
 				Country:     country,
 				IP:          candidate.ServerAddress,
@@ -159,24 +171,36 @@ func AllocateUserSocks5(w http.ResponseWriter, r *http.Request) {
 				ProxyURL:    proxyURL,
 			})
 		} else {
-			// 触发库存耗尽保护：创建凭证存根，等待运维开机绑定
-			ep := &model.Endpoint{
-				UserID:    user.ID,
-				NodeID:    nil,
-				Tag:       tag,
-				UUID:      uuid.New().String(),
-				Username:  &username,
-				Password:  &pwd,
-				Status:    "pending_pool_exhausted",
-				Country:   &country,
-				IsActive:  true,
-				SortOrder: int(seq),
-				Remark:    req.Remark,
+			// 触发库存耗尽保护：创建待绑定凭证与待采购占位 grant
+			cred := &model.Credential{
+				ID:                 uuid.NewString(),
+				UserID:             user.ID,
+				Scheme:             "socks",
+				DisplayName:        &tag,
+				UUIDValue:          new(uuid.NewString()),
+				Username:           &username,
+				PasswordCiphertext: &pwd,
+				SecretConfig:       "{}",
+				Status:             model.CredentialStatusPendingBinding,
 			}
-			_, _ = db.DB.NewInsert().Model(ep).Exec(r.Context())
+			_, _ = db.DB.NewInsert().Model(cred).Exec(r.Context())
+			grant := &model.AccessGrant{
+				ID:             uuid.NewString(),
+				UserID:         user.ID,
+				EndpointID:     0,
+				CredentialID:   cred.ID,
+				DisplayName:    &tag,
+				Status:         model.AccessGrantStatusPendingProcurement,
+				Country:        &country,
+				IsURLTest:      false,
+				SortOrder:      int(seq),
+				OverrideConfig: "{}",
+				Remark:         req.Remark,
+			}
+			_, _ = db.DB.NewInsert().Model(grant).Exec(r.Context())
 
 			items = append(items, Socks5ItemResp{
-				EndpointID:  ep.ID,
+				EndpointID:  0,
 				Status:      "pending_pool_exhausted",
 				Country:     country,
 				IP:          "",
@@ -250,18 +274,6 @@ func GetUserSocks5List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var endpoints []*model.Endpoint
-	err := db.DB.NewSelect().
-		Model(&endpoints).
-		Relation("Node").
-		Where("endpoint.user_id = ? AND endpoint.is_active = true AND endpoint.status = 'active' AND endpoint.node_id IS NOT NULL", user.ID).
-		Order("endpoint.sort_order ASC", "endpoint.id ASC").
-		Scan(r.Context())
-	if err != nil {
-		RespondServiceError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
 	now := time.Now()
 
 	type canonicalSocksRow struct {
@@ -279,12 +291,12 @@ func GetUserSocks5List(w http.ResponseWriter, r *http.Request) {
 	_ = db.DB.NewSelect().
 		TableExpr("access_grants AS g").
 		Join("JOIN credentials AS c ON c.id = g.credential_id").
-		Join("JOIN node AS n ON n.id = g.endpoint_id").
+		Join("JOIN endpoints AS n ON n.id = g.endpoint_id").
 		ColumnExpr("g.id AS grant_id, g.endpoint_id AS endpoint_id, g.status AS status").
 		ColumnExpr("c.username AS username, c.password_ciphertext AS password").
 		ColumnExpr("n.tag AS tag, n.server_address AS server_address, n.server_port AS server_port, n.country AS country").
 		Where("g.user_id = ? AND g.status = ? AND (g.expires_at IS NULL OR g.expires_at > ?)", user.ID, model.AccessGrantStatusActive, now).
-		Where("c.status = ? AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > ?)", model.CredentialStatusActive, now).
+		Where("c.status = ? AND c.revoked_at IS NULL", model.CredentialStatusActive).
 		Where("n.protocol = 'socks5' AND n.is_active = true").
 		Scan(r.Context(), &canonicalRows)
 
@@ -294,18 +306,6 @@ func GetUserSocks5List(w http.ResponseWriter, r *http.Request) {
 	if format == "text" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		for _, ep := range endpoints {
-			if ep.Node != nil && ep.Node.Protocol == "socks5" && ep.Node.IsActive && ep.Username != nil && ep.Password != nil {
-				if ep.NodeID != nil && socks5GrantBlocked(r.Context(), user.ID, *ep.NodeID, now) {
-					continue
-				}
-				line := fmt.Sprintf("%s:%d:%s:%s", ep.Node.ServerAddress, ep.Node.ServerPort, *ep.Username, *ep.Password)
-				if !seenLines[line] {
-					seenLines[line] = true
-					_, _ = fmt.Fprintln(w, line)
-				}
-			}
-		}
 		for _, row := range canonicalRows {
 			if row.Username != nil && row.Password != nil && *row.Username != "" && *row.Password != "" {
 				line := fmt.Sprintf("%s:%d:%s:%s", row.ServerAddress, row.ServerPort, *row.Username, *row.Password)
@@ -319,37 +319,6 @@ func GetUserSocks5List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var items []Socks5ItemResp
-	for _, ep := range endpoints {
-		if ep.Node != nil && ep.Node.Protocol == "socks5" && ep.Node.IsActive && ep.Username != nil && ep.Password != nil {
-			if ep.NodeID != nil && socks5GrantBlocked(r.Context(), user.ID, *ep.NodeID, now) {
-				continue
-			}
-			proxyFormat := fmt.Sprintf("%s:%d:%s:%s", ep.Node.ServerAddress, ep.Node.ServerPort, *ep.Username, *ep.Password)
-			if seenLines[proxyFormat] {
-				continue
-			}
-			seenLines[proxyFormat] = true
-			proxyURL := fmt.Sprintf("socks5://%s:%s@%s:%d#%s", *ep.Username, *ep.Password, ep.Node.ServerAddress, ep.Node.ServerPort, ep.Tag)
-			ctry := ""
-			if ep.Country != nil {
-				ctry = *ep.Country
-			} else if ep.Node.Country != nil {
-				ctry = *ep.Node.Country
-			}
-			items = append(items, Socks5ItemResp{
-				EndpointID:  ep.ID,
-				Status:      ep.Status,
-				Country:     ctry,
-				IP:          ep.Node.ServerAddress,
-				Port:        ep.Node.ServerPort,
-				Username:    *ep.Username,
-				Password:    *ep.Password,
-				ProxyFormat: proxyFormat,
-				ProxyURL:    proxyURL,
-			})
-		}
-	}
-
 	for _, row := range canonicalRows {
 		if row.Username == nil || row.Password == nil || *row.Username == "" || *row.Password == "" {
 			continue
@@ -392,7 +361,7 @@ func GetGostNodeAuthList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var node model.Node
+	var node model.Endpoint
 	if err := db.DB.NewSelect().Model(&node).Where("id = ? AND is_active = true AND protocol = 'socks5'", nodeID).Scan(r.Context()); err != nil {
 		http.Error(w, "Node not found or not active socks5 node", http.StatusNotFound)
 		return

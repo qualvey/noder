@@ -82,14 +82,6 @@ func UpdateCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if materialChange {
-		// 方案 B 隔离线：被 legacy 兼容表链住的 credential 一律拒绝，
-		// 指去 /api/users 兼容口改，避免正表改完又被 SyncLegacyUserCredentials 盖回去。
-		exists, _ := db.DB.NewSelect().Model((*model.LegacyMigrationMap)(nil)).
-			Where("credential_id = ?", credential.ID).Exists(r.Context())
-		if exists {
-			RespondError(w, http.StatusConflict, "credential is legacy-mapped: edit via PUT /api/users/:id or PUT /api/users/:uid/endpoints/:epId instead")
-			return
-		}
 		var grants []*model.AccessGrant
 		_ = db.DB.NewSelect().Model(&grants).Where("credential_id = ?", credential.ID).Scan(r.Context())
 		endpointIDs := make([]int64, 0, len(grants))
@@ -116,7 +108,7 @@ func UpdateCredential(w http.ResponseWriter, r *http.Request) {
 			needPassword = true
 		}
 		if len(endpointIDs) > 0 {
-			var endpoints []*model.Node
+			var endpoints []*model.Endpoint
 			_ = db.DB.NewSelect().Model(&endpoints).Where("id IN (?)", bun.In(endpointIDs)).Scan(r.Context())
 			for _, ep := range endpoints {
 				if ep == nil {
@@ -221,9 +213,9 @@ func UpdateCredential(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(epIDs) > 0 {
-			var endpoints []*model.Node
+			var endpoints []*model.Endpoint
 			_ = db.DB.NewSelect().Model(&endpoints).Where("id IN (?)", bun.In(epIDs)).Scan(r.Context())
-			epByID := make(map[int64]*model.Node, len(endpoints))
+			epByID := make(map[int64]*model.Endpoint, len(endpoints))
 			for _, ep := range endpoints {
 				if ep != nil {
 					epByID[ep.ID] = ep
@@ -292,7 +284,7 @@ func CreateAccessGrant(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusBadRequest, "credential does not belong to user")
 		return
 	}
-	var endpoint model.Node
+	var endpoint model.Endpoint
 	if err := db.DB.NewSelect().Model(&endpoint).Where("id = ?", req.EndpointID).Scan(r.Context()); err != nil {
 		RespondError(w, http.StatusNotFound, "Endpoint not found")
 		return
@@ -303,12 +295,12 @@ func CreateAccessGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Core invariant: reject duplicate active/pending grant for the same (endpoint_id, credential_id).
 	var existing model.AccessGrant
 	if err := db.DB.NewSelect().Model(&existing).
-		Where("user_id = ? AND endpoint_id = ?", req.UserID, req.EndpointID).Scan(r.Context()); err == nil {
-		// Binding is idempotent. Do not silently replace the credential attached
-		// to an existing authorization.
-		RespondJSON(w, http.StatusOK, existing)
+		Where("endpoint_id = ? AND credential_id = ? AND status IN ('pending', 'active')", req.EndpointID, req.CredentialID).
+		Scan(r.Context()); err == nil {
+		RespondError(w, http.StatusConflict, "an active or pending access grant already exists for this (endpoint_id, credential_id); create a new credential for another instance on the same endpoint")
 		return
 	}
 

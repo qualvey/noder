@@ -74,7 +74,7 @@ func TestSubscriptionAndUserRoutesQueryUser(t *testing.T) {
 func TestPostgresUserQueryQuoting(t *testing.T) {
 	pgDB := bun.NewDB(nil, pgdialect.New())
 	pgDB.RegisterModel(
-		(*model.UserNodeLink)(nil), (*model.User)(nil), (*model.Node)(nil), (*model.Endpoint)(nil),
+		(*model.User)(nil), (*model.Endpoint)(nil),
 	)
 
 	var user model.User
@@ -82,11 +82,6 @@ func TestPostgresUserQueryQuoting(t *testing.T) {
 	// subscription.go / download.go query
 	subQuery := pgDB.NewSelect().
 		Model(&user).
-		Relation("Endpoints", func(q *bun.SelectQuery) *bun.SelectQuery {
-			return q.Order("endpoint.sort_order ASC", "endpoint.id ASC")
-		}).
-		Relation("Endpoints.Node").
-		Relation("Nodes").
 		Where("?TableAlias.token = ?", "test-token")
 
 	renderedSub := subQuery.String()
@@ -97,11 +92,6 @@ func TestPostgresUserQueryQuoting(t *testing.T) {
 	// users.go query
 	userQuery := pgDB.NewSelect().
 		Model(&user).
-		Relation("Nodes").
-		Relation("Endpoints", func(q *bun.SelectQuery) *bun.SelectQuery {
-			return q.Order("endpoint.sort_order ASC", "endpoint.id ASC")
-		}).
-		Relation("Endpoints.Node").
 		Where("?TableAlias.id = ?", int64(42))
 
 	renderedUser := userQuery.String()

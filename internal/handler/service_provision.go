@@ -42,14 +42,14 @@ type provisionReq struct {
 // resolveEndpoint v3.1 端点寻址三形态兼容：
 // 1) Noder 默认编码（如 ep-1)；2) 纯数字节点 ID（如 "1"）；3) 语义化业务编码（如 ep-us-la-01）。
 // 统一按 endpoint_code 精确匹配优先，失败时回退按数字 ID 查找。
-func resolveEndpoint(ctx context.Context, endpointCode string) (*model.Node, error) {
+func resolveEndpoint(ctx context.Context, endpointCode string) (*model.Endpoint, error) {
 	code := strings.TrimSpace(endpointCode)
-	var ep model.Node
+	var ep model.Endpoint
 	if err := db.DB.NewSelect().Model(&ep).Where("endpoint_code = ?", code).Scan(ctx); err == nil {
 		return &ep, nil
 	}
 	if id, err := strconv.ParseInt(code, 10, 64); err == nil && id > 0 {
-		var byID model.Node
+		var byID model.Endpoint
 		if err2 := db.DB.NewSelect().Model(&byID).Where("id = ?", id).Scan(ctx); err2 == nil {
 			return &byID, nil
 		}
@@ -167,7 +167,6 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 			UUIDValue:    &credUUID,
 			Status:       model.CredentialStatusPendingBinding,
 			SecretConfig: "{}",
-			ExpiresAt:    &expiresAt,
 		}
 		if _, err := db.DB.NewInsert().Model(cred).Exec(r.Context()); err != nil {
 			logger.ErrorContext(r.Context(), "provision ondemand: create credential failed", "external_order_no", externalOrderNo, "error", err)

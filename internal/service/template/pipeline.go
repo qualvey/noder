@@ -15,7 +15,7 @@ import (
 // shared, but a sing-box render never builds or consumes Xray values (and vice
 // versa).
 type templatePipeline struct {
-	buildContext              func(*model.User, []*model.Endpoint, bool, string) map[string]string
+	buildContext              func(*model.User, []*model.ResolvedNode, bool, string) map[string]string
 	shouldRenderLauncherEntry func(string, []byte) bool
 	renderLauncherConfig      func(string, *model.User, map[string]string) string
 }
@@ -59,37 +59,33 @@ func jsonIndent(value any) string {
 	return string(data)
 }
 
-func activeEndpointsForSingbox(endpoints []*model.Endpoint) []*model.Endpoint {
-	var active []*model.Endpoint
+func activeEndpointsForSingbox(endpoints []*model.ResolvedNode) []*model.ResolvedNode {
+	var active []*model.ResolvedNode
 	for _, ep := range endpoints {
-		if ep != nil && ep.IsActive && ep.Node != nil && ep.Node.IsActive {
+		if ep != nil && ep.IsActive && ep.Endpoint != nil && ep.Endpoint.IsActive {
 			active = append(active, ep)
 		}
 	}
 	return active
 }
 
-func activeEndpointsForXray(endpoints []*model.Endpoint) []*model.Endpoint {
-	var active []*model.Endpoint
+func activeEndpointsForXray(endpoints []*model.ResolvedNode) []*model.ResolvedNode {
+	var active []*model.ResolvedNode
 	for _, ep := range endpoints {
-		if ep != nil && ep.IsActive && ep.Node != nil && ep.Node.IsActive && ep.Node.Protocol == "vless" {
+		if ep != nil && ep.IsActive && ep.Endpoint != nil && ep.Endpoint.IsActive && ep.Endpoint.Protocol == "vless" {
 			active = append(active, ep)
 		}
 	}
 	return active
 }
 
-func commonTemplateContext(user *model.User, activeEndpoints []*model.Endpoint, includeMihomo bool) map[string]string {
+func commonTemplateContext(user *model.User, activeEndpoints []*model.ResolvedNode, includeMihomo bool) map[string]string {
 	uuidStr := ""
-	if user.UUID != nil && *user.UUID != "" {
-		uuidStr = *user.UUID
-	} else if len(activeEndpoints) > 0 {
+	if len(activeEndpoints) > 0 {
 		uuidStr = activeEndpoints[0].UUID
 	}
 	pwdStr := ""
-	if user.Password != nil && *user.Password != "" {
-		pwdStr = *user.Password
-	} else if len(activeEndpoints) > 0 && activeEndpoints[0].Password != nil {
+	if len(activeEndpoints) > 0 && activeEndpoints[0].Password != nil {
 		pwdStr = *activeEndpoints[0].Password
 	}
 
@@ -97,10 +93,10 @@ func commonTemplateContext(user *model.User, activeEndpoints []*model.Endpoint, 
 	for _, ep := range activeEndpoints {
 		nodeMeta = append(nodeMeta, map[string]any{
 			"tag":         ep.Tag,
-			"node_name":   ep.Node.NodeName,
-			"protocol":    ep.Node.Protocol,
-			"server":      ep.Node.ServerAddress,
-			"server_port": ep.Node.ServerPort,
+			"node_name":   ep.Endpoint.NodeName,
+			"protocol":    ep.Endpoint.Protocol,
+			"server":      ep.Endpoint.ServerAddress,
+			"server_port": ep.Endpoint.ServerPort,
 		})
 	}
 
@@ -132,7 +128,7 @@ func addBaseURL(ctx map[string]string, baseURL, key, suffix string) {
 	}
 }
 
-func buildSingboxTemplateContext(user *model.User, endpoints []*model.Endpoint, includeMihomo bool, baseURL string) map[string]string {
+func buildSingboxTemplateContext(user *model.User, endpoints []*model.ResolvedNode, includeMihomo bool, baseURL string) map[string]string {
 	activeEndpoints := activeEndpointsForSingbox(endpoints)
 	ctx := commonTemplateContext(user, activeEndpoints, includeMihomo)
 
@@ -153,7 +149,7 @@ func buildSingboxTemplateContext(user *model.User, endpoints []*model.Endpoint, 
 	return ctx
 }
 
-func buildXrayTemplateContext(user *model.User, endpoints []*model.Endpoint, includeMihomo bool, baseURL string) map[string]string {
+func buildXrayTemplateContext(user *model.User, endpoints []*model.ResolvedNode, includeMihomo bool, baseURL string) map[string]string {
 	activeEndpoints := activeEndpointsForXray(endpoints)
 	ctx := commonTemplateContext(user, activeEndpoints, includeMihomo)
 
@@ -174,28 +170,23 @@ func buildXrayTemplateContext(user *model.User, endpoints []*model.Endpoint, inc
 	return ctx
 }
 
-func BuildTemplateContextFromEndpoints(user *model.User, endpoints []*model.Endpoint, includeMihomo bool) map[string]string {
+func BuildTemplateContextFromEndpoints(user *model.User, endpoints []*model.ResolvedNode, includeMihomo bool) map[string]string {
 	return buildSingboxTemplateContext(user, endpoints, includeMihomo, "")
 }
 
-func BuildTemplateContextFromEndpointsForTarget(user *model.User, endpoints []*model.Endpoint, includeMihomo bool, templateType string) map[string]string {
+func BuildTemplateContextFromEndpointsForTarget(user *model.User, endpoints []*model.ResolvedNode, includeMihomo bool, templateType string) map[string]string {
 	return pipelineForType(templateType).buildContext(user, endpoints, includeMihomo, "")
 }
 
-func BuildTemplateContextFromEndpointsForTargetWithBaseURL(user *model.User, endpoints []*model.Endpoint, includeMihomo bool, templateType string, baseURL string) map[string]string {
+func BuildTemplateContextFromEndpointsForTargetWithBaseURL(user *model.User, endpoints []*model.ResolvedNode, includeMihomo bool, templateType string, baseURL string) map[string]string {
 	return pipelineForType(templateType).buildContext(user, endpoints, includeMihomo, baseURL)
 }
 
-func BuildTemplateContext(user *model.User, nodes []*model.Node, includeMihomo bool) map[string]string {
-	var endpoints []*model.Endpoint
+func BuildTemplateContext(user *model.User, nodes []*model.Endpoint, includeMihomo bool) map[string]string {
+	var endpoints []*model.ResolvedNode
 	userUUID := user.Token
-	if user.UUID != nil && *user.UUID != "" {
-		userUUID = *user.UUID
-	}
 	var password *string
-	if user.Password != nil && *user.Password != "" {
-		password = user.Password
-	} else if user.Token != "" {
+	if user.Token != "" {
 		password = &user.Token
 	}
 	for i, node := range nodes {
@@ -203,8 +194,8 @@ func BuildTemplateContext(user *model.User, nodes []*model.Node, includeMihomo b
 		if tag == "" {
 			tag = node.NodeName
 		}
-		endpoints = append(endpoints, &model.Endpoint{
-			Node:      node,
+		endpoints = append(endpoints, &model.ResolvedNode{
+			Endpoint:      node,
 			Tag:       tag,
 			UUID:      userUUID,
 			Password:  password,

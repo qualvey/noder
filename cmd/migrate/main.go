@@ -22,16 +22,16 @@ import (
 )
 
 var tables = []string{
-	"user", "node", "usernodelink", "endpoint", "distfile", "user_download_log",
+	"user", "endpoints", "distfile", "user_download_log",
 	"template", "templatehistory", "template_branch", "appsetting",
 	"credentials", "access_grants", "agent_nodes", "endpoint_agent_bindings",
 	"agent_bootstrap_tokens",
-	"credential_deployments", "legacy_migration_map",
+	"credential_deployments",
 }
 
 var tablesWithSequence = []string{
-	"user", "node", "endpoint", "distfile", "user_download_log", "template",
-	"templatehistory", "template_branch", "legacy_migration_map",
+	"user", "endpoints", "distfile", "user_download_log", "template",
+	"templatehistory", "template_branch",
 }
 
 type columnInfo struct {
@@ -119,9 +119,6 @@ func run(ctx context.Context, sourcePath string, replace bool, filesSource, file
 	// SQLite files that predate settings/templates/canonical projections.
 	if err := db.SeedDefaultData(ctx); err != nil {
 		return fmt.Errorf("seed PostgreSQL defaults: %w", err)
-	}
-	if err := db.ProjectLegacyData(ctx); err != nil {
-		return fmt.Errorf("project canonical data: %w", err)
 	}
 	if filesSource != "" && filesDestination != "" {
 		if err := copyFiles(filesSource, filesDestination); err != nil {

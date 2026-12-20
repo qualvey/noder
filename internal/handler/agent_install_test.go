@@ -46,7 +46,7 @@ func TestAgentBootstrapTokenExchangeIsOneTime(t *testing.T) {
 		t.Fatalf("create agent: %d %s", createResp.Code, createResp.Body.String())
 	}
 
-	node := &model.Node{
+	node := &model.Endpoint{
 		Tag: "in-443", NodeName: "install endpoint", Protocol: "vless",
 		ServerAddress: "127.0.0.1", ServerPort: 443, IsActive: true, Status: "active",
 	}

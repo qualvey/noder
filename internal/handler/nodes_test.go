@@ -23,24 +23,16 @@ func TestDeleteNodeRemovesUserEndpointsAndLinks(t *testing.T) {
 		t.Fatalf("delete node returned %d: %s", response.Code, response.Body.String())
 	}
 
-	var node model.Node
+	var node model.Endpoint
 	if err := db.DB.NewSelect().Model(&node).Where("id = ?", 1).Scan(t.Context()); err == nil {
 		t.Fatal("deleted node is still present")
 	}
 
-	endpointCount, err := db.DB.NewSelect().Model((*model.Endpoint)(nil)).Where("node_id = ?", 1).Count(t.Context())
+	grantCount, err := db.DB.NewSelect().Model((*model.AccessGrant)(nil)).Where("endpoint_id = ?", 1).Count(t.Context())
 	if err != nil {
-		t.Fatalf("count endpoints: %v", err)
+		t.Fatalf("count access grants: %v", err)
 	}
-	if endpointCount != 0 {
-		t.Fatalf("expected no endpoints for deleted node, got %d", endpointCount)
-	}
-
-	linkCount, err := db.DB.NewSelect().Model((*model.UserNodeLink)(nil)).Where("node_id = ?", 1).Count(t.Context())
-	if err != nil {
-		t.Fatalf("count user-node links: %v", err)
-	}
-	if linkCount != 0 {
-		t.Fatalf("expected no user-node links for deleted node, got %d", linkCount)
+	if grantCount != 0 {
+		t.Fatalf("expected no access grants for deleted endpoint, got %d", grantCount)
 	}
 }

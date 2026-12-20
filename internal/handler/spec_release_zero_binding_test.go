@@ -18,7 +18,7 @@ func TestSpec_V3_Provision_ZeroBinding_FailedEvent(t *testing.T) {
 	defer cleanup()
 
 	code := "ep-spec-zero-01"
-	node := &model.Node{Tag: "spec-zero-tuic", Protocol: "tuic", ServerAddress: "127.0.0.1", ServerPort: 443, IsActive: true, Status: "active", EndpointCode: &code}
+	node := &model.Endpoint{Tag: "spec-zero-tuic", Protocol: "tuic", ServerAddress: "127.0.0.1", ServerPort: 443, IsActive: true, Status: "active", EndpointCode: &code}
 	if _, err := db.DB.NewInsert().Model(node).Exec(t.Context()); err != nil {
 		t.Fatalf("insert node: %v", err)
 	}

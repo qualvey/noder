@@ -282,10 +282,6 @@ func verifyUserPassword(user *model.User, password string) bool {
 		}
 		return false
 	}
-	// legacy fallback: plaintext Password column (admin-created users)
-	if user.Password != nil && *user.Password != "" {
-		return subtleEq(*user.Password, password)
-	}
 	return false
 }
 
@@ -561,14 +557,6 @@ func evaluateClientAllowed(ctx context.Context, user *model.User, dev *model.Cli
 	var grants []*model.AccessGrant
 	_ = db.DB.NewSelect().Model(&grants).Where("user_id = ?", user.ID).Scan(ctx)
 	if len(grants) == 0 {
-		// legacy fallback: active endpoints imply usable subscription
-		var eps []*model.Endpoint
-		_ = db.DB.NewSelect().Model(&eps).Relation("Node").Where("endpoint.user_id = ?", user.ID).Scan(ctx)
-		for _, ep := range eps {
-			if ep != nil && ep.IsActive && ep.Node != nil && ep.Node.IsActive {
-				return true, "OK"
-			}
-		}
 		return false, "EXPIRED"
 	}
 	hasActive, hasExpired, hasExhausted, hasRevoked := false, false, false, false
@@ -615,10 +603,10 @@ func ClientNodes(w http.ResponseWriter, r *http.Request) {
 	endpoints := getUserActiveEndpoints(auth.User)
 	nodes := make([]map[string]any, 0, len(endpoints))
 	for _, ep := range endpoints {
-		if ep == nil || ep.Node == nil {
+		if ep == nil || ep.Endpoint == nil {
 			continue
 		}
-		n := ep.Node
+		n := ep.Endpoint
 		transport := strings.TrimSpace(n.TransportType)
 		if transport == "" || strings.EqualFold(transport, "direct") {
 			if strings.EqualFold(strings.TrimSpace(n.Security), "reality") {

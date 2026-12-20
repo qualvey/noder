@@ -597,7 +597,7 @@ func ListAgentBindings(w http.ResponseWriter, r *http.Request) {
 	var rows []row
 	err := db.DB.NewSelect().
 		TableExpr("endpoint_agent_bindings AS b").
-		Join("JOIN node AS n ON n.id = b.endpoint_id").
+		Join("JOIN endpoints AS n ON n.id = b.endpoint_id").
 		ColumnExpr("b.endpoint_id, b.status, b.verification_status, b.last_sync_at, b.last_error, b.last_verify_error, b.verified_at").
 		ColumnExpr("n.tag, n.node_name, n.protocol, n.is_active").
 		Where("b.agent_node_id = ?", agentID).
@@ -675,7 +675,7 @@ func AddAgentBindings(w http.ResponseWriter, r *http.Request) {
 	claims := make([]map[string]any, 0, len(uniq))
 	now := time.Now().UTC()
 	for _, eid := range uniq {
-		var node model.Node
+		var node model.Endpoint
 		if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
 			RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": fmt.Sprintf("endpoint %d not found", eid)})
 			return
@@ -739,7 +739,7 @@ func AddAgentBindings(w http.ResponseWriter, r *http.Request) {
 		claims = append(claims, entry)
 		// if needs verification, mark endpoint as pending_verification unless already verified
 		if needsVerification && verificationStatus == model.VerificationStatusPending {
-			_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+			_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).
 				Set("verification_status = ?", model.EndpointVerificationPending).
 				Where("id = ? AND verification_status != ?", eid, model.EndpointVerificationVerified).
 				Exec(r.Context())
@@ -761,7 +761,7 @@ func AddAgentBindings(w http.ResponseWriter, r *http.Request) {
 	var rows []listRow
 	_ = db.DB.NewSelect().
 		TableExpr("endpoint_agent_bindings AS b").
-		Join("JOIN node AS n ON n.id = b.endpoint_id").
+		Join("JOIN endpoints AS n ON n.id = b.endpoint_id").
 		ColumnExpr("b.endpoint_id, b.status, b.verification_status, b.verified_at").
 		ColumnExpr("n.tag, n.node_name, n.protocol, n.is_active").
 		Where("b.agent_node_id = ?", agentID).
@@ -791,7 +791,7 @@ func ListEndpointBindings(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusBadRequest, "invalid endpoint id")
 		return
 	}
-	var node model.Node
+	var node model.Endpoint
 	if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
 		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
 		return
@@ -863,7 +863,7 @@ func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, http.StatusBadRequest, "invalid endpoint id")
 		return
 	}
-	exists, _ := db.DB.NewSelect().Model((*model.Node)(nil)).Where("id = ?", eid).Exists(r.Context())
+	exists, _ := db.DB.NewSelect().Model((*model.Endpoint)(nil)).Where("id = ?", eid).Exists(r.Context())
 	if !exists {
 		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
 		return
@@ -920,7 +920,7 @@ func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var node model.Node
+	var node model.Endpoint
 	_ = db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context())
 	needsVerification := !node.IsAgentless && !strings.EqualFold(node.Protocol, "socks") && !strings.EqualFold(node.Protocol, "socks5")
 	claimsEp := make([]map[string]any, 0, len(uniq))
@@ -982,7 +982,7 @@ func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
 		}
 		claimsEp = append(claimsEp, entry)
 		if needsVerification && verificationStatus == model.VerificationStatusPending {
-			_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+			_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).
 				Set("verification_status = ?", model.EndpointVerificationPending).
 				Where("id = ? AND verification_status != ?", eid, model.EndpointVerificationVerified).
 				Exec(r.Context())
@@ -1090,9 +1090,9 @@ func ListAgentDeployments(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	nodeByID := map[int64]*model.Node{}
+	nodeByID := map[int64]*model.Endpoint{}
 	if len(endpointIDs) > 0 {
-		var nodes []*model.Node
+		var nodes []*model.Endpoint
 		if err := db.DB.NewSelect().Model(&nodes).Where("id IN (?)", bun.In(endpointIDs)).Scan(r.Context()); err == nil {
 			for _, n := range nodes {
 				nodeByID[n.ID] = n
@@ -1211,7 +1211,7 @@ func ClaimAgentBinding(w http.ResponseWriter, r *http.Request) {
 		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "BINDING_NOT_FOUND", "message": "binding not found"})
 		return
 	}
-	var node model.Node
+	var node model.Endpoint
 	if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
 		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
 		return
@@ -1237,7 +1237,7 @@ func ClaimAgentBinding(w http.ResponseWriter, r *http.Request) {
 		Set("last_verify_error = NULL").
 		Set("claim_token_hash = NULL").
 		Where("endpoint_id = ? AND agent_node_id = ?", eid, agentID).Exec(r.Context())
-	_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+	_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).
 		Set("verification_status = ?", model.EndpointVerificationVerified).
 		Set("last_verified_at = ?", now).
 		Where("id = ?", eid).Exec(r.Context())
@@ -1247,7 +1247,7 @@ func ClaimAgentBinding(w http.ResponseWriter, r *http.Request) {
 func GetEndpointVerifyStatus(w http.ResponseWriter, r *http.Request) {
 	eidStr := chi.URLParam(r, "id")
 	eid, _ := strconv.ParseInt(eidStr, 10, 64)
-	var node model.Node
+	var node model.Endpoint
 	if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
 		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
 		return
@@ -1265,7 +1265,7 @@ func GetEndpointVerifyStatus(w http.ResponseWriter, r *http.Request) {
 func TriggerEndpointVerify(w http.ResponseWriter, r *http.Request) {
 	eidStr := chi.URLParam(r, "id")
 	eid, _ := strconv.ParseInt(eidStr, 10, 64)
-	var node model.Node
+	var node model.Endpoint
 	if err := db.DB.NewSelect().Model(&node).Where("id = ?", eid).Scan(r.Context()); err != nil {
 		RespondJSON(w, http.StatusNotFound, map[string]any{"code": 40401, "error": "ENDPOINT_NOT_FOUND", "message": "endpoint not found"})
 		return
@@ -1275,7 +1275,7 @@ func TriggerEndpointVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	_, _ = db.DB.NewUpdate().Model((*model.Node)(nil)).
+	_, _ = db.DB.NewUpdate().Model((*model.Endpoint)(nil)).
 		Set("verification_status = ?", model.EndpointVerificationPending).
 		Where("id = ?", eid).Exec(r.Context())
 	var bindings []*model.EndpointAgentBinding

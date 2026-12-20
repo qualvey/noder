@@ -164,7 +164,7 @@ func TestAgentBindingFlow(t *testing.T) {
 	defer cleanup()
 
 	// create node
-	node := &model.Node{Tag: "vless-01", NodeName: "VLESS 01", Protocol: "vless", ServerAddress: "1.1.1.1", ServerPort: 443, IsActive: true, Status: "active"}
+	node := &model.Endpoint{Tag: "vless-01", NodeName: "VLESS 01", Protocol: "vless", ServerAddress: "1.1.1.1", ServerPort: 443, IsActive: true, Status: "active"}
 	if _, err := db.DB.NewInsert().Model(node).Exec(t.Context()); err != nil {
 		t.Fatalf("insert node %v", err)
 	}
@@ -255,7 +255,7 @@ func TestAgentBindingFlow(t *testing.T) {
 	if wC2.Code != http.StatusOK {
 		t.Fatalf("create ag2 %d %s", wC2.Code, wC2.Body.String())
 	}
-	node2 := &model.Node{Tag: "vless-02", NodeName: "VLESS 02", Protocol: "vless", ServerAddress: "2.2.2.2", ServerPort: 443, IsActive: true, Status: "active"}
+	node2 := &model.Endpoint{Tag: "vless-02", NodeName: "VLESS 02", Protocol: "vless", ServerAddress: "2.2.2.2", ServerPort: 443, IsActive: true, Status: "active"}
 	if _, err := db.DB.NewInsert().Model(node2).Exec(t.Context()); err != nil {
 		t.Fatalf("insert node2 %v", err)
 	}
@@ -384,7 +384,7 @@ func TestEndpointMultiAgentGate(t *testing.T) {
 	defer cleanup()
 	ctx := t.Context()
 
-	node := &model.Node{Tag: "multi-gate", NodeName: "multi-gate", Protocol: "vless", ServerAddress: "9.9.9.9", ServerPort: 443, IsActive: true, Status: "active"}
+	node := &model.Endpoint{Tag: "multi-gate", NodeName: "multi-gate", Protocol: "vless", ServerAddress: "9.9.9.9", ServerPort: 443, IsActive: true, Status: "active"}
 	if _, err := db.DB.NewInsert().Model(node).Exec(ctx); err != nil {
 		t.Fatalf("insert node %v", err)
 	}

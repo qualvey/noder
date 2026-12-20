@@ -12,11 +12,11 @@ import (
 	"noder/internal/model"
 )
 
-func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]any, error) {
-	if ep == nil || ep.Node == nil {
+func BuildSingboxEndpointOutbound(ep *model.ResolvedNode) (map[string]any, error) {
+	if ep == nil || ep.Endpoint == nil {
 		return nil, errors.New("endpoint and node are required")
 	}
-	node := ep.Node
+	node := ep.Endpoint
 	if contract.NormalizeTransportType(node.TransportType) == "xhttp" {
 		return nil, contract.NewBadRequest("sing-box 暂不支持 xhttp 传输层，请使用 Xray 渲染")
 	}
@@ -190,21 +190,15 @@ func BuildSingboxEndpointOutbound(ep *model.Endpoint) (map[string]any, error) {
 	return outbound, nil
 }
 
-func BuildSingboxOutbound(node *model.Node, user *model.User) (map[string]any, error) {
+func BuildSingboxOutbound(node *model.Endpoint, user *model.User) (map[string]any, error) {
 	tag := node.Tag
 	if tag == "" {
 		tag = node.NodeName
 	}
 	userUUID := user.Token
-	if user.UUID != nil && *user.UUID != "" {
-		userUUID = *user.UUID
-	}
 	userPassword := user.Token
-	if user.Password != nil && *user.Password != "" {
-		userPassword = *user.Password
-	}
-	return BuildSingboxEndpointOutbound(&model.Endpoint{
-		Node:     node,
+	return BuildSingboxEndpointOutbound(&model.ResolvedNode{
+		Endpoint:     node,
 		Tag:      tag,
 		UUID:     userUUID,
 		Password: &userPassword,
@@ -241,10 +235,10 @@ func LoadSingboxTemplate() (map[string]any, error) {
 	return res, nil
 }
 
-func GenerateSingboxConfigFromTemplate(cfg map[string]any, endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
-	var activeEndpoints []*model.Endpoint
+func GenerateSingboxConfigFromTemplate(cfg map[string]any, endpoints []*model.ResolvedNode, user *model.User) (map[string]any, error) {
+	var activeEndpoints []*model.ResolvedNode
 	for _, ep := range endpoints {
-		if ep.IsActive && ep.Node != nil && ep.Node.IsActive {
+		if ep.IsActive && ep.Endpoint != nil && ep.Endpoint.IsActive {
 			activeEndpoints = append(activeEndpoints, ep)
 		}
 	}
@@ -321,11 +315,11 @@ func GenerateSingboxConfigFromTemplate(cfg map[string]any, endpoints []*model.En
 	return cfg, nil
 }
 
-func endpointUsesURLTest(ep *model.Endpoint) bool {
+func endpointUsesURLTest(ep *model.ResolvedNode) bool {
 	return ep == nil || ep.IsURLTest == nil || *ep.IsURLTest
 }
 
-func GenerateSingboxConfigFromEndpoints(endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
+func GenerateSingboxConfigFromEndpoints(endpoints []*model.ResolvedNode, user *model.User) (map[string]any, error) {
 	cfg, err := LoadSingboxTemplate()
 	if err != nil {
 		return nil, err
@@ -333,16 +327,11 @@ func GenerateSingboxConfigFromEndpoints(endpoints []*model.Endpoint, user *model
 	return GenerateSingboxConfigFromTemplate(cfg, endpoints, user)
 }
 
-func GenerateSingboxConfig(nodes []*model.Node, user *model.User) (map[string]any, error) {
-	var endpoints []*model.Endpoint
+func GenerateSingboxConfig(nodes []*model.Endpoint, user *model.User) (map[string]any, error) {
+	var endpoints []*model.ResolvedNode
 	userUUID := user.Token
-	if user.UUID != nil && *user.UUID != "" {
-		userUUID = *user.UUID
-	}
 	var pwd *string
-	if user.Password != nil && *user.Password != "" {
-		pwd = user.Password
-	} else if user.Token != "" {
+	if user.Token != "" {
 		pwd = &user.Token
 	}
 
@@ -351,8 +340,8 @@ func GenerateSingboxConfig(nodes []*model.Node, user *model.User) (map[string]an
 		if tag == "" {
 			tag = n.NodeName
 		}
-		endpoints = append(endpoints, &model.Endpoint{
-			Node:      n,
+		endpoints = append(endpoints, &model.ResolvedNode{
+			Endpoint:      n,
 			Tag:       tag,
 			UUID:      userUUID,
 			Password:  pwd,

@@ -83,22 +83,27 @@ func TestUpdateCredentialLegacyMappedRejected(t *testing.T) {
 	ctx := context.Background()
 
 	node := seedV3Node(t, "cred-leg-vless", "ep-cred-leg", "vless")
-	body := map[string]any{
-		"name": "legacy-cred-user",
-		"endpoints": []map[string]any{
-			{"node_id": node.ID, "tag": "leg-ep"},
-		},
+	u := &model.User{Name: "cred-user", Token: uuid.NewString(), IsActive: true, Status: "active"}
+	if _, err := db.DB.NewInsert().Model(u).Exec(ctx); err != nil {
+		t.Fatal(err)
 	}
-	w := doAdmin(t, r, "POST", "/api/users/", body)
-	if w.Code != http.StatusOK {
-		t.Fatalf("create user status=%d body=%s", w.Code, w.Body.String())
+	credID := uuid.NewString()
+	cred := &model.Credential{
+		ID: credID, UserID: u.ID, Scheme: "vless", UUIDValue: new(uuid.NewString()),
+		SecretConfig: "{}", Status: model.CredentialStatusActive,
 	}
-	var m model.LegacyMigrationMap
-	if err := db.DB.NewSelect().Model(&m).Order("id DESC").Limit(1).Scan(ctx); err != nil {
-		t.Fatalf("migration map not found: %v", err)
+	if _, err := db.DB.NewInsert().Model(cred).Exec(ctx); err != nil {
+		t.Fatal(err)
 	}
-	w2 := doAdmin(t, r, "PUT", "/api/credentials/"+m.CredentialID, map[string]any{"uuid_value": uuid.NewString()})
-	if w2.Code != http.StatusConflict {
-		t.Fatalf("expected 409 for legacy-mapped, got %d %s", w2.Code, w2.Body.String())
+	if _, err := db.DB.NewInsert().Model(&model.AccessGrant{
+		ID: uuid.NewString(), UserID: u.ID, EndpointID: node.ID, CredentialID: credID,
+		Status: model.AccessGrantStatusActive, OverrideConfig: "{}",
+	}).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	newUUID := uuid.NewString()
+	w2 := doAdmin(t, r, "PUT", "/api/credentials/"+credID, map[string]any{"uuid_value": newUUID})
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 rotating credential without legacy lock, got %d %s", w2.Code, w2.Body.String())
 	}
 }

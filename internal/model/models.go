@@ -1,26 +1,15 @@
 package model
 
 import (
-	"encoding/json"
-	"sort"
-	"strconv"
 	"time"
 
 	"github.com/uptrace/bun"
 )
 
-// UserNodeLink 多对多关联表
-type UserNodeLink struct {
-	bun.BaseModel `bun:"table:usernodelink"`
-	UserID        int64 `bun:"user_id,pk"`
-	User          *User `bun:"rel:belongs-to,join:user_id=id"`
-	NodeID        int64 `bun:"node_id,pk"`
-	Node          *Node `bun:"rel:belongs-to,join:node_id=id"`
-}
-
-// Node 节点模型
-type Node struct {
-	bun.BaseModel `bun:"table:node"`
+// Endpoint 入口机协议参数实体（对应 3x-ui Inbound；原 node 表已重命名为 endpoints）。
+// 只保存实际连接地址、端口、协议及协议参数，不保存任何用户凭证。
+type Endpoint struct {
+	bun.BaseModel `bun:"table:endpoints"`
 
 	ID  int64  `bun:"id,pk,autoincrement" json:"id"`
 	Tag string `bun:"tag,notnull" json:"tag"`
@@ -60,12 +49,10 @@ type Node struct {
 	ListenPort         *int       `bun:"listen_port" json:"listen_port,omitempty"`
 	VerificationStatus string     `bun:"verification_status,notnull,default:'verified'" json:"verification_status"`
 	LastVerifiedAt     *time.Time `bun:"last_verified_at" json:"last_verified_at,omitempty"`
-
-	Users []*User `bun:"m2m:usernodelink,join:Node=User" json:"-"`
 }
 
 // EffectiveInboundTag returns the Xray inbound tag for agent operations.
-func (n *Node) EffectiveInboundTag() string {
+func (n *Endpoint) EffectiveInboundTag() string {
 	if n == nil {
 		return ""
 	}
@@ -152,7 +139,7 @@ type AccessGrant struct {
 	UserID         int64       `bun:"user_id,notnull" json:"user_id"`
 	User           *User       `bun:"rel:belongs-to,join:user_id=id" json:"-"`
 	EndpointID     int64       `bun:"endpoint_id,notnull" json:"endpoint_id"`
-	Endpoint       *Node       `bun:"rel:belongs-to,join:endpoint_id=id" json:"endpoint,omitempty"`
+	Endpoint       *Endpoint   `bun:"rel:belongs-to,join:endpoint_id=id" json:"endpoint,omitempty"`
 	CredentialID   string      `bun:"credential_id,notnull" json:"credential_id"`
 	ExternalRef    *string     `bun:"external_ref,nullzero" json:"-"` // 外部权益引用（Mall 的 order_item_id）；NULL 表示历史/手工开通
 	Credential     *Credential `bun:"rel:belongs-to,join:credential_id=id" json:"-"`
@@ -303,20 +290,6 @@ type AgentTrafficReport struct {
 	CreatedAt     time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
 }
 
-// LegacyMigrationMap keeps the integer IDs needed to audit and replay an old
-// SQLite import after canonical UUIDs have been assigned.
-type LegacyMigrationMap struct {
-	bun.BaseModel    `bun:"table:legacy_migration_map"`
-	ID               int64     `bun:"id,pk,autoincrement" json:"id"`
-	LegacyUserID     int64     `bun:"legacy_user_id,notnull" json:"legacy_user_id"`
-	LegacyNodeID     *int64    `bun:"legacy_node_id" json:"legacy_node_id,omitempty"`
-	LegacyEndpointID int64     `bun:"legacy_endpoint_id,notnull,unique" json:"legacy_endpoint_id"`
-	CredentialID     string    `bun:"credential_id,notnull" json:"credential_id"`
-	AccessGrantID    *string   `bun:"access_grant_id" json:"access_grant_id,omitempty"`
-	Conflict         *string   `bun:"conflict" json:"conflict,omitempty"`
-	CreatedAt        time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
-}
-
 // SubscriptionOperation provides idempotency for extend/quota operations
 // keyed by Mall order_item_id (external_ref semantics, but for operations
 // against an existing grant rather than grant creation).
@@ -445,129 +418,41 @@ type RequestLog struct {
 	CreatedAt    time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
 }
 
-// Endpoint 完整节点实体（入口节点 + 鉴权凭证 + 路由 Tag）
-type Endpoint struct {
-	bun.BaseModel `bun:"table:endpoint"`
+// ResolvedNode 是动态领域对象（Endpoint + Credential + AccessGrant），不建立独立持久化表。
+// 仅在订阅导出、模板渲染等读路径中按有效 AccessGrant 实时组装。
+type ResolvedNode struct {
+	ID         int64     `json:"id"`
+	GrantID    string    `json:"grant_id,omitempty"`
+	UserID     int64     `json:"user_id"`
+	EndpointID *int64    `json:"endpoint_id,omitempty"`
+	Endpoint   *Endpoint `json:"endpoint,omitempty"`
 
-	ID     int64  `bun:"id,pk,autoincrement" json:"id"`
-	UserID int64  `bun:"user_id,notnull" json:"user_id"`
-	User   *User  `bun:"rel:belongs-to,join:user_id=id" json:"-"`
-	NodeID *int64 `bun:"node_id" json:"node_id"`
-	Node   *Node  `bun:"rel:belongs-to,join:node_id=id" json:"node,omitempty"`
-
-	Tag      string  `bun:"tag,notnull" json:"tag"`
-	UUID     string  `bun:"uuid,notnull" json:"uuid"`
-	Username *string `bun:"username" json:"username,omitempty"`
-	Password *string `bun:"password" json:"password,omitempty"`
-	Status   string  `bun:"status,notnull,default:'active'" json:"status"`
-	Country  *string `bun:"country" json:"country,omitempty"`
-	// Do not declare a Bun default here. Bun treats zero values on INSERT as
-	// DEFAULT when the field has a SQL default, which turns an explicitly
-	// disabled endpoint back on (the database default is true).
-	IsActive  bool  `bun:"is_active,notnull" json:"is_active"`
-	IsURLTest *bool `bun:"is_urltest,notnull,default:true" json:"is_urltest"`
-	// Zero is a valid order. A Bun default would make multi-row inserts derive
-	// the INSERT columns from the first row and drop later non-zero values.
-	SortOrder int     `bun:"sort_order,notnull" json:"sort_order"`
-	Remark    *string `bun:"remark" json:"remark,omitempty"`
-
-	CreatedAt time.Time `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
-	UpdatedAt time.Time `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
+	Tag       string  `json:"tag"`
+	UUID      string  `json:"uuid"`
+	Username  *string `json:"username,omitempty"`
+	Password  *string `json:"password,omitempty"`
+	Status    string  `json:"status"`
+	Country   *string `json:"country,omitempty"`
+	IsActive  bool    `json:"is_active"`
+	IsURLTest *bool   `json:"is_urltest,omitempty"`
+	SortOrder int     `json:"sort_order"`
+	Remark    *string `json:"remark,omitempty"`
 }
 
-// User 用户模型
+// User 账号实体（商城侧由 external_id 关联，手动管理时 external_id 为空）。
 type User struct {
 	bun.BaseModel `bun:"table:user"`
 
-	ID                 int64   `bun:"id,pk,autoincrement" json:"id"`
-	ExternalID         *string `bun:"external_id,unique" json:"external_id,omitempty"`
-	Name               string  `bun:"name,notnull" json:"name"`
-	Token              string  `bun:"token,notnull,unique" json:"token"`
-	IsActive           bool    `bun:"is_active,notnull,default:true" json:"is_active"`
-	Status             string  `bun:"status,notnull,default:'active'" json:"status"`
-	UUID               *string `bun:"uuid" json:"uuid,omitempty"`
-	Password           *string `bun:"password" json:"password,omitempty"`
-	PasswordHash       *string `bun:"password_hash" json:"-"`
-	Remark             *string `bun:"remark" json:"remark,omitempty"`
-	ConfigOverride     *string `bun:"config_override" json:"config_override,omitempty"`
-	NodeOrder          *string `bun:"node_order" json:"node_order,omitempty"`
-	TemplateBranchID   *int64  `bun:"template_branch_id" json:"template_branch_id,omitempty"`
-	IndependentNodeIDs *string `bun:"independent_node_ids" json:"independent_node_ids,omitempty"`
-
-	Endpoints []*Endpoint `bun:"rel:has-many,join:id=user_id" json:"endpoints,omitempty"`
-	Nodes     []*Node     `bun:"m2m:usernodelink,join:User=Node" json:"-"`
-
-	// 序列化时动态装配
-	NodeIDs []int64 `bun:"-" json:"node_ids"`
-}
-
-func (u *User) GetIndependentNodeIDs() map[int64]bool {
-	result := make(map[int64]bool)
-	if u.IndependentNodeIDs == nil {
-		return result
-	}
-	var ids []int64
-	if json.Unmarshal([]byte(*u.IndependentNodeIDs), &ids) == nil {
-		for _, id := range ids {
-			result[id] = true
-		}
-	}
-	return result
-}
-
-// GetSortedNodeIDs 返回该用户实际关联的、按 user.NodeOrder 优先排定的节点 ID 列表
-func (u *User) GetSortedNodeIDs() []int64 {
-	actualMap := make(map[int64]bool)
-	for _, n := range u.Nodes {
-		actualMap[n.ID] = true
-	}
-
-	var orderedList []int64
-	if u.NodeOrder != nil && *u.NodeOrder != "" {
-		var parsed []any
-		if err := json.Unmarshal([]byte(*u.NodeOrder), &parsed); err == nil {
-			for _, item := range parsed {
-				switch v := item.(type) {
-				case float64:
-					orderedList = append(orderedList, int64(v))
-				case string:
-					if id, err := strconv.ParseInt(v, 10, 64); err == nil {
-						orderedList = append(orderedList, id)
-					}
-				}
-			}
-		}
-	}
-
-	seen := make(map[int64]bool)
-	var result []int64
-	for _, id := range orderedList {
-		if actualMap[id] && !seen[id] {
-			result = append(result, id)
-			seen[id] = true
-		}
-	}
-	for _, n := range u.Nodes {
-		if !seen[n.ID] {
-			result = append(result, n.ID)
-			seen[n.ID] = true
-		}
-	}
-	return result
-}
-
-// GetActiveEndpoints 返回该用户已启用且对应物理入口节点也启用的端点列表（按 SortOrder 排序，排除 socks5 独立业务线）
-func (u *User) GetActiveEndpoints() []*Endpoint {
-	var res []*Endpoint
-	for _, ep := range u.Endpoints {
-		if ep.IsActive && ep.Node != nil && ep.Node.IsActive && ep.Node.Protocol != "socks5" {
-			res = append(res, ep)
-		}
-	}
-	sort.SliceStable(res, func(i, j int) bool {
-		return res[i].SortOrder < res[j].SortOrder
-	})
-	return res
+	ID               int64   `bun:"id,pk,autoincrement" json:"id"`
+	ExternalID       *string `bun:"external_id,unique" json:"external_id,omitempty"`
+	Name             string  `bun:"name,notnull" json:"name"`
+	Token            string  `bun:"token,notnull,unique" json:"token"`
+	IsActive         bool    `bun:"is_active,notnull,default:true" json:"is_active"`
+	Status           string  `bun:"status,notnull,default:'active'" json:"status"`
+	PasswordHash     *string `bun:"password_hash" json:"-"`
+	Remark           *string `bun:"remark" json:"remark,omitempty"`
+	ConfigOverride   *string `bun:"config_override" json:"config_override,omitempty"`
+	TemplateBranchID *int64  `bun:"template_branch_id" json:"template_branch_id,omitempty"`
 }
 
 // DistFile 分发文件模型

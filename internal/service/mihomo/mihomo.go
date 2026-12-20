@@ -19,11 +19,11 @@ var NodeProxyTypes = map[string]bool{
 	"ssh": true, "shadowtls": true,
 }
 
-func BuildMihomoEndpointProxy(ep *model.Endpoint) (map[string]any, error) {
-	if ep == nil || ep.Node == nil {
+func BuildMihomoEndpointProxy(ep *model.ResolvedNode) (map[string]any, error) {
+	if ep == nil || ep.Endpoint == nil {
 		return nil, errors.New("endpoint and node are required")
 	}
-	node := ep.Node
+	node := ep.Endpoint
 	if contract.NormalizeTransportType(node.TransportType) == "xhttp" {
 		return nil, contract.NewBadRequest("Mihomo 暂不支持 xhttp 传输层，请使用 Xray 渲染")
 	}
@@ -151,21 +151,15 @@ func BuildMihomoEndpointProxy(ep *model.Endpoint) (map[string]any, error) {
 	return proxy, nil
 }
 
-func BuildMihomoProxy(node *model.Node, user *model.User) (map[string]any, error) {
+func BuildMihomoProxy(node *model.Endpoint, user *model.User) (map[string]any, error) {
 	tag := node.Tag
 	if tag == "" {
 		tag = node.NodeName
 	}
 	userUUID := user.Token
-	if user.UUID != nil && *user.UUID != "" {
-		userUUID = *user.UUID
-	}
 	userPassword := user.Token
-	if user.Password != nil && *user.Password != "" {
-		userPassword = *user.Password
-	}
-	return BuildMihomoEndpointProxy(&model.Endpoint{
-		Node:     node,
+	return BuildMihomoEndpointProxy(&model.ResolvedNode{
+		Endpoint:     node,
 		Tag:      tag,
 		UUID:     userUUID,
 		Password: &userPassword,
@@ -201,7 +195,7 @@ func LoadMihomoTemplate() map[string]any {
 	}
 }
 
-func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.User) (map[string]any, error) {
+func GenerateMihomoConfigFromEndpoints(endpoints []*model.ResolvedNode, user *model.User) (map[string]any, error) {
 	cfg := LoadMihomoTemplate()
 
 	var tplProxies []any
@@ -222,7 +216,7 @@ func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.
 	var realProxies []map[string]any
 	var proxyNames []string
 	for _, ep := range endpoints {
-		if ep.IsActive && ep.Node != nil && ep.Node.IsActive {
+		if ep.IsActive && ep.Endpoint != nil && ep.Endpoint.IsActive {
 			p, err := BuildMihomoEndpointProxy(ep)
 			if err != nil {
 				return nil, err
@@ -301,16 +295,11 @@ func GenerateMihomoConfigFromEndpoints(endpoints []*model.Endpoint, user *model.
 	return cfg, nil
 }
 
-func GenerateMihomoConfig(nodes []*model.Node, user *model.User) (map[string]any, error) {
-	var endpoints []*model.Endpoint
+func GenerateMihomoConfig(nodes []*model.Endpoint, user *model.User) (map[string]any, error) {
+	var endpoints []*model.ResolvedNode
 	userUUID := user.Token
-	if user.UUID != nil && *user.UUID != "" {
-		userUUID = *user.UUID
-	}
 	var pwd *string
-	if user.Password != nil && *user.Password != "" {
-		pwd = user.Password
-	} else if user.Token != "" {
+	if user.Token != "" {
 		pwd = &user.Token
 	}
 
@@ -319,8 +308,8 @@ func GenerateMihomoConfig(nodes []*model.Node, user *model.User) (map[string]any
 		if tag == "" {
 			tag = n.NodeName
 		}
-		endpoints = append(endpoints, &model.Endpoint{
-			Node:      n,
+		endpoints = append(endpoints, &model.ResolvedNode{
+			Endpoint:      n,
 			Tag:       tag,
 			UUID:      userUUID,
 			Password:  pwd,
@@ -332,7 +321,7 @@ func GenerateMihomoConfig(nodes []*model.Node, user *model.User) (map[string]any
 	return GenerateMihomoConfigFromEndpoints(endpoints, user)
 }
 
-func BuildMihomoConfigYAMLFromEndpoints(endpoints []*model.Endpoint, user *model.User) ([]byte, error) {
+func BuildMihomoConfigYAMLFromEndpoints(endpoints []*model.ResolvedNode, user *model.User) ([]byte, error) {
 	cfg, err := GenerateMihomoConfigFromEndpoints(endpoints, user)
 	if err != nil {
 		return nil, err
@@ -340,7 +329,7 @@ func BuildMihomoConfigYAMLFromEndpoints(endpoints []*model.Endpoint, user *model
 	return yaml.Marshal(cfg)
 }
 
-func BuildMihomoConfigYAML(nodes []*model.Node, user *model.User) ([]byte, error) {
+func BuildMihomoConfigYAML(nodes []*model.Endpoint, user *model.User) ([]byte, error) {
 	cfg, err := GenerateMihomoConfig(nodes, user)
 	if err != nil {
 		return nil, err

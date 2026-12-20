@@ -58,9 +58,9 @@ func decodeData(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 	return map[string]any{"code": resp["code"], "message": resp["message"], "data": data, "error": resp["error"]}
 }
 
-func seedV3Node(t *testing.T, tag, code, protocol string) *model.Node {
+func seedV3Node(t *testing.T, tag, code, protocol string) *model.Endpoint {
 	t.Helper()
-	n := &model.Node{
+	n := &model.Endpoint{
 		Tag: tag, NodeName: tag, Protocol: protocol,
 		ServerAddress: "198.51.100.1", ServerPort: 443,
 		EndpointCode: &code, IsActive: true, Status: "active",
@@ -441,7 +441,7 @@ func TestV3ProvisionSocksInstantDeliver(t *testing.T) {
 	ctx := context.Background()
 
 	country := "US"
-	s5 := &model.Node{
+	s5 := &model.Endpoint{
 		Tag: "US-Socks-01", NodeName: "US-Socks-01", Protocol: "socks5",
 		ServerAddress: "198.51.100.99", ServerPort: 1080, Country: &country,
 		EndpointCode: new("ep-socks-us-01"), IsActive: true, Status: "active",

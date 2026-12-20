@@ -155,7 +155,7 @@ func buildDispatchInfo(ctx context.Context, grant *model.AccessGrant) map[string
 			waiting >= int64(DispatchStallThreshold.Seconds()),
 	}
 	if grant.EndpointID > 0 {
-		var ep model.Node
+		var ep model.Endpoint
 		if err := db.DB.NewSelect().Model(&ep).Where("id = ?", grant.EndpointID).Scan(ctx); err == nil {
 			if ep.EndpointCode != nil {
 				info["endpointId"] = *ep.EndpointCode
