@@ -83,7 +83,25 @@ func OpenDB() (*bun.DB, error) {
 	return DB, nil
 }
 
+func tableExists(ctx context.Context, name string) bool {
+	var count int
+	if config.DatabaseURL != "" {
+		err := DB.NewRaw("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?", name).Scan(ctx, &count)
+		return err == nil && count > 0
+	}
+	err := DB.NewRaw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", name).Scan(ctx, &count)
+	return err == nil && count > 0
+}
+
 func CreateDBAndTables(ctx context.Context) error {
+	// 兼容旧库迁移：必须在 CreateTable(endpoints) 之前完成 node -> endpoints 重命名，
+	// 否则会先建出一张空的 endpoints 表，导致重命名静默失败并误触发种子数据写入。
+	if tableExists(ctx, "node") && !tableExists(ctx, "endpoints") {
+		if _, err := DB.ExecContext(ctx, "ALTER TABLE node RENAME TO endpoints"); err != nil {
+			return fmt.Errorf("rename node table to endpoints: %w", err)
+		}
+	}
+
 	models := []any{
 		(*model.Endpoint)(nil),
 		(*model.User)(nil),
@@ -149,9 +167,6 @@ func CreateDBAndTables(ctx context.Context) error {
 	`); err != nil {
 		return err
 	}
-
-	// 兼容旧库迁移：若仍存在 node 表则重命名为 endpoints
-	_, _ = DB.ExecContext(ctx, "ALTER TABLE node RENAME TO endpoints")
 
 	// 兼容旧库迁移 (ALTER TABLE endpoints)
 	epCols := []string{"public_key", "short_id", "fingerprint", "flow", "remark", "tag", "congestion_control", "sort_order", "country", "status", "config", "inbound_tag"}
@@ -386,9 +401,10 @@ func SeedDefaultData(ctx context.Context) error {
 	// 确保默认模板存在
 	seedTemplates(ctx)
 
-	// 检查是否有入口机端点
-	count, _ := DB.NewSelect().Model((*model.Endpoint)(nil)).Count(ctx)
-	if count > 0 {
+	// 检查是否已有入口机端点或用户（避免存量库在任何情况下误写种子数据）
+	epCount, _ := DB.NewSelect().Model((*model.Endpoint)(nil)).Count(ctx)
+	userCount, _ := DB.NewSelect().Model((*model.User)(nil)).Count(ctx)
+	if epCount > 0 || userCount > 0 {
 		return nil
 	}
 

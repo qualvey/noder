@@ -174,3 +174,115 @@ func TestRevokeCredentialCreatesDeployment(t *testing.T) {
 		t.Fatalf("expected no active nodes after credential revoke, got %d", len(resolved))
 	}
 }
+
+func TestUpgradeLegacyNodeTablePreservesSubscriptions(t *testing.T) {
+	config.Init(t.TempDir())
+	database, err := OpenDB()
+	if err != nil {
+		t.Fatalf("OpenDB failed: %v", err)
+	}
+	ctx := t.Context()
+
+	// 模拟升级前的旧库结构：存在 node、user(含 my-secret-token)、credentials、access_grants
+	legacyDDL := `
+	CREATE TABLE node (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tag VARCHAR NOT NULL,
+		endpoint_code VARCHAR,
+		node_name VARCHAR,
+		protocol VARCHAR NOT NULL,
+		server_address VARCHAR NOT NULL,
+		server_port INTEGER NOT NULL,
+		method VARCHAR,
+		security VARCHAR,
+		sni VARCHAR,
+		transport_type VARCHAR,
+		path VARCHAR,
+		is_active BOOLEAN NOT NULL DEFAULT TRUE,
+		status VARCHAR NOT NULL DEFAULT 'active'
+	);
+	INSERT INTO node (id, tag, endpoint_code, node_name, protocol, server_address, server_port, security, is_active, status)
+	VALUES (2, 'prod-vless-02', 'ep-2', 'Prod VLESS', 'vless', 'prod.example.com', 443, 'reality', 1, 'active');
+
+	CREATE TABLE "user" (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		external_id VARCHAR UNIQUE,
+		name VARCHAR NOT NULL,
+		token VARCHAR NOT NULL UNIQUE,
+		is_active BOOLEAN NOT NULL DEFAULT TRUE,
+		status VARCHAR NOT NULL DEFAULT 'active'
+	);
+	INSERT INTO "user" (id, name, token, is_active, status) VALUES (1, '张三', 'my-secret-token', 1, 'active');
+
+	CREATE TABLE credentials (
+		id VARCHAR PRIMARY KEY,
+		user_id INTEGER NOT NULL,
+		scheme VARCHAR NOT NULL,
+		display_name VARCHAR,
+		uuid_value VARCHAR,
+		username VARCHAR,
+		password_ciphertext VARCHAR,
+		secret_config VARCHAR NOT NULL DEFAULT '{}',
+		status VARCHAR NOT NULL DEFAULT 'active',
+		is_default BOOLEAN NOT NULL DEFAULT FALSE,
+		expires_at TIMESTAMP,
+		revoked_at TIMESTAMP,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	INSERT INTO credentials (id, user_id, scheme, uuid_value, status)
+	VALUES ('cred-old-1', 1, 'vless', '11111111-1111-4111-8111-111111111111', 'active');
+
+	CREATE TABLE access_grants (
+		id VARCHAR PRIMARY KEY,
+		user_id INTEGER NOT NULL,
+		endpoint_id INTEGER NOT NULL,
+		credential_id VARCHAR NOT NULL,
+		display_name VARCHAR,
+		tag_override VARCHAR,
+		status VARCHAR NOT NULL DEFAULT 'active',
+		is_urltest BOOLEAN NOT NULL DEFAULT TRUE,
+		sort_order INTEGER NOT NULL DEFAULT 0,
+		override_config VARCHAR NOT NULL DEFAULT '{}',
+		remark VARCHAR,
+		expires_at TIMESTAMP,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	INSERT INTO access_grants (id, user_id, endpoint_id, credential_id, status)
+	VALUES ('grant-old-1', 1, 2, 'cred-old-1', 'active');
+
+	CREATE TABLE usernodelink (user_id INTEGER, node_id INTEGER);
+	CREATE TABLE legacy_migration_map (id INTEGER PRIMARY KEY);
+	CREATE TABLE endpoint (id INTEGER PRIMARY KEY);
+	`
+	if _, err := database.ExecContext(ctx, legacyDDL); err != nil {
+		t.Fatalf("seed legacy schema: %v", err)
+	}
+	_ = database.Close()
+
+	// 重新走完整 InitDB() 升级路径
+	upgraded, err := InitDB()
+	if err != nil {
+		t.Fatalf("InitDB upgrade failed: %v", err)
+	}
+	defer upgraded.Close()
+
+	if tableExists(ctx, "node") {
+		t.Fatal("legacy node table should have been renamed to endpoints")
+	}
+	var eps []*model.Endpoint
+	if err := upgraded.NewSelect().Model(&eps).Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(eps) != 1 || eps[0].Tag != "prod-vless-02" {
+		t.Fatalf("expected original node preserved in endpoints, got %+v", eps)
+	}
+	resolved, err := GetActiveResolvedNodes(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved) != 1 || resolved[0].Endpoint.ServerAddress != "prod.example.com" {
+		t.Fatalf("expected original user subscription preserved, got %+v", resolved)
+	}
+}
