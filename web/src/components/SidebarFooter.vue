@@ -101,6 +101,12 @@ const { t, locale } = useI18n()
   flex-direction: column;
 }
 
+.footer-actions.stacked .icon-btn-action {
+  flex: 0 0 36px;
+  width: 100%;
+  padding: 0;
+}
+
 .icon-btn-action {
   flex: 1;
   height: 36px;

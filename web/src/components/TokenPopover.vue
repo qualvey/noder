@@ -24,46 +24,48 @@ function saveToken() {
 </script>
 
 <template>
-  <div v-if="open" class="token-popover-mask" @mousedown.self="emit('update:open', false)">
-    <div class="token-popover-card">
-      <div class="token-popover-header">
-        <h4>{{ t('nav.adminTokenTitle') }}</h4>
-        <button type="button" class="btn-close" @click="emit('update:open', false)">✕</button>
-      </div>
-      <p class="token-popover-tip">{{ t('nav.adminTokenTip') }}</p>
-      <div class="token-popover-input-wrap">
-        <input
-          :type="showPassword ? 'text' : 'password'"
-          v-model="inputToken"
-          class="form-control"
-          :placeholder="t('nav.adminTokenPlaceholder')"
-        />
-        <button
-          type="button"
-          class="eye-toggle"
-          @click="showPassword = !showPassword"
-        >
-          {{ showPassword ? '👁️' : '🔒' }}
-        </button>
-      </div>
-      <div class="token-popover-footer">
-        <button type="button" class="btn btn-secondary btn-sm" @click="emit('update:open', false)">
-          {{ t('common.cancel') }}
-        </button>
-        <button type="button" class="btn btn-primary btn-sm" @click="saveToken">
-          {{ t('common.save') }}
-        </button>
+  <Teleport to="body">
+    <div v-if="open" class="token-popover-mask" @mousedown.self="emit('update:open', false)">
+      <div class="token-popover-card">
+        <div class="token-popover-header">
+          <h4>{{ t('nav.adminTokenTitle') }}</h4>
+          <button type="button" class="btn-close" @click="emit('update:open', false)">✕</button>
+        </div>
+        <p class="token-popover-tip">{{ t('nav.adminTokenTip') }}</p>
+        <div class="token-popover-input-wrap">
+          <input
+            :type="showPassword ? 'text' : 'password'"
+            v-model="inputToken"
+            class="form-control"
+            :placeholder="t('nav.adminTokenPlaceholder')"
+          />
+          <button
+            type="button"
+            class="eye-toggle"
+            @click="showPassword = !showPassword"
+          >
+            {{ showPassword ? '👁️' : '🔒' }}
+          </button>
+        </div>
+        <div class="token-popover-footer">
+          <button type="button" class="btn btn-secondary btn-sm" @click="emit('update:open', false)">
+            {{ t('common.cancel') }}
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" @click="saveToken">
+            {{ t('common.save') }}
+          </button>
+        </div>
       </div>
     </div>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
 .token-popover-mask {
   position: fixed;
   inset: 0;
-  z-index: 1000;
-  background: rgba(0, 0, 0, 0.45);
+  z-index: 1200;
+  background: var(--overlay);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -71,12 +73,12 @@ function saveToken() {
 }
 
 .token-popover-card {
-  width: 320px;
+  width: min(92vw, 340px);
   background: var(--bg-elevated);
   border: 1px solid var(--border-glass);
   border-radius: 12px;
   padding: 18px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-lg);
   animation: popIn 0.18s ease-out;
 }
 
