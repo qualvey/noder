@@ -14,11 +14,14 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section class="decoy-page">
+  <section class="decoy-page" :class="{ 'is-snowing': unlockError }">
+    <div v-if="unlockError" class="snow-layer" aria-hidden="true">
+      <span v-for="n in 14" :key="n" class="snowflake" :class="`sf-${n}`">❄</span>
+    </div>
     <div class="decoy-window">
       <header class="decoy-header">
         <div class="decoy-brand">
-          <span class="decoy-brand-mark">☁</span>
+          <span class="decoy-brand-mark">{{ unlockError ? '❄' : '☁' }}</span>
           <div>
             <strong>今日天气</strong>
             <span>本地生活助手</span>
@@ -28,18 +31,18 @@ const emit = defineEmits<{
       </header>
 
       <main class="decoy-content">
-        <div class="decoy-location">当前位置 · 晴朗</div>
+        <div class="decoy-location">{{ unlockError ? '当前位置 · 小雪' : '当前位置 · 晴朗' }}</div>
         <div class="decoy-weather">
-          <span class="decoy-sun">☀</span>
+          <span :class="unlockError ? 'decoy-snow' : 'decoy-sun'">{{ unlockError ? '❄' : '☀' }}</span>
           <div>
-            <strong>24°</strong>
-            <span>舒适 · 微风</span>
+            <strong>{{ unlockError ? '-2°' : '24°' }}</strong>
+            <span>{{ unlockError ? '偏冷 · 阵雪' : '舒适 · 微风' }}</span>
           </div>
         </div>
         <div class="decoy-details">
-          <div><span>空气质量</span><strong>良</strong></div>
-          <div><span>湿度</span><strong>48%</strong></div>
-          <div><span>风力</span><strong>2 级</strong></div>
+          <div><span>空气质量</span><strong>{{ unlockError ? '优' : '良' }}</strong></div>
+          <div><span>湿度</span><strong>{{ unlockError ? '82%' : '48%' }}</strong></div>
+          <div><span>风力</span><strong>{{ unlockError ? '3 级' : '2 级' }}</strong></div>
         </div>
 
         <form class="unlock-form" @submit.prevent="emit('submit')">
@@ -75,6 +78,8 @@ const emit = defineEmits<{
 
 <style scoped>
 .decoy-page {
+  position: relative;
+  overflow: hidden;
   min-height: 100vh;
   display: grid;
   place-items: center;
@@ -82,8 +87,59 @@ const emit = defineEmits<{
   background: #eef3f5;
   color: #24333b;
   font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  transition: background 0.35s ease;
+}
+.decoy-page.is-snowing {
+  background: linear-gradient(180deg, #dde7f0 0%, #eaf0f5 100%);
+}
+.snow-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+.snowflake {
+  position: absolute;
+  top: -24px;
+  color: #7ea8cc;
+  opacity: 0.6;
+  font-size: 0.9rem;
+  animation: snowfall linear infinite;
+}
+.sf-1 { left: 6%; font-size: 0.85rem; animation-duration: 7.5s; animation-delay: 0s; }
+.sf-2 { left: 14%; font-size: 1.15rem; animation-duration: 9.2s; animation-delay: -2s; }
+.sf-3 { left: 22%; font-size: 0.75rem; animation-duration: 6.8s; animation-delay: -4s; }
+.sf-4 { left: 31%; font-size: 1.05rem; animation-duration: 8.6s; animation-delay: -1s; }
+.sf-5 { left: 40%; font-size: 0.8rem; animation-duration: 10s; animation-delay: -3.5s; }
+.sf-6 { left: 48%; font-size: 1.2rem; animation-duration: 7.9s; animation-delay: -5.2s; }
+.sf-7 { left: 56%; font-size: 0.9rem; animation-duration: 8.8s; animation-delay: -0.8s; }
+.sf-8 { left: 64%; font-size: 0.7rem; animation-duration: 6.5s; animation-delay: -2.6s; }
+.sf-9 { left: 72%; font-size: 1.1rem; animation-duration: 9.4s; animation-delay: -4.1s; }
+.sf-10 { left: 80%; font-size: 0.85rem; animation-duration: 7.2s; animation-delay: -1.7s; }
+.sf-11 { left: 87%; font-size: 1rem; animation-duration: 8.3s; animation-delay: -3.2s; }
+.sf-12 { left: 93%; font-size: 0.75rem; animation-duration: 7.7s; animation-delay: -5s; }
+.sf-13 { left: 27%; font-size: 0.95rem; animation-duration: 9.8s; animation-delay: -6.1s; }
+.sf-14 { left: 76%; font-size: 1.25rem; animation-duration: 8.1s; animation-delay: -2.9s; }
+@keyframes snowfall {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.65;
+  }
+  88% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(18px, 105vh, 0) rotate(220deg);
+    opacity: 0;
+  }
 }
 .decoy-window {
+  position: relative;
+  z-index: 1;
   width: min(100%, 460px);
   overflow: hidden;
   border: 1px solid #dbe4e7;
@@ -152,6 +208,15 @@ const emit = defineEmits<{
   color: #e9b54f;
   font-size: 3.9rem;
   line-height: 1;
+}
+.decoy-snow {
+  color: #6ba0c9;
+  font-size: 3.9rem;
+  line-height: 1;
+}
+.decoy-page.is-snowing .decoy-brand-mark {
+  background: #dde9f5;
+  color: #4a7fa8;
 }
 .decoy-weather strong {
   color: #30434c;
