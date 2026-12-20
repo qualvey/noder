@@ -143,11 +143,22 @@ Token 下载时进行个性化渲染；远程文件还包含 `source_url`、`cac
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/users` | 查询用户列表（含 `node_ids`） |
+| `GET` | `/api/users` | 查询用户列表（含 `node_ids` 与 Grant 只读投影 `endpoints`） |
 | `GET` | `/api/users/{id}` | 查询单个用户 |
-| `POST` | `/api/users` | 创建用户并绑定节点 |
-| `PUT` | `/api/users/{id}` | 更新用户；`node_ids` 会重建绑定关系 |
-| `DELETE` | `/api/users/{id}` | 删除用户及其绑定 |
+| `POST` | `/api/users` | 仅创建用户基础信息（不绑定节点/凭证） |
+| `PUT` | `/api/users/{id}` | 仅更新基础字段；未知字段（含已废弃的 `endpoints`/`node_ids`/`uuid`/`password`）返回 400 |
+| `DELETE` | `/api/users/{id}` | 删除用户及其凭证与授权 |
+
+节点绑定与凭证开通统一走正表接口：手工开户用
+`POST /api/access-grants` 带 `credential_mode: "new"` 原子建凭证+授权
+（`external_ref` 为 NULL）；商城单由 `provision` 每单建独立凭证+授权。
+
+方案 A 锁定：商城来源 grant（`external_ref` 非空）在 Node 管理台默认锁定。
+通用接口 `PUT /api/access-grants/{id}`、`DELETE /api/access-grants/{id}` 以及
+`PUT /api/credentials/{id}` 若实际改变商城 grant/credential 的字段（值未变的全量
+回填除外）返回 `409`，提示去商城管理后台修改；向含商城 grant 的 credential 以
+`existing` 模式绑新实例同样返回 `409`，手工开通请用 `credential_mode: "new"`。
+服务契约 `extend/quota/revoke` 与待采购池 `assign`、控制台放行不在此范围内。
 
 创建请求示例：
 
@@ -155,7 +166,6 @@ Token 下载时进行个性化渲染；远程文件还包含 `source_url`、`cac
 {
   "name": "alice",
   "is_active": true,
-  "node_ids": [1, 2],
   "config_override": "{\"route\":{\"auto_detect_interface\":true}}"
 }
 ```

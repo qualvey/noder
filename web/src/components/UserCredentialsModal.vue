@@ -71,6 +71,9 @@ const form = ref({ uuid_value: '', username: '', password: '' })
 
 const editingGrantId = ref<string | null>(null)
 const creatingGrantCredId = ref<string | null>(null)
+// 独立新建凭证（credential_mode=new，原子开户）：无凭证时常驻展示，
+// 有凭证时由头部按钮展开；不占用 creatingGrantCredId（那是给既有凭证绑新实例）。
+const creatingIndependent = ref(false)
 const savingGrant = ref(false)
 const grantForm = ref<GrantFormState>(emptyGrantForm())
 
@@ -176,6 +179,16 @@ function grantsOf(c: CredentialView): CredentialGrantView[] {
   return c.grants || []
 }
 
+// 方案 A：商城来源（externalRef 非空）的实例在 Node 侧锁定，
+// 修改一律去商城管理后台；后端对通用写接口同样强制 409。
+function isMallGrant(g: CredentialGrantView) {
+  return !!g.externalRef?.trim()
+}
+
+function credentialHasMallGrant(c: CredentialView) {
+  return grantsOf(c).some((g) => isMallGrant(g))
+}
+
 async function copyValue(val: string, label: string) {
   try {
     await navigator.clipboard.writeText(val)
@@ -219,6 +232,10 @@ async function load() {
 }
 
 function startEdit(c: CredentialView) {
+  if (credentialHasMallGrant(c)) {
+    toast?.(t('users.credentials.mallLockedHint'), 'error')
+    return
+  }
   editingId.value = c.id
   form.value = { uuid_value: c.uuid_value || '', username: c.username || '', password: '' }
 }
@@ -229,6 +246,10 @@ function cancelEdit() {
 }
 
 async function saveEdit(c: CredentialView) {
+  if (credentialHasMallGrant(c)) {
+    toast?.(t('users.credentials.mallLockedHint'), 'error')
+    return
+  }
   const body: { uuid_value?: string; username?: string; password?: string } = {}
   if (form.value.uuid_value.trim() !== (c.uuid_value || '')) body.uuid_value = form.value.uuid_value.trim()
   if (form.value.username.trim() !== (c.username || '')) body.username = form.value.username.trim()
@@ -252,7 +273,12 @@ async function saveEdit(c: CredentialView) {
 }
 
 function startEditGrant(g: CredentialGrantView) {
+  if (isMallGrant(g)) {
+    toast?.(t('users.credentials.mallLockedHint'), 'error')
+    return
+  }
   creatingGrantCredId.value = null
+  creatingIndependent.value = false
   editingGrantId.value = g.id
   const cyc = secondsToCycle(g.cycleSeconds)
   const cycQ = bytesToTraffic(g.cycleQuotaBytes, 'GB')
@@ -279,7 +305,12 @@ function startEditGrant(g: CredentialGrantView) {
 }
 
 function startCreateGrant(c: CredentialView) {
+  if (credentialHasMallGrant(c)) {
+    toast?.(t('users.credentials.mallLockedHint'), 'error')
+    return
+  }
   editingGrantId.value = null
+  creatingIndependent.value = false
   creatingGrantCredId.value = c.id
   const usedEndpoints = new Set(grantsOf(c).map((g) => g.endpointId))
   const available = props.nodes.find((n) => !usedEndpoints.has(n.id))
@@ -292,6 +323,19 @@ function startCreateGrant(c: CredentialView) {
 function cancelGrantEdit() {
   editingGrantId.value = null
   creatingGrantCredId.value = null
+  creatingIndependent.value = false
+}
+
+function startCreateIndependent() {
+  editingGrantId.value = null
+  creatingGrantCredId.value = null
+  creatingIndependent.value = true
+  const usedEndpoints = new Set(credentials.value.flatMap((c) => grantsOf(c).map((g) => g.endpointId)))
+  const available = props.nodes.find((n) => !usedEndpoints.has(n.id))
+  grantForm.value = {
+    ...emptyGrantForm(),
+    endpoint_id: available?.id || props.nodes[0]?.id || 0,
+  }
 }
 
 function toBytes(val: number, unit: TrafficUnit): number {
@@ -307,6 +351,10 @@ function toSeconds(val: number, unit: CycleUnit): number {
 }
 
 async function saveGrantEdit(g: CredentialGrantView) {
+  if (isMallGrant(g)) {
+    toast?.(t('users.credentials.mallLockedHint'), 'error')
+    return
+  }
   savingGrant.value = true
   try {
     const f = grantForm.value
@@ -341,6 +389,10 @@ async function saveGrantEdit(g: CredentialGrantView) {
 }
 
 async function resetGrantTraffic(g: CredentialGrantView) {
+  if (isMallGrant(g)) {
+    toast?.(t('users.credentials.mallLockedHint'), 'error')
+    return
+  }
   savingGrant.value = true
   try {
     await api.accessGrants.update(g.id, { reset_traffic: true })
@@ -386,7 +438,43 @@ async function saveNewGrant(c: CredentialView) {
   }
 }
 
+async function saveIndependentGrant() {
+  if (!props.user || !grantForm.value.endpoint_id) return
+  savingGrant.value = true
+  try {
+    const f = grantForm.value
+    await api.accessGrants.create({
+      user_id: props.user.id,
+      endpoint_id: f.endpoint_id,
+      credential_mode: 'new',
+      status: f.status === 'revoked' ? 'pending' : f.status,
+      starts_at: fromDatetimeLocal(f.starts_at),
+      expires_at: fromDatetimeLocal(f.expires_at),
+      traffic_reset_at: fromDatetimeLocal(f.traffic_reset_at),
+      cycle_seconds: toSeconds(f.cycle_value, f.cycle_unit),
+      cycle_quota_bytes: toBytes(f.cycle_quota_value, f.cycle_quota_unit),
+      traffic_quota_bytes: toBytes(f.traffic_quota_value, f.traffic_quota_unit),
+      speed_limit_mbps: Math.max(0, Math.round(Number(f.speed_limit_mbps) || 0)),
+      client_limit: Math.max(0, Math.round(Number(f.client_limit) || 0)),
+      remark: f.remark || null,
+    })
+    toast?.(t('users.credentials.independentCreated'), 'info')
+    cancelGrantEdit()
+    await load()
+    emit('updated')
+  } catch (e) {
+    savingGrant.value = false
+    toast?.((e as Error).message, 'error')
+  } finally {
+    savingGrant.value = false
+  }
+}
+
 function requestDeleteGrant(g: CredentialGrantView, e: MouseEvent) {
+  if (isMallGrant(g)) {
+    toast?.(t('users.credentials.mallLockedHint'), 'error')
+    return
+  }
   const el = e.currentTarget as Element
   const doDelete = async () => {
     savingGrant.value = true
@@ -415,6 +503,12 @@ watch(
     if (open && props.user) {
       cancelEdit()
       cancelGrantEdit()
+      // 空状态下独立开户表单常驻：打开时按当前节点列表初始化默认端点，
+      // 否则 setup 期 nodes 为空会留下 endpoint_id=0 的空白下拉。
+      grantForm.value = {
+        ...emptyGrantForm(),
+        endpoint_id: props.nodes[0]?.id || 0,
+      }
       void load()
     }
   },
@@ -432,10 +526,78 @@ watch(
       <div class="p-5 max-h-[72vh] overflow-y-auto">
         <div v-if="loading" class="text-center text-sm py-6">{{ t('common.loading') }}</div>
         <div v-else-if="loadError" class="text-center text-sm py-6 text-red-400">{{ loadError }}</div>
-        <div v-else-if="!credentials.length" class="text-center text-sm py-6 text-muted">
-          {{ t('users.credentials.empty') }}
-        </div>
         <div v-else class="flex flex-col gap-4">
+          <!-- 独立新建凭证（credential_mode=new）：无凭证时常驻，是手工开户唯一入口 -->
+          <div
+            v-if="!credentials.length || creatingIndependent"
+            class="flex flex-col gap-3 rounded-lg border border-glass p-3 bg-soft/50"
+          >
+            <div class="text-xs font-semibold">{{ t('users.credentials.newCredential') }}</div>
+            <div v-if="!credentials.length" class="text-xs text-muted">{{ t('users.credentials.empty') }}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label class="flex flex-col gap-1">
+                <span class="text-muted">{{ t('users.credentials.endpoint') }}</span>
+                <select v-model.number="grantForm.endpoint_id" class="form-control text-xs">
+                  <option v-for="n in nodes" :key="n.id" :value="n.id">
+                    {{ n.node_name || n.tag }} ({{ n.protocol.toUpperCase() }})
+                  </option>
+                </select>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-muted">{{ t('users.credentials.status') }}</span>
+                <select v-model="grantForm.status" class="form-control text-xs">
+                  <option value="active">{{ t('users.credentials.statusActive') }}</option>
+                  <option value="pending">{{ t('users.credentials.statusPending') }}</option>
+                </select>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-muted">{{ t('users.credentials.cycleLabel') }}</span>
+                <div class="flex gap-1.5">
+                  <input v-model.number="grantForm.cycle_value" type="number" min="0" class="form-control text-xs flex-1 min-w-0" />
+                  <select v-model="grantForm.cycle_unit" class="form-control text-xs basis-28 shrink-0">
+                    <option value="seconds">{{ t('users.credentials.cycleUnitSeconds') }}</option>
+                    <option value="minutes">{{ t('users.credentials.cycleUnitMinutes') }}</option>
+                    <option value="hours">{{ t('users.credentials.cycleUnitHours') }}</option>
+                    <option value="days">{{ t('users.credentials.cycleUnitDays') }}</option>
+                    <option value="months">{{ t('users.credentials.cycleUnitMonths') }}</option>
+                    <option value="years">{{ t('users.credentials.cycleUnitYears') }}</option>
+                  </select>
+                </div>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-muted">{{ t('users.credentials.trafficQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
+                <div class="flex gap-1.5">
+                  <input v-model.number="grantForm.traffic_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1 min-w-0" />
+                  <select v-model="grantForm.traffic_quota_unit" class="form-control text-xs basis-20 shrink-0">
+                    <option value="MB">MB</option>
+                    <option value="GB">GB</option>
+                    <option value="TB">TB</option>
+                  </select>
+                </div>
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-muted">{{ t('users.credentials.startsAt') }}</span>
+                <input v-model="grantForm.starts_at" type="datetime-local" class="form-control text-xs" />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-muted">{{ t('users.credentials.expiresAt') }}</span>
+                <input v-model="grantForm.expires_at" type="datetime-local" class="form-control text-xs" />
+              </label>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button v-if="credentials.length" type="button" class="btn btn-secondary btn-sm" :disabled="savingGrant" @click="cancelGrantEdit">
+                {{ t('common.cancel') }}
+              </button>
+              <button type="button" class="btn btn-primary btn-sm" :disabled="savingGrant || !grantForm.endpoint_id" @click="saveIndependentGrant">
+                {{ savingGrant ? t('common.loading') : t('common.save') }}
+              </button>
+            </div>
+          </div>
+          <div v-if="credentials.length && !creatingIndependent" class="flex justify-end">
+            <button type="button" class="btn btn-secondary btn-sm" @click="startCreateIndependent">
+              + {{ t('users.credentials.newCredential') }}
+            </button>
+          </div>
           <div
             v-for="c in credentials"
             :key="c.id"
@@ -448,6 +610,11 @@ watch(
               <span class="rounded px-1.5 py-0.5 text-xs" :class="combinedStateClass(c.combinedState)">
                 {{ t('users.credentials.' + c.combinedState) }}
               </span>
+              <span
+                v-if="credentialHasMallGrant(c)"
+                class="rounded bg-blue-500/20 text-blue-300 px-1.5 py-0.5 text-[11px]"
+                :title="t('users.credentials.mallLockedHint')"
+              >{{ t('users.credentials.sourceMall') }} · {{ t('users.credentials.locked') }}</span>
               <span class="text-xs opacity-60">desired={{ c.desiredState }}</span>
               <span class="text-xs opacity-60">applied={{ c.appliedState }}</span>
               <template v-if="c.deployments?.length">
@@ -468,14 +635,14 @@ watch(
               <span v-else class="text-xs text-muted">{{ t('users.credentials.noTargetAgent') }}</span>
               <span class="flex-1"></span>
               <button
-                v-if="creatingGrantCredId !== c.id"
+                v-if="creatingGrantCredId !== c.id && !credentialHasMallGrant(c)"
                 class="btn btn-secondary btn-sm"
                 @click="startCreateGrant(c)"
               >
                 + {{ t('users.credentials.addInstance') }}
               </button>
               <button
-                v-if="editingId !== c.id"
+                v-if="editingId !== c.id && !credentialHasMallGrant(c)"
                 class="btn btn-secondary btn-sm"
                 @click="startEdit(c)"
               >
@@ -493,7 +660,7 @@ watch(
               >{{ c.uuid_value }}</code>
               <span v-else class="text-xs opacity-50">-</span>
             </div>
-            <div class="flex items-center gap-2 text-sm">
+            <div class="flex items-center gap-2 text-sm flex-wrap">
               <span class="text-xs opacity-70 w-14 shrink-0">{{ t('users.credentials.userPass') }}</span>
               <code v-if="c.username" class="font-mono text-xs">{{ c.username }}</code>
               <span v-else class="text-xs opacity-50">-</span>
@@ -515,7 +682,7 @@ watch(
               <div class="flex gap-2">
                 <input
                   v-model="form.username"
-                  class="form-control text-xs flex-1"
+                  class="form-control text-xs flex-1 min-w-0"
                   :placeholder="t('users.credentials.usernamePlaceholder')"
                 />
                 <input
@@ -542,7 +709,7 @@ watch(
 
             <!-- Create New Instance Form -->
             <div
-              v-if="creatingGrantCredId === c.id"
+              v-if="creatingGrantCredId === c.id && !credentialHasMallGrant(c)"
               class="flex flex-col gap-3 rounded-lg border border-glass p-3 bg-soft/50 mt-1"
             >
               <div class="text-xs font-semibold">{{ t('users.credentials.addInstance') }}</div>
@@ -565,8 +732,8 @@ watch(
                 <label class="flex flex-col gap-1">
                   <span class="text-muted">{{ t('users.credentials.cycleLabel') }}</span>
                   <div class="flex gap-1.5">
-                    <input v-model.number="grantForm.cycle_value" type="number" min="0" class="form-control text-xs flex-1" />
-                    <select v-model="grantForm.cycle_unit" class="form-control text-xs w-28">
+                    <input v-model.number="grantForm.cycle_value" type="number" min="0" class="form-control text-xs flex-1 min-w-0" />
+                    <select v-model="grantForm.cycle_unit" class="form-control text-xs basis-28 shrink-0">
                       <option value="seconds">{{ t('users.credentials.cycleUnitSeconds') }}</option>
                       <option value="minutes">{{ t('users.credentials.cycleUnitMinutes') }}</option>
                       <option value="hours">{{ t('users.credentials.cycleUnitHours') }}</option>
@@ -579,8 +746,8 @@ watch(
                 <label class="flex flex-col gap-1">
                   <span class="text-muted">{{ t('users.credentials.trafficQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
                   <div class="flex gap-1.5">
-                    <input v-model.number="grantForm.traffic_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1" />
-                    <select v-model="grantForm.traffic_quota_unit" class="form-control text-xs w-20">
+                    <input v-model.number="grantForm.traffic_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1 min-w-0" />
+                    <select v-model="grantForm.traffic_quota_unit" class="form-control text-xs basis-20 shrink-0">
                       <option value="MB">MB</option>
                       <option value="GB">GB</option>
                       <option value="TB">TB</option>
@@ -618,6 +785,17 @@ watch(
                   <span class="font-medium">{{ g.endpointTag || nodeName(g.endpointId) }}</span>
                   <span v-if="nodeProtocol(g.endpointId)" class="font-mono uppercase opacity-70">{{ nodeProtocol(g.endpointId) }}</span>
                   <span class="rounded px-1.5 py-0.5 text-[11px]" :class="grantStatusClass(g.status)">{{ g.status }}</span>
+                  <span
+                    v-if="g.externalRef"
+                    class="rounded bg-blue-500/20 text-blue-300 px-1.5 py-0.5 text-[11px]"
+                    :title="g.externalRef"
+                  >{{ t('users.credentials.sourceMall') }}</span>
+                  <span v-else class="rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted">{{ t('users.credentials.sourceManual') }}</span>
+                  <span
+                    v-if="isMallGrant(g)"
+                    class="rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted"
+                    :title="t('users.credentials.mallLockedHint')"
+                  >{{ t('users.credentials.locked') }}</span>
                   <span class="rounded bg-soft px-1.5 py-0.5 text-[11px] text-muted">
                     {{ formatCycle(g.cycleSeconds) }}
                   </span>
@@ -629,12 +807,15 @@ watch(
                   <span v-else class="text-muted">{{ t('users.credentials.neverExpires') }}</span>
                   <span class="flex-1"></span>
                   <button
-                    v-if="editingGrantId !== g.id"
+                    v-if="editingGrantId !== g.id && !isMallGrant(g)"
                     class="btn btn-secondary btn-sm"
                     @click="startEditGrant(g)"
                   >
                     {{ t('users.credentials.editInstance') }}
                   </button>
+                </div>
+                <div v-if="isMallGrant(g)" class="text-[11px] text-muted">
+                  {{ t('users.credentials.mallLockedHint') }}
                 </div>
 
                 <!-- Compact Traffic Progress Bar -->
@@ -647,7 +828,7 @@ watch(
                 </div>
 
                 <!-- Instance Edit Form -->
-                <div v-if="editingGrantId === g.id" class="flex flex-col gap-3 pt-2 border-t border-glass">
+                <div v-if="editingGrantId === g.id && !isMallGrant(g)" class="flex flex-col gap-3 pt-2 border-t border-glass">
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                     <label class="flex flex-col gap-1">
                       <span class="text-muted">{{ t('users.credentials.status') }}</span>
@@ -660,8 +841,8 @@ watch(
                     <label class="flex flex-col gap-1">
                       <span class="text-muted">{{ t('users.credentials.cycleLabel') }}</span>
                       <div class="flex gap-1.5">
-                        <input v-model.number="grantForm.cycle_value" type="number" min="0" class="form-control text-xs flex-1" />
-                        <select v-model="grantForm.cycle_unit" class="form-control text-xs w-28">
+                        <input v-model.number="grantForm.cycle_value" type="number" min="0" class="form-control text-xs flex-1 min-w-0" />
+                        <select v-model="grantForm.cycle_unit" class="form-control text-xs basis-28 shrink-0">
                           <option value="seconds">{{ t('users.credentials.cycleUnitSeconds') }}</option>
                           <option value="minutes">{{ t('users.credentials.cycleUnitMinutes') }}</option>
                           <option value="hours">{{ t('users.credentials.cycleUnitHours') }}</option>
@@ -675,8 +856,8 @@ watch(
                     <label class="flex flex-col gap-1">
                       <span class="text-muted">{{ t('users.credentials.cycleQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
                       <div class="flex gap-1.5">
-                        <input v-model.number="grantForm.cycle_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1" />
-                        <select v-model="grantForm.cycle_quota_unit" class="form-control text-xs w-20">
+                        <input v-model.number="grantForm.cycle_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1 min-w-0" />
+                        <select v-model="grantForm.cycle_quota_unit" class="form-control text-xs basis-20 shrink-0">
                           <option value="MB">MB</option>
                           <option value="GB">GB</option>
                           <option value="TB">TB</option>
@@ -686,8 +867,8 @@ watch(
                     <label class="flex flex-col gap-1">
                       <span class="text-muted">{{ t('users.credentials.trafficQuota') }} ({{ t('users.credentials.zeroUnlimitedHint') }})</span>
                       <div class="flex gap-1.5">
-                        <input v-model.number="grantForm.traffic_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1" />
-                        <select v-model="grantForm.traffic_quota_unit" class="form-control text-xs w-20">
+                        <input v-model.number="grantForm.traffic_quota_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1 min-w-0" />
+                        <select v-model="grantForm.traffic_quota_unit" class="form-control text-xs basis-20 shrink-0">
                           <option value="MB">MB</option>
                           <option value="GB">GB</option>
                           <option value="TB">TB</option>
@@ -698,8 +879,8 @@ watch(
                     <label class="flex flex-col gap-1">
                       <span class="text-muted">{{ t('users.credentials.trafficUsed') }}</span>
                       <div class="flex gap-1.5">
-                        <input v-model.number="grantForm.traffic_used_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1" />
-                        <select v-model="grantForm.traffic_used_unit" class="form-control text-xs w-20">
+                        <input v-model.number="grantForm.traffic_used_value" type="number" min="0" step="0.1" class="form-control text-xs flex-1 min-w-0" />
+                        <select v-model="grantForm.traffic_used_unit" class="form-control text-xs basis-20 shrink-0">
                           <option value="MB">MB</option>
                           <option value="GB">GB</option>
                           <option value="TB">TB</option>
@@ -723,7 +904,7 @@ watch(
                     <label class="flex flex-col gap-1">
                       <span class="text-muted">{{ t('users.credentials.startsAt') }}</span>
                       <div class="flex gap-1.5">
-                        <input v-model="grantForm.starts_at" type="datetime-local" class="form-control text-xs flex-1" />
+                        <input v-model="grantForm.starts_at" type="datetime-local" class="form-control text-xs flex-1 min-w-0" />
                         <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="grantForm.starts_at = ''">
                           {{ t('users.credentials.clearDate') }}
                         </button>
@@ -732,7 +913,7 @@ watch(
                     <label class="flex flex-col gap-1">
                       <span class="text-muted">{{ t('users.credentials.expiresAt') }}</span>
                       <div class="flex gap-1.5">
-                        <input v-model="grantForm.expires_at" type="datetime-local" class="form-control text-xs flex-1" />
+                        <input v-model="grantForm.expires_at" type="datetime-local" class="form-control text-xs flex-1 min-w-0" />
                         <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="grantForm.expires_at = ''">
                           {{ t('users.credentials.clearDate') }}
                         </button>
@@ -742,7 +923,7 @@ watch(
                     <label class="flex flex-col gap-1 sm:col-span-2">
                       <span class="text-muted">{{ t('users.credentials.trafficResetAt') }}</span>
                       <div class="flex gap-1.5">
-                        <input v-model="grantForm.traffic_reset_at" type="datetime-local" class="form-control text-xs flex-1" />
+                        <input v-model="grantForm.traffic_reset_at" type="datetime-local" class="form-control text-xs flex-1 min-w-0" />
                         <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="grantForm.traffic_reset_at = ''">
                           {{ t('users.credentials.clearDate') }}
                         </button>

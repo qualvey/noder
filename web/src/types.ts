@@ -97,6 +97,7 @@ export interface EndpointBinding {
 
 export interface Endpoint {
   id?: number
+  grant_id?: string
   user_id?: number
   node_id: number
   tag: string
@@ -109,19 +110,19 @@ export interface Endpoint {
   node?: Node
 }
 
+// 用户基础信息。凭证材料（uuid/密码）已收口到 Credential 正表、
+// 端点绑定收口到 AccessGrant：列表接口的 endpoints 是 Grant 的只读投影
+// （每条带 grant_id 与所属凭证的 uuid/password），不再有用户级 uuid/password。
 export interface User {
   id: number
   name: string
   token: string
-  uuid?: string | null
-  password?: string | null
   is_active: boolean
   remark?: string | null
   config_override?: string | null
   node_ids: number[]
   endpoints?: Endpoint[]
   template_branch_id?: number | null
-  independent_node_ids: number[]
   download_count: number
   last_download_at?: string | null
 }
@@ -165,7 +166,7 @@ export interface UserDownload {
   downloaded_at: string
 }
 
-// 正表凭证（credentials）：商城单每单一个，人工用户经投影也有。
+// 正表凭证（credentials）：商城单每单一个，手工开户经 credential_mode=new 建一个。
 // password 不下发（后端 json:"-"），编辑时只能填新值覆盖。
 export interface Credential {
   id: string
@@ -235,7 +236,14 @@ export interface CredentialDeploymentView {
 export interface AccessGrantCreateInput {
   user_id: number
   endpoint_id: number
-  credential_id: string
+  // 现有凭证绑定模式（默认）：必填 credential_id。
+  credential_id?: string
+  // 原子开户模式："new" 新建凭证并绑定（credential_id 必须留空）；
+  // uuid_value/username/password 可选，缺省按端点协议自动生成。
+  credential_mode?: 'existing' | 'new'
+  uuid_value?: string
+  username?: string
+  password?: string
   status?: string
   display_name?: string | null
   remark?: string | null
@@ -289,6 +297,8 @@ export interface CredentialGrantView {
   speedLimitMbps: number
   clientLimit: number
   planType?: string | null
+  // 商城订单引用；空/缺失 = 手工开通。
+  externalRef?: string | null
 }
 
 export interface CredentialTargetAgentView {

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -53,6 +54,164 @@ func ListCredentials(w http.ResponseWriter, r *http.Request) {
 	RespondJSON(w, http.StatusOK, credentials)
 }
 
+// 商城来源 grant 的方案 A 锁定：external_ref 非空即 Mall 所有，Node 管理台的
+// 通用写接口（PUT/DELETE access-grants、PUT credentials）不得修改；变更必须走
+// Mall 管理后台（extend/quota/revoke 等服务契约）。服务契约、assign/deliver、
+// 周期重置与流量上报走各自专用路径，不经过这里的通用更新入口。
+func isMallManagedGrant(g *model.AccessGrant) bool {
+	return g != nil && g.ExternalRef != nil && strings.TrimSpace(*g.ExternalRef) != ""
+}
+
+func credentialHasMallGrant(ctx context.Context, credentialID string) (bool, error) {
+	var grants []*model.AccessGrant
+	if err := db.DB.NewSelect().Model(&grants).Where("credential_id = ?", credentialID).Scan(ctx); err != nil {
+		return false, err
+	}
+	for _, g := range grants {
+		if isMallManagedGrant(g) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func stringPtrDiffers(current, next *string) bool {
+	if current == nil || next == nil {
+		return (current == nil) != (next == nil)
+	}
+	return *current != *next
+}
+
+func timePtrChanged(current, next *time.Time, clear *bool) bool {
+	if clear != nil && *clear {
+		return current != nil
+	}
+	if next == nil {
+		return false
+	}
+	if current == nil {
+		return true
+	}
+	return !current.Equal(*next)
+}
+
+func mallGrantLockMessage(fields []string) string {
+	if len(fields) == 0 {
+		return "Mall-managed access grant is locked in Noder; modify it in the Mall admin backend"
+	}
+	return fmt.Sprintf("Mall-managed access grant is locked in Noder; modify it in the Mall admin backend (locked fields: %s)", strings.Join(fields, ", "))
+}
+
+func mallCredentialLockMessage(fields []string) string {
+	if len(fields) == 0 {
+		return "Mall-managed credential is locked in Noder; modify it in the Mall admin backend"
+	}
+	return fmt.Sprintf("Mall-managed credential is locked in Noder; modify it in the Mall admin backend (locked fields: %s)", strings.Join(fields, ", "))
+}
+
+// mallLockedGrantChanges 按语义比较请求与现值：全量回填但值未变的字段不算修改。
+func mallLockedGrantChanges(grant *model.AccessGrant, req *AccessGrantUpdate) []string {
+	var changed []string
+	if req.Status != nil && *req.Status != grant.Status {
+		changed = append(changed, "status")
+	}
+	if req.DisplayName != nil && stringPtrDiffers(grant.DisplayName, req.DisplayName) {
+		changed = append(changed, "display_name")
+	}
+	if req.TagOverride != nil && stringPtrDiffers(grant.TagOverride, req.TagOverride) {
+		changed = append(changed, "tag_override")
+	}
+	if req.IsURLTest != nil && *req.IsURLTest != grant.IsURLTest {
+		changed = append(changed, "is_urltest")
+	}
+	if req.SortOrder != nil && *req.SortOrder != grant.SortOrder {
+		changed = append(changed, "sort_order")
+	}
+	if req.Remark != nil && stringPtrDiffers(grant.Remark, req.Remark) {
+		changed = append(changed, "remark")
+	}
+	if timePtrChanged(grant.StartsAt, req.StartsAt, req.ClearStartsAt) {
+		changed = append(changed, "starts_at")
+	}
+	if timePtrChanged(grant.ExpiresAt, req.ExpiresAt, req.ClearExpiresAt) {
+		changed = append(changed, "expires_at")
+	}
+	if timePtrChanged(grant.TrafficResetAt, req.TrafficResetAt, req.ClearTrafficResetAt) {
+		changed = append(changed, "traffic_reset_at")
+	}
+	if req.CycleSeconds != nil && *req.CycleSeconds != grant.CycleSeconds {
+		changed = append(changed, "cycle_seconds")
+	}
+	if req.CycleQuotaBytes != nil && *req.CycleQuotaBytes != grant.CycleQuotaBytes {
+		changed = append(changed, "cycle_quota_bytes")
+	}
+	if req.TrafficQuotaBytes != nil && *req.TrafficQuotaBytes != grant.TrafficQuotaBytes {
+		changed = append(changed, "traffic_quota_bytes")
+	}
+	if req.ResetTraffic != nil && *req.ResetTraffic {
+		changed = append(changed, "reset_traffic")
+	} else if req.TrafficUsedBytes != nil && *req.TrafficUsedBytes != grant.TrafficUsedBytes {
+		changed = append(changed, "traffic_used_bytes")
+	}
+	if req.SpeedLimitMbps != nil && *req.SpeedLimitMbps != grant.SpeedLimitMbps {
+		changed = append(changed, "speed_limit_mbps")
+	}
+	if req.ClientLimit != nil && *req.ClientLimit != grant.ClientLimit {
+		changed = append(changed, "client_limit")
+	}
+	if req.PlanType != nil && stringPtrDiffers(grant.PlanType, req.PlanType) {
+		changed = append(changed, "plan_type")
+	}
+	return changed
+}
+
+func normalizedOptionalString(v *string) *string {
+	if v == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*v)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+// mallLockedCredentialChanges 与 UpdateCredential 的归一化规则保持一致：
+// 空字符串归一化为 nil 后再比较。
+func mallLockedCredentialChanges(credential *model.Credential, req *CredentialUpdate) []string {
+	var changed []string
+	if req.Status != nil && *req.Status != credential.Status {
+		changed = append(changed, "status")
+	}
+	if req.ExpiresAt != nil && (credential.ExpiresAt == nil || !credential.ExpiresAt.Equal(*req.ExpiresAt)) {
+		changed = append(changed, "expires_at")
+	}
+	materialPresent := false
+	if req.UUIDValue != nil {
+		materialPresent = true
+		if stringPtrDiffers(credential.UUIDValue, normalizedOptionalString(req.UUIDValue)) {
+			changed = append(changed, "uuid_value")
+		}
+	}
+	if req.Username != nil {
+		materialPresent = true
+		if stringPtrDiffers(credential.Username, normalizedOptionalString(req.Username)) {
+			changed = append(changed, "username")
+		}
+	}
+	if req.Password != nil {
+		materialPresent = true
+		if stringPtrDiffers(credential.PasswordCiphertext, normalizedOptionalString(req.Password)) {
+			changed = append(changed, "password")
+		}
+	}
+	// 同值回填材料会触发既有逻辑把 pending_binding 翻成 active，也视为修改。
+	if len(changed) == 0 && materialPresent && credential.Status == model.CredentialStatusPendingBinding {
+		changed = append(changed, "status")
+	}
+	return changed
+}
+
 type CredentialUpdate struct {
 	Status    *string    `json:"status"`
 	ExpiresAt *time.Time `json:"expires_at"`
@@ -72,6 +231,15 @@ func UpdateCredential(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return
+	}
+	if hasMall, err := credentialHasMallGrant(r.Context(), credential.ID); err != nil {
+		RespondError(w, http.StatusInternalServerError, err.Error())
+		return
+	} else if hasMall {
+		if changed := mallLockedCredentialChanges(&credential, &req); len(changed) > 0 {
+			RespondError(w, http.StatusConflict, mallCredentialLockMessage(changed))
+			return
+		}
 	}
 	materialChange := req.UUIDValue != nil || req.Username != nil || req.Password != nil
 	if materialChange && req.Status != nil && *req.Status == model.CredentialStatusRevoked {
@@ -253,9 +421,16 @@ func UpdateCredential(w http.ResponseWriter, r *http.Request) {
 }
 
 type AccessGrantInput struct {
-	UserID            int64          `json:"user_id"`
-	EndpointID        int64          `json:"endpoint_id"`
-	CredentialID      string         `json:"credential_id"`
+	UserID       int64  `json:"user_id"`
+	EndpointID   int64  `json:"endpoint_id"`
+	CredentialID string `json:"credential_id"`
+	// CredentialMode: "existing"（默认，复用 credential_id 的凭证）或 "new"
+	//（原子新建凭证并绑定，手工开户用；字段 uuid_value/username/password 可选，
+	// 缺省按端点协议自动生成，规则与商城 provision 一致）。
+	CredentialMode    *string        `json:"credential_mode"`
+	UUIDValue         *string        `json:"uuid_value"`
+	Username          *string        `json:"username"`
+	Password          *string        `json:"password"`
 	DisplayName       *string        `json:"display_name"`
 	TagOverride       *string        `json:"tag_override"`
 	Status            *string        `json:"status"`
@@ -274,44 +449,157 @@ type AccessGrantInput struct {
 	PlanType          *string        `json:"plan_type"`
 }
 
+// buildManualCredential 按端点协议生成手工开通的新凭证，规则与商城 provision
+// 一致：vless=UUID（可指定）、tuic=UUID+密码、socks=用户名+密码；调用方显式
+// 传入的 uuid_value/username/password 优先，缺省自动生成。邮箱派生沿用
+// c_<credential_id>@<endpoint_code|tag>，保证 Agent 部署与计量键唯一。
+func buildManualCredential(ctx context.Context, userID int64, endpoint *model.Endpoint, req *AccessGrantInput) (*model.Credential, error) {
+	credID := uuid.NewString()
+	proto := strings.ToLower(strings.TrimSpace(endpoint.Protocol))
+	isSocks := proto == "socks5" || proto == "socks"
+	isTuic := proto == "tuic"
+	scheme := "vless"
+	if isSocks {
+		scheme = "socks"
+	} else if isTuic {
+		scheme = "tuic"
+	}
+	suffix := strVal(endpoint.EndpointCode)
+	if suffix == "" {
+		suffix = strings.TrimSpace(endpoint.Tag)
+	}
+	if suffix == "" {
+		suffix = fmt.Sprintf("%d", endpoint.ID)
+	}
+	email := fmt.Sprintf("c_%s@%s", credID, suffix)
+
+	uuidVal := uuid.NewString()
+	if req.UUIDValue != nil && strings.TrimSpace(*req.UUIDValue) != "" {
+		trimmed := strings.TrimSpace(*req.UUIDValue)
+		if _, err := uuid.Parse(trimmed); err != nil {
+			return nil, fmt.Errorf("invalid uuid_value: must be a UUID")
+		}
+		uuidVal = trimmed
+	}
+	username := email
+	if isSocks {
+		username = fmt.Sprintf("u%d_%s", userID, strings.ReplaceAll(credID[:8], "-", ""))
+		if req.Username != nil && strings.TrimSpace(*req.Username) != "" {
+			username = strings.TrimSpace(*req.Username)
+		}
+	} else if req.Username != nil && strings.TrimSpace(*req.Username) != "" {
+		username = strings.TrimSpace(*req.Username)
+	}
+	var password *string
+	if isSocks || isTuic {
+		pwd := "pwd_" + randomHex(12)
+		if req.Password != nil && strings.TrimSpace(*req.Password) != "" {
+			pwd = strings.TrimSpace(*req.Password)
+		}
+		password = &pwd
+	} else if req.Password != nil && strings.TrimSpace(*req.Password) != "" {
+		pwd := strings.TrimSpace(*req.Password)
+		password = &pwd
+	}
+	isDefault := false
+	if n, err := db.DB.NewSelect().Model((*model.Credential)(nil)).Where("user_id = ?", userID).Count(ctx); err == nil && n == 0 {
+		isDefault = true
+	}
+	return &model.Credential{
+		ID:                 credID,
+		UserID:             userID,
+		Scheme:             scheme,
+		DisplayName:        &email,
+		Username:           &username,
+		UUIDValue:          &uuidVal,
+		PasswordCiphertext: password,
+		SecretConfig:       "{}",
+		Status:             model.CredentialStatusPendingBinding,
+		IsDefault:          isDefault,
+	}, nil
+}
+
 func CreateAccessGrant(w http.ResponseWriter, r *http.Request) {
 	var req AccessGrantInput
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return
 	}
-	if req.UserID <= 0 || req.EndpointID <= 0 || strings.TrimSpace(req.CredentialID) == "" {
+	if req.UserID <= 0 || req.EndpointID <= 0 {
+		RespondError(w, http.StatusBadRequest, "user_id, endpoint_id and credential_id are required")
+		return
+	}
+	mode := "existing"
+	if req.CredentialMode != nil && strings.TrimSpace(*req.CredentialMode) != "" {
+		mode = strings.ToLower(strings.TrimSpace(*req.CredentialMode))
+	}
+	if mode != "existing" && mode != "new" {
+		RespondError(w, http.StatusBadRequest, "invalid credential_mode")
+		return
+	}
+	newMode := mode == "new"
+	if newMode && strings.TrimSpace(req.CredentialID) != "" {
+		RespondError(w, http.StatusBadRequest, "credential_mode=new must not include credential_id")
+		return
+	}
+	if !newMode && strings.TrimSpace(req.CredentialID) == "" {
 		RespondError(w, http.StatusBadRequest, "user_id, endpoint_id and credential_id are required")
 		return
 	}
 
-	var credential model.Credential
-	if err := db.DB.NewSelect().Model(&credential).Where("id = ?", req.CredentialID).Scan(r.Context()); err != nil {
-		RespondError(w, http.StatusNotFound, "Credential not found")
-		return
-	}
-	if credential.UserID != req.UserID {
-		RespondError(w, http.StatusBadRequest, "credential does not belong to user")
-		return
-	}
 	var endpoint model.Endpoint
 	if err := db.DB.NewSelect().Model(&endpoint).Where("id = ?", req.EndpointID).Scan(r.Context()); err != nil {
 		RespondError(w, http.StatusNotFound, "Endpoint not found")
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(endpoint.Protocol), "tuic") &&
-		(credential.PasswordCiphertext == nil || strings.TrimSpace(*credential.PasswordCiphertext) == "") {
-		RespondError(w, http.StatusBadRequest, "TUIC credential requires a password")
-		return
-	}
 
-	// Core invariant: reject duplicate active/pending grant for the same (endpoint_id, credential_id).
-	var existing model.AccessGrant
-	if err := db.DB.NewSelect().Model(&existing).
-		Where("endpoint_id = ? AND credential_id = ? AND status IN ('pending', 'active')", req.EndpointID, req.CredentialID).
-		Scan(r.Context()); err == nil {
-		RespondError(w, http.StatusConflict, "an active or pending access grant already exists for this (endpoint_id, credential_id); create a new credential for another instance on the same endpoint")
-		return
+	var credential model.Credential
+	if newMode {
+		// 原子手工开户：先校验用户存在，凭证在 grant 入库前创建、失败回滚，
+		// 与商城 provision 的建凭证规则同源（scheme/邮箱派生/自动生成材料）。
+		var owner model.User
+		if err := db.DB.NewSelect().Model(&owner).Where("id = ?", req.UserID).Scan(r.Context()); err != nil {
+			RespondError(w, http.StatusNotFound, "User not found")
+			return
+		}
+		built, err := buildManualCredential(r.Context(), req.UserID, &endpoint, &req)
+		if err != nil {
+			RespondError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		credential = *built
+	} else {
+		if err := db.DB.NewSelect().Model(&credential).Where("id = ?", req.CredentialID).Scan(r.Context()); err != nil {
+			RespondError(w, http.StatusNotFound, "Credential not found")
+			return
+		}
+		if credential.UserID != req.UserID {
+			RespondError(w, http.StatusBadRequest, "credential does not belong to user")
+			return
+		}
+		if strings.EqualFold(strings.TrimSpace(endpoint.Protocol), "tuic") &&
+			(credential.PasswordCiphertext == nil || strings.TrimSpace(*credential.PasswordCiphertext) == "") {
+			RespondError(w, http.StatusBadRequest, "TUIC credential requires a password")
+			return
+		}
+		// 方案 A：含商城 grant 的 credential 已锁定，不再向其 existing 模式绑新实例；
+		// 手工开通请用 credential_mode=new 建独立凭证（材料与生命周期互不牵连）。
+		if hasMall, err := credentialHasMallGrant(r.Context(), credential.ID); err != nil {
+			RespondError(w, http.StatusInternalServerError, err.Error())
+			return
+		} else if hasMall {
+			RespondError(w, http.StatusConflict, "credential contains Mall-managed grants and is locked in Noder; create a separate credential with credential_mode=new or modify it in the Mall admin backend")
+			return
+		}
+
+		// Core invariant: reject duplicate active/pending grant for the same (endpoint_id, credential_id).
+		var existing model.AccessGrant
+		if err := db.DB.NewSelect().Model(&existing).
+			Where("endpoint_id = ? AND credential_id = ? AND status IN ('pending', 'active')", req.EndpointID, req.CredentialID).
+			Scan(r.Context()); err == nil {
+			RespondError(w, http.StatusConflict, "an active or pending access grant already exists for this (endpoint_id, credential_id); create a new credential for another instance on the same endpoint")
+			return
+		}
 	}
 
 	status := model.AccessGrantStatusActive
@@ -353,6 +641,10 @@ func CreateAccessGrant(w http.ResponseWriter, r *http.Request) {
 		sortOrder = *req.SortOrder
 	}
 	override := "{}"
+	if newMode && req.OverrideConfig == nil {
+		// 与商城 provision 同源：手工新建订阅同样持有按订阅 subToken。
+		override = `{"subToken":"` + newSubToken() + `"}`
+	}
 	if req.OverrideConfig != nil {
 		data, err := json.Marshal(req.OverrideConfig)
 		if err != nil {
@@ -393,12 +685,28 @@ func CreateAccessGrant(w http.ResponseWriter, r *http.Request) {
 	if req.ClientLimit != nil {
 		grant.ClientLimit = *req.ClientLimit
 	}
+	if newMode {
+		if _, err := db.DB.NewInsert().Model(&credential).Exec(r.Context()); err != nil {
+			RespondError(w, http.StatusInternalServerError, fmt.Sprintf("create credential: %v", err))
+			return
+		}
+	}
 	if _, err := db.DB.NewInsert().Model(grant).Exec(r.Context()); err != nil {
+		if newMode {
+			// 原子开户：grant 落库失败回滚刚建的凭证，避免幽灵凭证。
+			_, _ = db.DB.NewDelete().Model((*model.Credential)(nil)).Where("id = ?", credential.ID).Exec(r.Context())
+		}
 		RespondError(w, http.StatusInternalServerError, fmt.Sprintf("create access grant: %v", err))
 		return
 	}
-	if credential.Status == model.CredentialStatusPendingBinding {
+	if credential.Status == model.CredentialStatusPendingBinding && grant.Status == model.AccessGrantStatusActive {
 		_, _ = db.DB.NewUpdate().Model(&credential).Set("status = ?", model.CredentialStatusActive).WherePK().Exec(r.Context())
+	}
+	// 手工开通同样要下发期望部署：socks 直连/免 Agent 端点读 grant 即生效，
+	// 其余端点经 Agent 部署。手工路径不入队商城 delivered webhook（无订单）。
+	proto := strings.ToLower(strings.TrimSpace(endpoint.Protocol))
+	if grant.Status == model.AccessGrantStatusActive && proto != "socks5" && proto != "socks" && !endpoint.IsAgentless {
+		createDesiredDeployments(r.Context(), credential.ID, endpoint.ID, model.CredentialStatusActive)
 	}
 	RespondJSON(w, http.StatusOK, grant)
 }
@@ -457,6 +765,12 @@ func UpdateAccessGrant(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
 		return
+	}
+	if isMallManagedGrant(&grant) {
+		if changed := mallLockedGrantChanges(&grant, &req); len(changed) > 0 {
+			RespondError(w, http.StatusConflict, mallGrantLockMessage(changed))
+			return
+		}
 	}
 	prevStatus := grant.Status
 	if req.Status != nil {
@@ -573,6 +887,10 @@ func DeleteAccessGrant(w http.ResponseWriter, r *http.Request) {
 	var grant model.AccessGrant
 	if err := db.DB.NewSelect().Model(&grant).Where("id = ?", chi.URLParam(r, "id")).Scan(r.Context()); err != nil {
 		RespondError(w, http.StatusNotFound, "AccessGrant not found")
+		return
+	}
+	if isMallManagedGrant(&grant) {
+		RespondError(w, http.StatusConflict, mallGrantLockMessage(nil))
 		return
 	}
 	if _, err := db.DB.NewDelete().Model(&grant).WherePK().Exec(r.Context()); err != nil {

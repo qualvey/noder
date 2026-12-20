@@ -65,15 +65,22 @@ export function useUserCopyActions(
     }
   }
 
+  // 用户级无单一凭证：取首个授权实例的凭证材料（全量以凭证弹窗为准）。
+  function firstCredentialMaterial(user: User) {
+    const ep = user.endpoints?.find((e) => e.uuid) || user.endpoints?.[0]
+    return { uuid: ep?.uuid ?? '', password: ep?.password ?? '' }
+  }
+
   async function copyUser() {
     const user = ctxMenu.value?.user
     if (!user) return
     closeCtxMenu()
     try {
+      const material = firstCredentialMaterial(user)
       const payload = {
         name: user.name,
-        uuid: user.uuid ?? '',
-        password: user.password ?? '',
+        uuid: material.uuid,
+        password: material.password,
       }
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2))
       toast?.(t('users.userCopied'), 'success')
@@ -88,7 +95,7 @@ export function useUserCopyActions(
     if (!user) return
     closeCtxMenu()
     const payload = {
-      id: user.uuid ?? '',
+      id: firstCredentialMaterial(user).uuid,
       email: user.name,
     }
     const ok = await copyText(JSON.stringify(payload, null, 2))

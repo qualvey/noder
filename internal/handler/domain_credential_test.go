@@ -1,12 +1,13 @@
 package handler
 
-// 方案 B：PUT /api/credentials/:id 只给商城原生 credential 换料，
-// legacy 映射的一律 409 指去用户页。
+// 方案 A：商城来源 grant/credential 在 Node 管理台默认锁定；
+// 手工（external_ref 为空）credential 仍可经 PUT /api/credentials/:id 换料。
 
 import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -37,6 +38,27 @@ func TestUpdateCredentialRotateUUID(t *testing.T) {
 	}
 
 	newUUID := uuid.NewString()
+	// 商城来源 credential 默认锁定：管理台换料返回 409，且材料不变。
+	var credBefore model.Credential
+	if err := db.DB.NewSelect().Model(&credBefore).Where("id = ?", g.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("load credential before lock check: %v", err)
+	}
+	wLocked := doAdmin(t, r, "PUT", "/api/credentials/"+g.CredentialID, map[string]any{"uuid_value": newUUID})
+	if wLocked.Code != http.StatusConflict || !strings.Contains(wLocked.Body.String(), "Mall-managed credential is locked") {
+		t.Fatalf("expected 409 locked for mall credential, got %d %s", wLocked.Code, wLocked.Body.String())
+	}
+	var credLocked model.Credential
+	if err := db.DB.NewSelect().Model(&credLocked).Where("id = ?", g.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("reload locked credential: %v", err)
+	}
+	if credLocked.UUIDValue == nil || credBefore.UUIDValue == nil || *credLocked.UUIDValue != *credBefore.UUIDValue {
+		t.Fatalf("mall credential uuid must be unchanged after locked rotate: %+v", credLocked)
+	}
+	// 清掉商城来源标记后按手工凭证继续验证轮换与部署下发链路。
+	if _, err := db.DB.NewUpdate().Model((*model.AccessGrant)(nil)).
+		Set("external_ref = NULL").Where("id = ?", g.ID).Exec(ctx); err != nil {
+		t.Fatalf("clear external_ref for manual rotate case: %v", err)
+	}
 	w2 := doAdmin(t, r, "PUT", "/api/credentials/"+g.CredentialID, map[string]any{"uuid_value": newUUID})
 	if w2.Code != http.StatusOK {
 		t.Fatalf("rotate status=%d body=%s", w2.Code, w2.Body.String())
@@ -72,6 +94,107 @@ func TestUpdateCredentialRotateUUID(t *testing.T) {
 	w4 := doAdmin(t, r, "PUT", "/api/credentials/"+g.CredentialID, map[string]any{"uuid_value": "  "})
 	if w4.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for empty uuid, got %d %s", w4.Code, w4.Body.String())
+	}
+}
+
+// 方案 A：商城来源 grant 在 Node 管理台默认锁定。通用 PUT/DELETE 与 credential
+// 轮换一律 409；值未变的全量回填放行；Mall 服务契约 extend 仍可正常变更。
+func TestMallManagedAccessGrantLocked(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterDomainRoutes(r)
+	ctx := context.Background()
+
+	node := seedV3Node(t, "mall-lock-vless", "ep-mall-lock", "vless")
+	seedV3Binding(t, node.ID)
+
+	w := doService(t, r, "POST", "/api/service/subscriptions/provision", provisionBody("ORD-LOCK-001", "ep-mall-lock"))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("provision status=%d body=%s", w.Code, w.Body.String())
+	}
+	var grant model.AccessGrant
+	if err := db.DB.NewSelect().Model(&grant).Where("external_ref = ?", "ORD-LOCK-001").Scan(ctx); err != nil {
+		t.Fatalf("mall grant not found: %v", err)
+	}
+	var credBefore model.Credential
+	if err := db.DB.NewSelect().Model(&credBefore).Where("id = ?", grant.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("load mall credential: %v", err)
+	}
+
+	attempts := []struct {
+		name string
+		path string
+		body any
+	}{
+		{"cycle", "/api/access-grants/" + grant.ID, map[string]any{"cycle_seconds": int64(86400)}},
+		{"quota", "/api/access-grants/" + grant.ID, map[string]any{"traffic_quota_bytes": int64(1)}},
+		{"expires", "/api/access-grants/" + grant.ID, map[string]any{"expires_at": "2030-01-01T00:00:00Z"}},
+		{"clear_expires", "/api/access-grants/" + grant.ID, map[string]any{"clear_expires_at": true}},
+		{"status", "/api/access-grants/" + grant.ID, map[string]any{"status": "revoked"}},
+		{"reset_traffic", "/api/access-grants/" + grant.ID, map[string]any{"reset_traffic": true}},
+		{"remark", "/api/access-grants/" + grant.ID, map[string]any{"remark": "node-side edit"}},
+	}
+	for _, tc := range attempts {
+		wUpd := doAdmin(t, r, "PUT", tc.path, tc.body)
+		if wUpd.Code != http.StatusConflict || !strings.Contains(wUpd.Body.String(), "Mall-managed access grant is locked") {
+			t.Fatalf("%s: expected 409 locked, got %d %s", tc.name, wUpd.Code, wUpd.Body.String())
+		}
+	}
+
+	wDel := doAdmin(t, r, "DELETE", "/api/access-grants/"+grant.ID, nil)
+	if wDel.Code != http.StatusConflict || !strings.Contains(wDel.Body.String(), "Mall-managed access grant is locked") {
+		t.Fatalf("delete: expected 409 locked, got %d %s", wDel.Code, wDel.Body.String())
+	}
+
+	wCred := doAdmin(t, r, "PUT", "/api/credentials/"+grant.CredentialID, map[string]any{"uuid_value": uuid.NewString()})
+	if wCred.Code != http.StatusConflict || !strings.Contains(wCred.Body.String(), "Mall-managed credential is locked") {
+		t.Fatalf("credential rotate: expected 409 locked, got %d %s", wCred.Code, wCred.Body.String())
+	}
+	wCredStatus := doAdmin(t, r, "PUT", "/api/credentials/"+grant.CredentialID, map[string]any{"status": "revoked"})
+	if wCredStatus.Code != http.StatusConflict {
+		t.Fatalf("credential revoke: expected 409 locked, got %d %s", wCredStatus.Code, wCredStatus.Body.String())
+	}
+	// 含商城 grant 的 credential 不再以 existing 模式绑新手工实例；手工开通走 new 模式。
+	wBind := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":       grant.UserID,
+		"endpoint_id":   node.ID,
+		"credential_id": grant.CredentialID,
+	})
+	if wBind.Code != http.StatusConflict || !strings.Contains(wBind.Body.String(), "locked in Noder") {
+		t.Fatalf("bind to mall credential: expected 409 locked, got %d %s", wBind.Code, wBind.Body.String())
+	}
+
+	// 值未变的全量回填不算修改，放行。
+	wSame := doAdmin(t, r, "PUT", "/api/access-grants/"+grant.ID, map[string]any{
+		"status":        grant.Status,
+		"cycle_seconds": grant.CycleSeconds,
+	})
+	if wSame.Code != http.StatusOK {
+		t.Fatalf("same-value update should pass, got %d %s", wSame.Code, wSame.Body.String())
+	}
+
+	// 锁的是 Node 管理台通用入口，不冻 Mall 服务契约：extend 仍可顺延。
+	wExtend := doService(t, r, "POST", "/api/service/subscriptions/"+grant.ID+"/extend", map[string]any{
+		"durationDays":    int64(1),
+		"externalOrderNo": "ORD-LOCK-EXTEND-001",
+	})
+	if wExtend.Code != http.StatusOK {
+		t.Fatalf("mall extend should still work, got %d %s", wExtend.Code, wExtend.Body.String())
+	}
+
+	var after model.AccessGrant
+	if err := db.DB.NewSelect().Model(&after).Where("id = ?", grant.ID).Scan(ctx); err != nil {
+		t.Fatalf("reload mall grant after locked attempts: %v", err)
+	}
+	if after.TrafficQuotaBytes != grant.TrafficQuotaBytes || after.ExpiresAt == nil {
+		t.Fatalf("mall grant must keep original quota/expiry after locked attempts: %+v", after)
+	}
+	var credAfter model.Credential
+	if err := db.DB.NewSelect().Model(&credAfter).Where("id = ?", grant.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("reload mall credential after locked attempts: %v", err)
+	}
+	if credAfter.UUIDValue == nil || credBefore.UUIDValue == nil || *credAfter.UUIDValue != *credBefore.UUIDValue {
+		t.Fatalf("mall credential uuid must be unchanged: %+v", credAfter)
 	}
 }
 
@@ -214,5 +337,214 @@ func TestAccessGrantLifecycleAndTrafficManagement(t *testing.T) {
 	var check model.AccessGrant
 	if err := db.DB.NewSelect().Model(&check).Where("id = ?", created.ID).Scan(ctx); err == nil {
 		t.Fatalf("expected grant to be deleted")
+	}
+}
+
+// 手工原子开户：credential_mode=new 一步建凭证+授权，材料按协议自动生成，
+// 并下发期望部署（与商城 provision 同一下发面，但不带 external_ref）。
+func TestCreateAccessGrantNewCredentialManual(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterDomainRoutes(r)
+	RegisterUserRoutes(r)
+	ctx := context.Background()
+
+	node := seedV3Node(t, "manual-vless", "ep-manual-vless", "vless")
+	seedV3Binding(t, node.ID)
+	u := &model.User{Name: "manual-open-user", Token: uuid.NewString(), IsActive: true, Status: "active"}
+	if _, err := db.DB.NewInsert().Model(u).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	w := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":             u.ID,
+		"endpoint_id":         node.ID,
+		"credential_mode":     "new",
+		"cycle_seconds":       86400 * 30,
+		"traffic_quota_bytes": int64(10737418240),
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("manual create status=%d body=%s", w.Code, w.Body.String())
+	}
+	var created model.AccessGrant
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode created grant: %v", err)
+	}
+	if created.CredentialID == "" {
+		t.Fatalf("expected generated credential_id, got %+v", created)
+	}
+	if created.ExternalRef != nil {
+		t.Fatalf("manual grant must have nil external_ref, got %v", *created.ExternalRef)
+	}
+	if created.CycleSeconds != 86400*30 {
+		t.Fatalf("cycle not persisted: %+v", created)
+	}
+
+	var cred model.Credential
+	if err := db.DB.NewSelect().Model(&cred).Where("id = ?", created.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("generated credential not found: %v", err)
+	}
+	if cred.Scheme != "vless" || cred.Status != model.CredentialStatusActive {
+		t.Fatalf("unexpected credential scheme/status: %+v", cred)
+	}
+	if cred.UUIDValue == nil {
+		t.Fatalf("vless credential missing uuid")
+	}
+	if _, err := uuid.Parse(*cred.UUIDValue); err != nil {
+		t.Fatalf("generated uuid invalid: %v", err)
+	}
+	if !cred.IsDefault {
+		t.Fatalf("first manual credential should be default")
+	}
+
+	// 部署下发：有 binding 的端点应生成 desired=active 部署行。
+	var dep model.CredentialDeployment
+	if err := db.DB.NewSelect().Model(&dep).Where("credential_id = ? AND endpoint_id = ?", cred.ID, node.ID).Scan(ctx); err != nil {
+		t.Fatalf("expected deployment after manual create: %v", err)
+	}
+	if dep.DesiredState != model.CredentialStatusActive {
+		t.Fatalf("unexpected desired state: %q", dep.DesiredState)
+	}
+
+	// 总览：手工 grant 的 externalRef 为空。
+	wOverview := doAdmin(t, r, "GET", "/api/admin/users/"+itoa64(u.ID)+"/credentials", nil)
+	if wOverview.Code != http.StatusOK {
+		t.Fatalf("overview status=%d body=%s", wOverview.Code, wOverview.Body.String())
+	}
+	var overview []CredentialOverview
+	if err := json.Unmarshal(wOverview.Body.Bytes(), &overview); err != nil {
+		t.Fatalf("decode overview: %v", err)
+	}
+	if len(overview) != 1 || len(overview[0].Grants) != 1 || overview[0].Grants[0].ExternalRef != nil {
+		t.Fatalf("unexpected overview for manual grant: %+v", overview)
+	}
+
+	// 同端点再以 new 模式开第二份独立实例：允许，凭证互不相同。
+	w2 := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":         u.ID,
+		"endpoint_id":     node.ID,
+		"credential_mode": "new",
+	})
+	if w2.Code != http.StatusOK {
+		t.Fatalf("second manual create status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var created2 model.AccessGrant
+	if err := json.Unmarshal(w2.Body.Bytes(), &created2); err != nil {
+		t.Fatalf("decode second grant: %v", err)
+	}
+	if created2.CredentialID == created.CredentialID {
+		t.Fatalf("new-mode instances must have distinct credentials")
+	}
+
+	// TUIC 端点：自动生成 password。
+	tuicNode := seedV3Node(t, "manual-tuic", "ep-manual-tuic", "tuic")
+	w3 := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":         u.ID,
+		"endpoint_id":     tuicNode.ID,
+		"credential_mode": "new",
+	})
+	if w3.Code != http.StatusOK {
+		t.Fatalf("tuic manual create status=%d body=%s", w3.Code, w3.Body.String())
+	}
+	var created3 model.AccessGrant
+	if err := json.Unmarshal(w3.Body.Bytes(), &created3); err != nil {
+		t.Fatalf("decode tuic grant: %v", err)
+	}
+	var tuicCred model.Credential
+	if err := db.DB.NewSelect().Model(&tuicCred).Where("id = ?", created3.CredentialID).Scan(ctx); err != nil {
+		t.Fatalf("tuic credential not found: %v", err)
+	}
+	if tuicCred.Scheme != "tuic" || tuicCred.PasswordCiphertext == nil || *tuicCred.PasswordCiphertext == "" {
+		t.Fatalf("tuic credential missing generated password: %+v", tuicCred)
+	}
+}
+
+func TestCreateAccessGrantNewCredentialValidation(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterDomainRoutes(r)
+	ctx := context.Background()
+
+	node := seedV3Node(t, "manual-invalid", "ep-manual-invalid", "vless")
+	u := &model.User{Name: "manual-invalid-user", Token: uuid.NewString(), IsActive: true, Status: "active"}
+	if _, err := db.DB.NewInsert().Model(u).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// 非法 uuid → 400，且不留孤儿凭证（凭证只在校验通过后落库）。
+	w := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":         u.ID,
+		"endpoint_id":     node.ID,
+		"credential_mode": "new",
+		"uuid_value":      "not-a-uuid",
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for bad uuid, got %d %s", w.Code, w.Body.String())
+	}
+	n, _ := db.DB.NewSelect().Model((*model.Credential)(nil)).Where("user_id = ?", u.ID).Count(ctx)
+	if n != 0 {
+		t.Fatalf("expected no orphan credential after 400, got %d", n)
+	}
+
+	// new 模式不允许同时传 credential_id。
+	w2 := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":         u.ID,
+		"endpoint_id":     node.ID,
+		"credential_mode": "new",
+		"credential_id":   uuid.NewString(),
+	})
+	if w2.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for new+credential_id, got %d %s", w2.Code, w2.Body.String())
+	}
+
+	// 未知模式 → 400。
+	w3 := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":         u.ID,
+		"endpoint_id":     node.ID,
+		"credential_mode": "bogus",
+	})
+	if w3.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for bogus mode, got %d %s", w3.Code, w3.Body.String())
+	}
+
+	// 用户不存在 → 404。
+	w4 := doAdmin(t, r, "POST", "/api/access-grants", map[string]any{
+		"user_id":         999999,
+		"endpoint_id":     node.ID,
+		"credential_mode": "new",
+	})
+	if w4.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing user, got %d %s", w4.Code, w4.Body.String())
+	}
+}
+
+// 用户写接口严格校验：已废弃字段（endpoints/uuid 等）明确 400 而非静默丢弃。
+func TestUserWriteRejectsDeprecatedFields(t *testing.T) {
+	r, cleanup := setupServiceTest(t)
+	defer cleanup()
+	RegisterUserRoutes(r)
+
+	w := doAdmin(t, r, "POST", "/api/users/", map[string]any{
+		"name": "legacy-create",
+		"uuid": uuid.NewString(),
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for deprecated uuid on create, got %d %s", w.Code, w.Body.String())
+	}
+
+	wOK := doAdmin(t, r, "POST", "/api/users/", map[string]any{"name": "strict-user"})
+	if wOK.Code != http.StatusCreated {
+		t.Fatalf("clean create failed: %d %s", wOK.Code, wOK.Body.String())
+	}
+	var created UserReadResp
+	if err := json.Unmarshal(wOK.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode created user: %v", err)
+	}
+
+	w2 := doAdmin(t, r, "PUT", "/api/users/"+itoa64(created.ID), map[string]any{
+		"endpoints": []any{map[string]any{"node_id": 1}},
+	})
+	if w2.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for deprecated endpoints on update, got %d %s", w2.Code, w2.Body.String())
 	}
 }

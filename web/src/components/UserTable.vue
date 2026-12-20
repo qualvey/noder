@@ -39,6 +39,18 @@ function getNodeProtocol(nodes: Node[], id: number) {
   return node?.protocol || ''
 }
 
+// 用户级没有单一 uuid/password（已收口到 Credential）：列表页只展示首个
+// 授权投影实例的凭证材料供快速复制，全量以凭证弹窗为准。UUID 与密码必须
+// 取自同一实例（同一凭证），否则多凭证用户会看到不配对的材料。
+function firstEndpointUuid(user: User) {
+  return user.endpoints?.find((ep) => ep.uuid)?.uuid || ''
+}
+
+function firstEndpointPassword(user: User) {
+  const ep = user.endpoints?.find((e) => e.uuid)
+  return ep?.password || ''
+}
+
 // 离开动画钩子：记录元素离开瞬间的几何尺寸与相对容器位移，保证表格其余行平滑滑向新位置 (FLIP)
 function onBeforeLeave(el: Element) {
   const htmlEl = el as HTMLElement
@@ -101,26 +113,26 @@ function onBeforeLeave(el: Element) {
           </td>
           <td>
             <div
-              v-if="user.uuid"
+              v-if="firstEndpointUuid(user)"
               class="cursor-pointer py-px flex items-center gap-1.5 select-none whitespace-nowrap group/copy"
               :title="t('users.copyUuidTitle')"
-              @click.stop="emit('copy-value', user.uuid, 'UUID')"
+              @click.stop="emit('copy-value', firstEndpointUuid(user), 'UUID')"
             >
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span>
-              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[136px] truncate px-[6px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.uuid }}</code>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[136px] truncate px-[6px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ firstEndpointUuid(user) }}</code>
             </div>
             <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60">
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">UUID</span><code class="font-mono text-[0.76rem]">-</code>
             </div>
 
             <div
-              v-if="user.password"
+              v-if="firstEndpointPassword(user)"
               class="cursor-pointer py-px flex items-center gap-1.5 select-none whitespace-nowrap mt-0.5 group/copy"
               :title="t('users.copyPwdTitle')"
-              @click.stop="emit('copy-value', user.password, 'PWD')"
+              @click.stop="emit('copy-value', firstEndpointPassword(user), 'PWD')"
             >
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span>
-              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[136px] truncate px-[6px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ user.password }}</code>
+              <code class="clickable-code font-mono text-[0.76rem] whitespace-nowrap max-w-[136px] truncate px-[6px] py-0.5 rounded bg-[var(--bg-soft)] border border-glass text-[var(--text-main)] transition-all duration-150 group-hover/copy:text-primary group-hover/copy:border-primary group-hover/copy:bg-[var(--bg-hover)]">{{ firstEndpointPassword(user) }}</code>
             </div>
             <div v-else class="py-px flex items-center gap-1.5 select-none whitespace-nowrap opacity-60 mt-0.5">
               <span class="text-[0.7rem] font-bold text-muted w-8 shrink-0">PWD</span><code class="font-mono text-[0.76rem]">-</code>

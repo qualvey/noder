@@ -304,10 +304,19 @@ func hashLoginPassword(password string) (string, error) {
 	return string(hash), nil
 }
 
+// decodeUserRequest 严格解码用户创建/更新请求：未知字段（尤其已废弃的
+// endpoints/node_ids/uuid/password，它们只在读投影中存在）直接 400，
+// 杜绝前端旧入口静默丢弃写入的假成功。
+func decodeUserRequest(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
 func CreateUser(w http.ResponseWriter, r *http.Request) {
 	var req UserCreateReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
+	if err := decodeUserRequest(r, &req); err != nil {
+		RespondError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -471,8 +480,8 @@ func UpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req UserUpdateReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		RespondError(w, http.StatusBadRequest, "Invalid JSON body")
+	if err := decodeUserRequest(r, &req); err != nil {
+		RespondError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %v", err))
 		return
 	}
 
@@ -649,6 +658,8 @@ type CredentialGrantView struct {
 	SpeedLimitMbps    int64      `json:"speedLimitMbps"`
 	ClientLimit       int64      `json:"clientLimit"`
 	PlanType          *string    `json:"planType,omitempty"`
+	// ExternalRef 为商城订单引用（管理台展示来源用）；空 = 手工开通。
+	ExternalRef *string `json:"externalRef,omitempty"`
 }
 
 type CredentialOverview struct {
@@ -808,6 +819,7 @@ func GetUserCredentials(w http.ResponseWriter, r *http.Request) {
 				SpeedLimitMbps:    g.SpeedLimitMbps,
 				ClientLimit:       g.ClientLimit,
 				PlanType:          g.PlanType,
+				ExternalRef:       g.ExternalRef,
 			})
 		}
 
