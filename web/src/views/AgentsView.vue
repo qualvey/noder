@@ -330,12 +330,12 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
             <th class="min-w-[100px] whitespace-nowrap text-center">{{ t('agents.colStatus') }}</th>
             <th class="min-w-[160px] whitespace-nowrap">{{ t('agents.colHeartbeat') }}</th>
             <th class="min-w-[80px] whitespace-nowrap text-center">{{ t('agents.colBindings') }}</th>
-            <th class="min-w-[320px] whitespace-nowrap text-center">{{ t('agents.colActions') }}</th>
+            <th class="min-w-[340px] whitespace-nowrap text-center">{{ t('agents.colActions') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="a in filteredAgents" :key="a.id">
-            <td><code class="text-[0.78rem]">{{ a.id }}</code></td>
+            <td><code class="text-[0.78rem] block max-w-[160px] truncate" :title="a.id">{{ a.id }}</code></td>
             <td class="font-semibold whitespace-nowrap">{{ a.name }}</td>
             <td class="text-center whitespace-nowrap" :title="stateTitle(a)">
               <span v-if="displayState(a) === 'online'" class="text-[var(--accent-emerald)]">{{ t('agents.online') }}</span>
@@ -344,7 +344,7 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
               <span v-else class="text-muted">{{ t('agents.offline') }}</span>
             </td>
             <td class="text-muted text-[0.78rem] whitespace-nowrap">{{ formatTime(a.last_heartbeat_at) }}</td>
-            <td class="text-center whitespace-nowrap"><span class="bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded-[10px] text-xs">{{ a.binding_count }}</span></td>
+            <td class="text-center whitespace-nowrap"><span class="bg-primary/15 text-primary border border-primary/30 px-2 py-0.5 rounded-[10px] text-xs">{{ a.binding_count }}</span></td>
             <td class="text-center">
               <div class="flex gap-1.5 justify-center flex-wrap [&>button]:whitespace-nowrap">
                 <button class="btn btn-secondary btn-sm" @click="openBindings(a)">{{ t('agents.bind') }}</button>

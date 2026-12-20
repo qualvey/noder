@@ -194,7 +194,7 @@ onMounted(() => {
 
     <template v-else>
       <!-- 模板选择器 -->
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         <button
           v-for="tpl in templates"
           :key="tpl.id"

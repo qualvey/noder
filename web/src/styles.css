@@ -570,6 +570,7 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   padding: 2px 0;
 }
 
@@ -584,7 +585,9 @@ body {
   font-family: var(--font-mono);
   font-size: 0.8rem;
   text-align: right;
-  word-break: break-all;
+  word-break: normal;
+  overflow-wrap: break-word;
+  max-width: 100%;
   background: var(--bg-soft);
   padding: 2px 7px;
   border-radius: 4px;
