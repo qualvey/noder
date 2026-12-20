@@ -128,7 +128,7 @@ onMounted(fetchData)
           :filtered-count="filteredFiles.length"
           :disabled="!files.length"
         />
-        <button class="btn btn-primary" @click="openCreate"><span>+</span> {{ t('files.uploadBtn') }}</button>
+        <button class="btn btn-primary" @click="openCreate">{{ t('files.uploadBtn') }}</button>
       </div>
     </div>
 

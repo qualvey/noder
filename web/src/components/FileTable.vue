@@ -76,7 +76,7 @@ function copySharedLink(f: DistFile, sharedToken: string) {
           <span v-else class="status-inactive">{{ t('files.statusInactive') }}</span>
         </td>
         <td>
-          <button class="btn btn-secondary btn-sm" @click="copySharedLink(f, sharedToken)">{{ t('files.copySharedLink') }}</button>
+          <button class="btn btn-secondary btn-sm whitespace-nowrap" @click="copySharedLink(f, sharedToken)">{{ t('files.copySharedLink') }}</button>
         </td>
         <td>
           <div class="row-actions">
@@ -149,6 +149,8 @@ function copySharedLink(f: DistFile, sharedToken: string) {
   border-radius: 10px;
   font-size: 0.75rem;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .empty-cell {
   text-align: center;
@@ -200,7 +202,7 @@ function copySharedLink(f: DistFile, sharedToken: string) {
   align-items: flex-start;
   gap: 8px;
 }
-.file-card-name { font-size: 0.85rem; word-break: break-all; }
+.file-card-name { font-size: 0.85rem; overflow-wrap: anywhere; min-width: 0; flex: 1; }
 .file-card-remark { font-size: 0.72rem; color: var(--text-muted); }
 .file-card-meta {
   display: flex;

@@ -55,7 +55,7 @@ const { t } = useI18n()
   margin-bottom: 20px;
 }
 .type-card {
-  background: rgba(15, 23, 42, 0.6);
+  background: var(--bg-soft);
   border: 1.5px solid var(--border-glass);
   border-radius: 14px;
   padding: 16px 12px;
@@ -68,19 +68,20 @@ const { t } = useI18n()
   gap: 6px;
 }
 .type-card:hover {
-  border-color: rgba(59, 130, 246, 0.4);
-  background: rgba(30, 41, 59, 0.6);
+  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
+  background: var(--bg-hover-weak);
 }
 .type-card.active {
   border-color: var(--primary);
-  background: rgba(59, 130, 246, 0.1);
-  box-shadow: 0 0 20px rgba(59, 130, 246, 0.15);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  box-shadow: 0 0 20px color-mix(in srgb, var(--primary) 18%, transparent);
 }
 .card-icon-box {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: var(--bg-soft);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-glass);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -91,8 +92,9 @@ const { t } = useI18n()
   height: 20px;
 }
 .type-card.active .card-icon-box {
-  background: rgba(59, 130, 246, 0.2);
-  color: #60a5fa;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+  color: var(--primary);
 }
 .card-title {
   font-size: 0.88rem;
