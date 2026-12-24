@@ -125,7 +125,7 @@ func ListPendingSubscriptions(w http.ResponseWriter, r *http.Request) {
 			userID = *u.ExternalID
 		}
 		waiting := max(now.Sub(g.CreatedAt.UTC()), 0)
-		durationDays := g.CycleSeconds / 86400
+		durationDays := grantDurationDays(g)
 		items = append(items, map[string]any{
 			"subscriptionId":    g.ID,
 			"externalOrderNo":   strVal(g.ExternalRef),

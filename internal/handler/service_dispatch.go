@@ -235,7 +235,7 @@ func ListAwaitingDispatch(w http.ResponseWriter, r *http.Request) {
 			userID = *u.ExternalID
 		}
 		d := buildDispatchInfo(ctx, g)
-		durationDays := g.CycleSeconds / 86400
+		durationDays := grantDurationDays(g)
 		items = append(items, map[string]any{
 			"subscriptionId":    g.ID,
 			"externalOrderNo":   strVal(g.ExternalRef),

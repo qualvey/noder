@@ -24,6 +24,7 @@ import (
 // v3.0 请求体（camelCase）。
 type extendReq struct {
 	DurationDays    *int64  `json:"durationDays"`
+	CycleDays       *int64  `json:"cycleDays,omitempty"` // 流量重置周期天数（任意月数新路径）；nil=整段一个周期（旧行为）
 	ExternalOrderNo *string `json:"externalOrderNo"`
 }
 
@@ -73,6 +74,15 @@ func isAgentConnOnlineForEndpoint(ctx context.Context, endpointID int64) bool {
 		Where("a.last_heartbeat_at > ?", cutoff).
 		Exists(ctx)
 	return err == nil && exists
+}
+
+// grantDurationDays 展示用整段时长（天）：优先 expires-created 推导；
+// 带 cycleDays 的任意周期订阅 CycleSeconds 只是子周期，不能再当整段展示。无到期/创建时间异常时回退 CycleSeconds。
+func grantDurationDays(grant *model.AccessGrant) int64 {
+	if grant.ExpiresAt != nil && grant.ExpiresAt.After(grant.CreatedAt) {
+		return int64(grant.ExpiresAt.Sub(grant.CreatedAt) / (24 * time.Hour))
+	}
+	return grant.CycleSeconds / 86400
 }
 
 func effectiveGrantStatus(grant *model.AccessGrant, now time.Time) string {
@@ -224,6 +234,10 @@ func ExtendSubscription(w http.ResponseWriter, r *http.Request) {
 		RespondServiceCodedError(w, http.StatusBadRequest, 40001, "INVALID_ARGUMENT", "durationDays must be > 0")
 		return
 	}
+	if req.CycleDays != nil && *req.CycleDays <= 0 {
+		RespondServiceCodedError(w, http.StatusBadRequest, 40001, "INVALID_ARGUMENT", "cycleDays must be > 0")
+		return
+	}
 
 	grant, err := loadGrantByIDOrRef(r.Context(), id)
 	if err != nil {
@@ -272,13 +286,19 @@ func ExtendSubscription(w http.ResponseWriter, r *http.Request) {
 		base = *grant.ExpiresAt
 	}
 	newExp := base.Add(time.Duration(*req.DurationDays) * 24 * time.Hour)
+	cycleSeconds := resolveCycleSeconds(*req.DurationDays, req.CycleDays)
 	grant.ExpiresAt = &newExp
-	grant.CycleSeconds = *req.DurationDays * 86400
+	grant.CycleSeconds = cycleSeconds
 	if status == model.AccessGrantStatusExpired {
-		// 续费救回：用量清零，新周期从 newExp 起算。
+		// 续费救回：用量清零，重置点 = 基准 + 一个周期（钳到新到期；缺省 cycleDays 时恰为 newExp，与旧行为一致）。
 		grant.Status = model.AccessGrantStatusActive
 		grant.TrafficUsedBytes = 0
-		grant.TrafficResetAt = &newExp
+		resetAt := initialTrafficResetAt(base, cycleSeconds, newExp)
+		grant.TrafficResetAt = &resetAt
+	} else if grant.TrafficResetAt == nil && req.CycleDays != nil {
+		// 存量订阅从未设过重置点且本次续费带 cycleDays：补设首个重置点；已有重置点则保持不动（保住存量周期）。
+		resetAt := initialTrafficResetAt(base, cycleSeconds, newExp)
+		grant.TrafficResetAt = &resetAt
 	}
 	grant.UpdatedAt = now
 	if _, err := db.DB.NewUpdate().Model(grant).

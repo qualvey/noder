@@ -34,9 +34,28 @@ type provisionReq struct {
 	ProductTitle      *string `json:"productTitle"`
 	PlanType          *string `json:"planType"`
 	DurationDays      *int64  `json:"durationDays"`
+	CycleDays         *int64  `json:"cycleDays,omitempty"` // 流量重置周期天数（任意月数新路径）；nil=整段一个周期（旧行为）
 	TrafficLimitBytes *int64  `json:"trafficLimitBytes"`
 	SpeedLimitMbps    *int64  `json:"speedLimitMbps"`
 	ClientLimit       *int64  `json:"clientLimit"`
+}
+
+// resolveCycleSeconds 流量重置周期秒数：带 cycleDays 时按重置周期计，否则整段 DurationDays（旧行为）。
+func resolveCycleSeconds(durationDays int64, cycleDays *int64) int64 {
+	if cycleDays != nil {
+		return *cycleDays * 86400
+	}
+	return durationDays * 86400
+}
+
+// initialTrafficResetAt 首次重置点 = 基准时刻 + 一个周期，钳到到期时刻；
+// cycleDays 缺省时恰为 expiresAt，与旧行为一致。
+func initialTrafficResetAt(base time.Time, cycleSeconds int64, expiresAt time.Time) time.Time {
+	resetAt := base.Add(time.Duration(cycleSeconds) * time.Second)
+	if resetAt.After(expiresAt) {
+		resetAt = expiresAt
+	}
+	return resetAt
 }
 
 // resolveEndpoint v3.1 端点寻址三形态兼容：
@@ -106,6 +125,10 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 		RespondServiceCodedError(w, http.StatusBadRequest, 40001, "INVALID_ARGUMENT", "durationDays must be > 0")
 		return
 	}
+	if req.CycleDays != nil && *req.CycleDays <= 0 {
+		RespondServiceCodedError(w, http.StatusBadRequest, 40001, "INVALID_ARGUMENT", "cycleDays must be > 0")
+		return
+	}
 	if req.TrafficLimitBytes == nil || *req.TrafficLimitBytes < 0 {
 		RespondServiceCodedError(w, http.StatusBadRequest, 40001, "INVALID_ARGUMENT", "trafficLimitBytes must be >= 0")
 		return
@@ -153,6 +176,8 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 
 		now := time.Now().UTC()
 		expiresAt := now.Add(time.Duration(*req.DurationDays) * 24 * time.Hour)
+		cycleSeconds := resolveCycleSeconds(*req.DurationDays, req.CycleDays)
+		resetAt := initialTrafficResetAt(now, cycleSeconds, expiresAt)
 
 		credID := uuid.NewString()
 		credUUID := uuid.NewString()
@@ -184,8 +209,8 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 			IsURLTest:         true,
 			OverrideConfig:    `{"subToken":"` + newSubToken() + `"}`,
 			ExpiresAt:         &expiresAt,
-			TrafficResetAt:    &expiresAt,
-			CycleSeconds:      *req.DurationDays * 86400,
+			TrafficResetAt:    &resetAt,
+			CycleSeconds:      cycleSeconds,
 			CycleQuotaBytes:   *req.TrafficLimitBytes,
 			TrafficQuotaBytes: *req.TrafficLimitBytes,
 			PlanType:          &planType,
@@ -279,6 +304,8 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC()
 	expiresAt := now.Add(time.Duration(*req.DurationDays) * 24 * time.Hour)
+	cycleSeconds := resolveCycleSeconds(*req.DurationDays, req.CycleDays)
+	resetAt := initialTrafficResetAt(now, cycleSeconds, expiresAt)
 
 	credID := uuid.NewString()
 	credUUID := uuid.NewString()
@@ -334,8 +361,8 @@ func ProvisionSubscription(w http.ResponseWriter, r *http.Request) {
 		OverrideConfig:    `{"subToken":"` + newSubToken() + `"}`,
 		DeliveredAt:       &now,
 		ExpiresAt:         &expiresAt,
-		TrafficResetAt:    &expiresAt,
-		CycleSeconds:      *req.DurationDays * 86400,
+		TrafficResetAt:    &resetAt,
+		CycleSeconds:      cycleSeconds,
 		CycleQuotaBytes:   *req.TrafficLimitBytes,
 		TrafficQuotaBytes: *req.TrafficLimitBytes,
 		PlanType:          &planType,
@@ -530,6 +557,7 @@ type deliverToOrderReq struct {
 	ExternalUserId    *string `json:"externalUserId"`
 	EndpointId        *string `json:"endpointId"`
 	DurationDays      *int64  `json:"durationDays"`
+	CycleDays         *int64  `json:"cycleDays,omitempty"` // 流量重置周期天数（任意月数新路径）；nil=整段一个周期（旧行为）
 	TrafficLimitBytes *int64  `json:"trafficLimitBytes"`
 	PlanType          *string `json:"planType"`
 	Country           *string `json:"country"`
@@ -616,6 +644,10 @@ func DeliverToOrder(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		durationDays = *req.DurationDays
+	}
+	if req.CycleDays != nil && *req.CycleDays <= 0 {
+		RespondServiceCodedError(w, http.StatusBadRequest, 40001, "INVALID_ARGUMENT", "cycleDays must be > 0")
+		return
 	}
 	var trafficLimit int64
 	if req.TrafficLimitBytes != nil {
@@ -794,6 +826,8 @@ func DeliverToOrder(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC()
 	expiresAt := now.Add(time.Duration(durationDays) * 24 * time.Hour)
+	cycleSeconds := resolveCycleSeconds(durationDays, req.CycleDays)
+	resetAt := initialTrafficResetAt(now, cycleSeconds, expiresAt)
 	credID := uuid.NewString()
 	credUUID := uuid.NewString()
 	isSocks := strings.EqualFold(endpoint.Protocol, "socks5")
@@ -842,8 +876,8 @@ func DeliverToOrder(w http.ResponseWriter, r *http.Request) {
 		OverrideConfig:    `{"subToken":"` + newSubToken() + `"}`,
 		DeliveredAt:       &now,
 		ExpiresAt:         &expiresAt,
-		TrafficResetAt:    &expiresAt,
-		CycleSeconds:      durationDays * 86400,
+		TrafficResetAt:    &resetAt,
+		CycleSeconds:      cycleSeconds,
 		CycleQuotaBytes:   trafficLimit,
 		TrafficQuotaBytes: trafficLimit,
 		PlanType:          &planType,
