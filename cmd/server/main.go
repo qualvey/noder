@@ -219,8 +219,12 @@ func collectBootBacklog() (pending int, oldestAge string, whPending, whRetry, wh
 	var s model.AppSetting
 	if err := db.DB.NewSelect().Model(&s).Where("key = ?", "mall_webhook_url").Scan(ctx); err == nil && strings.TrimSpace(s.Value) != "" {
 		urlSet = true
+	} else if strings.TrimSpace(config.Cfg.MallWebhookURL) != "" {
+		urlSet = true
 	}
 	if err := db.DB.NewSelect().Model(&s).Where("key = ?", "noder_webhook_secret").Scan(ctx); err == nil && strings.TrimSpace(s.Value) != "" {
+		secretSet = true
+	} else if strings.TrimSpace(config.Cfg.NoderWebhookSecret) != "" {
 		secretSet = true
 	}
 	cutoff := time.Now().UTC().Add(-90 * time.Second)
