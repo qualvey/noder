@@ -1,0 +1,10 @@
+{
+  "name": "noder-mobile-audit",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "移动端 UI 审计脚本（Playwright 量测+截图，见 README.md）",
+  "dependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}
