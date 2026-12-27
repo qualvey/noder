@@ -99,7 +99,28 @@ const { t } = useI18n()
   margin-bottom: 16px;
 }
 .mobile-token-input-wrap input {
-  padding-right: 36px;
+  padding-right: 48px;
+}
+/* eye-toggle 此前无样式：按钮脱离输入框孤挂在下方（审计 P2-4）；与 TokenPopover 同式并入框内 */
+.eye-toggle {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: 1rem;
+  color: var(--text-muted);
+  border-radius: 8px;
+}
+.eye-toggle:hover {
+  color: var(--text-main);
 }
 .mobile-token-modal-footer {
   display: flex;

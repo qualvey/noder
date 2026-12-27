@@ -429,7 +429,7 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
 
     <!-- Table — semantic, scrollable, stable layout -->
     <div v-if="logTab === 'release'" class="table-container">
-      <table class="data-table" role="table" :aria-label="t('releaseLogs.title')">
+      <table class="data-table max-md:hidden" role="table" :aria-label="t('releaseLogs.title')">
         <thead>
           <tr>
             <th scope="col" class="col-id">{{ t('releaseLogs.colId') }}</th>
@@ -471,6 +471,29 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
           </tr>
         </tbody>
       </table>
+      <!-- 移动端卡片 (<768px) -->
+      <div class="md:hidden p-3 flex flex-col gap-3">
+        <div v-if="loading" class="text-center p-6 text-sm text-muted"><span class="spinner spinner-inline"></span>{{ t('common.loading') }}</div>
+        <div v-else-if="!items.length" class="text-center p-6 text-sm text-muted">{{ t('releaseLogs.noLogs') }}{{ hasFilters ? t('releaseLogs.noLogsWithFilters') : '' }}</div>
+        <div v-for="row in items" :key="'card-' + row.id" class="rounded-xl border border-glass bg-card p-3.5 flex flex-col gap-2">
+          <div class="flex items-start justify-between gap-2">
+            <span class="status-badge" :class="badgeFor(row).cls"><span class="status-dot"></span>{{ badgeFor(row).label }}</span>
+            <code class="mono-id text-muted shrink-0">#{{ row.id }}</code>
+          </div>
+          <div v-if="row.error_code" class="text-xs text-muted break-all">{{ row.error_code }}</div>
+          <div class="flex flex-col gap-1 text-sm">
+            <div class="flex justify-between gap-2 items-center"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.colSubscriptionId') }}</span><span class="flex items-center gap-1.5 min-w-0"><code class="mono-sub truncate" :title="row.subscription_id">{{ row.subscription_id.slice(0,8) }}…</code><button class="btn btn-secondary btn-sm copy-sub-btn" @click="copyId(row.subscription_id)" :aria-label="t('releaseLogs.copySubId')">⎘</button></span></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.colEndpoint') }}</span><span class="mono-endpoint break-all text-right min-w-0">{{ row.endpoint_id || '-' }}</span></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.colDelivered') }}</span><span :class="row.delivered ? 'text-success' : 'text-muted'">{{ row.delivered ? t('releaseLogs.delivered') : t('releaseLogs.notDelivered') }}</span></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.colAgent') }}</span><span :class="row.agent_online ? 'text-success' : 'text-muted'">{{ row.agent_online ? t('releaseLogs.online') : t('releaseLogs.offline') }}</span></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.colLatency') }}</span><span class="muted-sm">{{ row.latency_ms }}ms</span></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.colTime') }}</span><time class="muted-xs break-all text-right min-w-0" :datetime="row.created_at">{{ formatTime(row.created_at) }}</time></div>
+          </div>
+          <div class="border-t border-glass pt-2.5">
+            <button class="btn btn-secondary btn-sm" @click="openDetail(row)">{{ t('releaseLogs.btnDetail') }}</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Pagination — mature: page numbers, limit selector, prev/next -->
@@ -534,7 +557,7 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
       </fieldset>
 
       <div class="table-container">
-        <table class="data-table" role="table" :aria-label="t('releaseLogs.tabRequests')">
+        <table class="data-table max-md:hidden" role="table" :aria-label="t('releaseLogs.tabRequests')">
           <thead>
             <tr>
               <th scope="col" class="col-id">{{ t('releaseLogs.reqColId') }}</th>
@@ -595,6 +618,41 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
             </template>
           </tbody>
         </table>
+        <!-- 移动端卡片 (<768px)：body 在卡内纵向展开 -->
+        <div class="md:hidden p-3 flex flex-col gap-3">
+          <div v-if="loading" class="text-center p-6 text-sm text-muted"><span class="spinner spinner-inline"></span>{{ t('common.loading') }}</div>
+          <div v-else-if="!ritems.length" class="text-center p-6 text-sm text-muted">{{ t('releaseLogs.reqEmpty') }}</div>
+          <div v-for="row in ritems" :key="'rcard-' + row.id" class="rounded-xl border border-glass bg-card p-3.5 flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="flex items-center gap-2 min-w-0"><code class="font-mono text-sm font-semibold">{{ row.method }}</code><span :class="reqStatusCls(row.http_status)">{{ row.http_status }}</span></span>
+              <code class="mono-id text-muted shrink-0">#{{ row.id }}</code>
+            </div>
+            <div class="flex flex-col gap-1 text-sm">
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.reqColRoute') }}</span><code class="font-mono text-xs break-all text-right min-w-0" :title="row.route">{{ row.route }}</code></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.reqColResource') }}</span><code class="font-mono text-xs break-all text-right min-w-0" :title="row.resource || ''">{{ row.resource || '-' }}</code></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.reqColCaller') }}</span><code class="font-mono text-xs break-all text-right min-w-0" :title="row.request_id || ''">{{ row.caller_ip }}</code></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.colLatency') }}</span><span class="muted-sm">{{ row.latency_ms }}ms</span></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('releaseLogs.colTime') }}</span><time class="muted-xs break-all text-right min-w-0" :datetime="row.created_at">{{ formatTime(row.created_at) }}</time></div>
+            </div>
+            <div class="border-t border-glass pt-2.5">
+              <button class="btn btn-secondary btn-sm" @click="toggleRequestExpand(row.id)" :aria-expanded="rexpandedId === row.id">
+                {{ rexpandedId === row.id ? t('requestLogs.hideBody') : t('requestLogs.showBody') }}
+              </button>
+            </div>
+            <div v-if="rexpandedId === row.id" class="rounded-md bg-[var(--bg-soft)] border border-glass p-3 flex flex-col gap-3 text-xs">
+              <div>
+                <div class="font-semibold mb-1 text-muted">{{ t('requestLogs.requestBody') }}</div>
+                <pre v-if="row.request_body" class="m-0 p-2 rounded-md bg-[var(--bg-card)] border border-glass overflow-auto max-h-64 whitespace-pre-wrap break-all font-mono text-[11px]">{{ prettyBody(row.request_body) }}</pre>
+                <div v-else class="text-muted">{{ t('requestLogs.noBody') }}</div>
+              </div>
+              <div>
+                <div class="font-semibold mb-1 text-muted">{{ t('requestLogs.responseBody') }}</div>
+                <pre v-if="row.response_body" class="m-0 p-2 rounded-md bg-[var(--bg-card)] border border-glass overflow-auto max-h-64 whitespace-pre-wrap break-all font-mono text-[11px]">{{ prettyBody(row.response_body) }}</pre>
+                <div v-else class="text-muted">{{ t('requestLogs.noBody') }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="pagination-bar">
@@ -738,6 +796,7 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
   font-size: 0.68rem;
   color: var(--text-muted);
   margin-top: 2px;
+  overflow-wrap: anywhere;
 }
 .text-success { color: var(--accent-emerald); }
 .text-muted { color: var(--text-muted); }
@@ -772,6 +831,12 @@ onMounted(() => { fetchPage(1); fetchStats(); fetchRequestPage(1); fetchRequestS
   }
 }
 .detail-label { color: var(--text-muted); }
+/* 值域长串（错误码/subId）必须可断行，否则单行顶出弹窗右沿 */
+.detail-row > span:last-child,
+.detail-row > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .detail-code { word-break: break-all; }
 .detail-message {
   word-break: break-all;

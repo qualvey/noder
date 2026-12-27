@@ -213,7 +213,7 @@ onMounted(() => fetchNodes())
           <div class="node-card-title-row">
             <input type="checkbox" :checked="selected.has(node.id)" @change="toggleSelect(node.id)"
               class="node-select-checkbox" />
-            <div class="node-title">{{ node.tag || node.node_name }}</div>
+            <div class="node-title truncate" :title="node.tag || node.node_name || undefined">{{ node.tag || node.node_name }}</div>
           </div>
           <span class="badge" :class="`badge-${node.protocol}`">{{ node.protocol?.toUpperCase() || '' }}</span>
           <span v-if="!node.is_agentless" class="badge text-xs px-2 py-0.5 rounded-full border" :class="verificationBadgeClass(node)" :title="(node as any).last_verify_error || node.verification_status || ''">{{ verificationLabel(node) }}</span>
@@ -309,6 +309,14 @@ onMounted(() => fetchNodes())
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.node-card-title-row .node-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .node-select-checkbox {
   cursor: pointer;
@@ -323,7 +331,7 @@ onMounted(() => fetchNodes())
   flex-wrap: wrap;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .section-header {
     flex-direction: column;
     align-items: stretch;

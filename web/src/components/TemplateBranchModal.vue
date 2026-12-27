@@ -353,7 +353,8 @@ watch(() => props.open, (val) => {
           {{ t('templateBranch.empty') }}
         </div>
 
-        <table v-else class="data-table">
+        <template v-else>
+        <table class="data-table max-md:hidden">
           <thead>
             <tr>
               <th>{{ t('templateBranch.name') }}</th>
@@ -390,6 +391,30 @@ watch(() => props.open, (val) => {
             </tr>
           </tbody>
         </table>
+        <!-- 移动端堆叠行 (<768px)：弹窗内不横滑 -->
+        <div class="md:hidden flex flex-col gap-2.5">
+          <div v-for="branch in branches" :key="'brow-' + branch.id" class="rounded-xl border border-glass bg-card p-3 flex flex-col gap-1.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-semibold text-sm break-words">{{ branch.name }}</div>
+                <div v-if="branch.remark" class="text-xs text-muted break-all">{{ branch.remark }}</div>
+              </div>
+              <span class="status-badge shrink-0" :class="branch.is_active ? 'active' : 'inactive'">
+                <span class="status-dot"></span>
+                {{ branch.is_active ? t('common.enabled') : t('common.disabled') }}
+              </span>
+            </div>
+            <div class="flex items-center gap-2 text-xs text-muted flex-wrap">
+              <span class="badge-protocol">{{ branch.target.toUpperCase() }}</span>
+              <span class="mono-text">{{ branch.content_format.toUpperCase() }}</span>
+            </div>
+            <div class="flex gap-2 flex-wrap border-t border-glass pt-2">
+              <button class="btn btn-secondary btn-sm" @click="openEdit(branch)">{{ t('common.edit') }}</button>
+              <button class="btn btn-danger btn-sm" @click="handleDelete(branch, $event.currentTarget as Element)">{{ t('common.delete') }}</button>
+            </div>
+          </div>
+        </div>
+        </template>
       </div>
     </div>
   </div>

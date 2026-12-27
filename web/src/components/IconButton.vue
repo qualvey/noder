@@ -241,4 +241,13 @@ withDefaults(
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
+
+/* 粗指针：图标钮命中区抬到 44px（视觉图标不变），桌面保持 28/34 紧凑尺寸 */
+@media (pointer: coarse) {
+  .icon-btn-sm,
+  .icon-btn-md {
+    width: 44px;
+    height: 44px;
+  }
+}
 </style>

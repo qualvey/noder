@@ -120,18 +120,24 @@ function saveToken() {
 }
 
 .token-popover-input-wrap input {
-  padding-right: 36px;
+  padding-right: 48px;
 }
 
 .eye-toggle {
   position: absolute;
-  right: 8px;
+  right: 2px;
   top: 50%;
   transform: translateY(-50%);
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: none;
   cursor: pointer;
   font-size: 0.9rem;
+  border-radius: 8px;
 }
 
 .token-popover-footer {

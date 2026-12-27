@@ -68,7 +68,7 @@ xray-launcher/geosite.dat
 xray-launcher/LICENSE
 xray.zip
 .gitignore
-server
+/server
 data.db-wal.before-d10
 data.db.bak-20261105-191850
 data.db.bak-20261105-192348
@@ -79,3 +79,6 @@ data.db.before-d10
 
 tmp/
 
+
+# mobile audit rerun output (scripts/mobile-audit)
+docs/mobile-ui-audit-rerun/

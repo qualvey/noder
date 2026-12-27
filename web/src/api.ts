@@ -2,8 +2,10 @@
 import type { AccessGrant, AccessGrantCreateInput, AccessGrantUpdateInput, AgentDeploymentView, AwaitingDispatchPage, AwaitingDispatchStats, Credential, CredentialCreateInput, CredentialOverview, CredentialRotateResult, DistFile, Endpoint, Node, PendingSubscriptionPage, SingboxRelease, Template, TemplateBranch, TemplateHistory, User, UserDownload, XrayRelease } from './types'
 
 const base = import.meta.env.BASE_URL
-// dev 下 BASE_URL 为 '/'，build 后为 './'
+// BASE_URL 为绝对路径（dev '/'、build '/')，归一为 '' 使 fetch 拼出 '/api/...'
+// 在任意路由层级都正确；禁止产生 '.' 等相对前缀（二级路由下会解析错位）。
 export function apiBase(): string {
+  if (!base || base === '/' || base === '.') return ''
   return base.endsWith('/') ? base.slice(0, -1) : base
 }
 

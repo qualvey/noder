@@ -129,8 +129,8 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-// 用户订阅链接（兼容子路径反代：基于当前 origin + BASE_URL）
-// 注意: base='./'(相对路径构建) 时 apiBase() 为 '.', 拼绝对 URL 必须剔除
+// 用户订阅链接（基于当前 origin + BASE_URL）
+// apiBase() 归一后为 ''（根路径部署），保留 '.'/'' 守卫作防御
 export function apiLinkPrefix(): string {
   const b = apiBase()
   return b === '.' || b === '' ? '' : b

@@ -323,7 +323,8 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
     <EmptyState v-else-if="!agents.length" icon="search" :title="t('agents.empty')" />
     <EmptyState v-else-if="!filteredAgents.length" icon="search" :title="t('agents.noMatch')" :action-label="t('agents.clearSearch')" @action="clearSearch" />
 
-    <div v-else class="table-container">
+    <template v-else>
+    <div class="table-container max-md:hidden">
       <table class="data-table">
         <thead>
           <tr>
@@ -364,6 +365,36 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
         </tbody>
       </table>
     </div>
+
+    <!-- 移动端卡片 (<768px)：与桌面表同一批操作，横向不滚动 -->
+    <div class="flex flex-col gap-3 md:hidden">
+      <div v-for="a in filteredAgents" :key="'card-' + a.id" class="rounded-2xl border border-glass bg-card p-4 flex flex-col gap-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div class="font-semibold text-sm min-w-0 break-words">{{ a.name }}</div>
+          <span v-if="displayState(a) === 'online'" class="text-[var(--accent-emerald)] text-sm shrink-0">{{ t('agents.online') }}</span>
+          <span v-else-if="displayState(a) === 'xray_offline'" class="text-[var(--accent-amber)] font-semibold text-sm shrink-0">{{ t('agents.xrayOffline') }}</span>
+          <span v-else-if="displayState(a) === 'disabled'" class="text-muted text-sm shrink-0">{{ t('agents.disabled') }}</span>
+          <span v-else class="text-muted text-sm shrink-0">{{ t('agents.offline') }}</span>
+        </div>
+        <div v-if="a.config_status" class="text-xs" :class="a.config_status === 'synced' ? 'text-muted' : a.config_status === 'error' ? 'text-red-400' : 'text-[var(--accent-amber)]'">{{ a.config_status === 'synced' ? '配置已生效' : a.config_status === 'error' ? '配置生效失败' : '配置待生效' }}</div>
+        <div class="flex flex-col gap-1 text-sm">
+          <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('agents.colId') }}</span><code class="text-xs truncate min-w-0" :title="a.id">{{ a.id }}</code></div>
+          <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('agents.colHeartbeat') }}</span><span class="text-muted text-xs break-all text-right">{{ formatTime(a.last_heartbeat_at) }}</span></div>
+          <div class="flex justify-between gap-2 items-center"><span class="text-muted text-xs shrink-0">{{ t('agents.colBindings') }}</span><span class="bg-primary/15 text-primary border border-primary/30 px-2 py-0.5 rounded-[10px] text-xs">{{ a.binding_count }}</span></div>
+        </div>
+        <div class="flex gap-1.5 flex-wrap border-t border-glass pt-3 [&>button]:whitespace-nowrap">
+          <button class="btn btn-primary btn-sm" @click="router.push(`/agents/${a.id}`)">Xray 控制</button>
+          <button class="btn btn-secondary btn-sm" @click="openBindings(a)">{{ t('agents.bind') }}</button>
+          <button class="btn btn-secondary btn-sm" @click="openDeployments(a)">{{ t('agents.deployments') }}</button>
+          <button class="btn btn-primary btn-sm" @click="openInstall(a)">{{ t('agents.install') }}</button>
+          <button class="btn btn-secondary btn-sm" @click="openEdit(a)">{{ t('agents.edit') }}</button>
+          <button class="btn btn-secondary btn-sm" @click="rotateToken(a, $event.currentTarget as Element)">{{ t('agents.rotateToken') }}</button>
+          <button class="btn btn-secondary btn-sm" @click="toggleStatus(a)">{{ a.status==='disabled'?t('agents.enable'):t('agents.disable') }}</button>
+          <button class="btn btn-danger btn-sm" @click="removeAgent(a, $event.currentTarget as Element)">{{ t('agents.delete') }}</button>
+        </div>
+      </div>
+    </div>
+    </template>
   </section>
 
   <!-- 创建/编辑 -->
@@ -521,7 +552,8 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
       <div class="p-4 px-5">
         <div v-if="deploymentLoading" class="text-center p-5 text-muted">{{ t('agents.deploymentsLoading') }}</div>
         <div v-else-if="!deployments.length" class="text-center p-5 text-muted">{{ t('agents.deploymentsEmpty') }}</div>
-        <div v-else class="table-container">
+        <template v-else>
+        <div class="table-container max-md:hidden">
           <table class="data-table">
             <thead>
               <tr>
@@ -557,6 +589,23 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
             </tbody>
           </table>
         </div>
+        <div class="flex flex-col gap-3 md:hidden">
+          <div v-for="d in deployments" :key="'dcard-' + d.credential_id + ':' + d.endpoint_id + ':' + d.agent_node_id" class="rounded-xl border border-glass bg-card p-3 flex flex-col gap-1.5 text-sm">
+            <div class="flex items-start justify-between gap-2">
+              <div class="font-semibold min-w-0 break-words">{{ d.credential_name || d.username || d.credential_id.slice(0, 8) }}</div>
+              <span v-if="d.online" class="text-[var(--accent-emerald)] shrink-0">{{ t('agents.deploymentOnline') }}</span>
+              <span v-else class="text-muted shrink-0">{{ t('agents.deploymentOffline') }}</span>
+            </div>
+            <div class="text-muted text-xs font-mono break-all">{{ d.credential_id.slice(0, 8) }} · {{ d.credential_status }}</div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('agents.colEndpoint') }}</span><span class="break-all text-right">{{ d.endpoint_tag || ('#' + d.endpoint_id) }} <span class="text-muted text-xs">#{{ d.endpoint_id }}</span></span></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('agents.colDesired') }}</span><code class="text-xs break-all text-right">{{ d.desired_state }}</code></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('agents.colApplied') }}</span><code class="text-xs break-all text-right">{{ d.applied_state }}</code></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('agents.colSync') }}</span><span class="text-muted text-xs break-all text-right">{{ formatTime(d.last_sync_at) }}</span></div>
+            <div v-if="d.credential_status === 'revoked' && d.applied_state === 'active'" class="text-amber-500 text-xs">revoked but active</div>
+            <div v-if="d.last_error" class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('agents.colError') }}</span><span class="text-xs text-muted break-all text-right min-w-0">{{ d.last_error }}</span></div>
+          </div>
+        </div>
+        </template>
       </div>
     </div>
   </div>

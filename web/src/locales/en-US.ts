@@ -777,6 +777,7 @@ export default {
     colAgent: 'Agent',
     colStatus: 'Status',
     colApplied: 'Applied',
+    colError: 'Error',
     lastHeartbeat: 'Last heartbeat: {at}',
     neverHeartbeat: 'Never heartbeat',
     deliverBtn: 'Retry deliver',

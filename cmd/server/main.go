@@ -267,8 +267,22 @@ func mountSPA(r *chi.Mux) {
 			}
 		}
 
+		// 资产/文件类请求未命中真实文件时返回 404，绝不回 index.html：
+		// 否则错误路径下的 .js/.css 会拿到 200 text/html，浏览器报 MIME
+		// 错误白屏且错误被掩盖（二级路由相对路径事故的放大器）。
+		if strings.HasPrefix(path, "/assets/") || strings.HasPrefix(path, "/static/") || hasFileExtension(cleanPath) {
+			handler.RespondError(w, http.StatusNotFound, fmt.Sprintf("Path '%s' not found", path))
+			return
+		}
+
 		// Fallback index.html
 		req.URL.Path = "/"
 		fileServer.ServeHTTP(w, req)
 	})
+}
+
+// hasFileExtension 判断路径末段是否带文件扩展名（.js/.css/.png 等）。
+func hasFileExtension(p string) bool {
+	base := p[strings.LastIndex(p, "/")+1:]
+	return strings.Contains(base, ".")
 }

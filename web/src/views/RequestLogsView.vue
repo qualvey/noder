@@ -350,7 +350,7 @@ onMounted(() => { fetchPage(1); fetchStats() })
 
     <!-- Table -->
     <div class="table-container">
-      <table class="data-table" role="table" :aria-label="t('requestLogs.title')">
+      <table class="data-table max-md:hidden" role="table" :aria-label="t('requestLogs.title')">
         <thead>
           <tr>
             <th scope="col" class="min-w-[78px]">{{ t('requestLogs.colId') }}</th>
@@ -418,6 +418,50 @@ onMounted(() => { fetchPage(1); fetchStats() })
           </template>
         </tbody>
       </table>
+      <!-- 移动端卡片 (<768px)：body 在卡内纵向展开 -->
+      <div class="md:hidden p-3 flex flex-col gap-3">
+        <div v-if="loading" class="text-center py-7 text-sm text-muted">
+          <span class="inline-block w-[18px] h-[18px] border-2 border-soft border-t-primary rounded-full animate-spin align-middle mr-2"></span>
+          {{ t('common.loading') }}
+        </div>
+        <div v-else-if="!items.length" class="text-center py-9 text-sm text-muted">{{ t('requestLogs.empty') }}{{ hasFilters ? t('requestLogs.emptyWithFilters') : '' }}</div>
+        <div v-for="row in items" :key="'card-' + row.id" class="rounded-xl border border-glass bg-card p-3.5 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="flex items-center gap-2 min-w-0">
+              <code class="font-mono text-sm font-semibold">{{ row.method }}</code>
+              <span :class="statusCls(row.http_status)">{{ row.http_status }}</span>
+              <span v-if="logTab !== 'mall'" class="inline-block text-xs px-1.5 py-px rounded bg-soft text-[var(--text-main)]">{{ sourceLabel(row.source) }}</span>
+              <span v-if="logTab !== 'mall'" class="inline-block text-xs px-1.5 py-px rounded bg-soft text-muted">{{ dirLabel(row.direction) }}</span>
+            </span>
+            <code class="text-xs text-muted shrink-0">#{{ row.id }}</code>
+          </div>
+          <div class="flex flex-col gap-1 text-sm">
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('requestLogs.colRoute') }}</span><code class="font-mono text-xs break-all text-right min-w-0" :title="row.route">{{ row.route }}</code></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('requestLogs.colResource') }}</span><code class="font-mono text-xs break-all text-right min-w-0" :title="row.resource || ''">{{ row.resource || '-' }}</code></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('requestLogs.colCaller') }}</span><code class="font-mono text-xs break-all text-right min-w-0" :title="row.caller_ip">{{ row.caller_ip || '-' }}</code></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('requestLogs.colLatency') }}</span><span class="text-muted text-xs">{{ row.latency_ms }}ms</span></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('requestLogs.colTime') }}</span><time class="text-xs text-muted break-all text-right min-w-0" :datetime="row.created_at">{{ formatTime(row.created_at) }}</time></div>
+          </div>
+          <div class="border-t border-glass pt-2.5 flex gap-2 flex-wrap">
+            <button class="btn btn-secondary btn-sm" @click="toggleExpand(row.id)" :aria-expanded="expandedId === row.id">
+              {{ expandedId === row.id ? t('requestLogs.hideBody') : t('requestLogs.showBody') }}
+            </button>
+            <button class="btn btn-secondary btn-sm" @click="copyId(String(row.id))" :aria-label="t('requestLogs.btnCopy')">⎘</button>
+          </div>
+          <div v-if="expandedId === row.id" class="rounded-md bg-[var(--bg-soft)] border border-glass p-3 flex flex-col gap-3 text-xs">
+            <div>
+              <div class="font-semibold mb-1 text-muted">{{ t('requestLogs.requestBody') }}</div>
+              <pre v-if="row.request_body" class="m-0 p-2 rounded-md bg-[var(--bg-card)] border border-glass overflow-auto max-h-64 whitespace-pre-wrap break-all font-mono text-[11px]">{{ prettyBody(row.request_body) }}</pre>
+              <div v-else class="text-muted">{{ t('requestLogs.noBody') }}</div>
+            </div>
+            <div>
+              <div class="font-semibold mb-1 text-muted">{{ t('requestLogs.responseBody') }}</div>
+              <pre v-if="row.response_body" class="m-0 p-2 rounded-md bg-[var(--bg-card)] border border-glass overflow-auto max-h-64 whitespace-pre-wrap break-all font-mono text-[11px]">{{ prettyBody(row.response_body) }}</pre>
+              <div v-else class="text-muted">{{ t('requestLogs.noBody') }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Pagination -->

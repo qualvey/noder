@@ -1128,3 +1128,29 @@ input[type='checkbox'] {
     transition: none;
   }
 }
+
+/* 触控目标（分级闸）：粗指针下主操作/导航按钮与表单控件命中区不低于 44px；
+   桌面（细指针）稠密布局保持不变。徽标/角标等非交互元素不在此列。 */
+@media (pointer: coarse) {
+  .btn {
+    min-height: 44px;
+  }
+
+  .btn-sm {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+
+  .form-control {
+    min-height: 44px;
+  }
+
+  .modal-close {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+  }
+}

@@ -113,7 +113,7 @@ onMounted(fetchEffective)
           v-model="mallUrl"
           type="url"
           placeholder="https://mall.example.com/api/v1/internal/noder/webhook"
-          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-[var(--primary)]"
+          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none max-md:min-h-11 focus:border-[var(--primary)]"
         />
         <div class="flex items-center gap-2 mt-2 text-xs opacity-70">
           <span class="px-2 py-0.5 rounded-full border border-glass">{{ sourceBadge('mall_webhook_url') }}</span>
@@ -129,7 +129,7 @@ onMounted(fetchEffective)
             :type="showSecret ? 'text' : 'password'"
             autocomplete="new-password"
             placeholder="HMAC secret"
-            class="flex-1 rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-[var(--primary)] font-mono"
+            class="flex-1 rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none max-md:min-h-11 focus:border-[var(--primary)] font-mono"
           />
           <button class="btn btn-secondary btn-sm shrink-0" @click="showSecret = !showSecret">
             {{ showSecret ? t('settings.hide') : t('settings.show') }}
@@ -147,7 +147,7 @@ onMounted(fetchEffective)
           v-model="alertUrl"
           type="url"
           placeholder="https://alert.example.com/hook"
-          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none focus:border-[var(--primary)]"
+          class="w-full rounded-lg bg-[var(--bg-input)] border border-glass px-3 py-2 text-sm outline-none max-md:min-h-11 focus:border-[var(--primary)]"
         />
         <div class="flex items-center gap-2 mt-2 text-xs opacity-70">
           <span class="px-2 py-0.5 rounded-full border border-glass">{{ sourceBadge('admin_alert_webhook_url') }}</span>
@@ -173,11 +173,12 @@ onMounted(fetchEffective)
         <div class="mt-1">{{ t('settings.helpFallback') }}</div>
       </div>
 
-      <div class="flex gap-2">
-        <button class="btn btn-primary" :disabled="saving" @click="save">
+      <!-- 移动端吸附底部保存条（审计 P2-1：保存钮在折叠线下 ~255px）；桌面维持原位 -->
+      <div class="flex gap-2 max-md:sticky max-md:bottom-0 max-md:z-30 max-md:bg-[var(--bg-card)] max-md:border-t max-md:border-glass max-md:rounded-t-xl max-md:px-3 max-md:pt-3 max-md:[padding-bottom:calc(0.75rem+env(safe-area-inset-bottom))]">
+        <button class="btn btn-primary max-md:flex-1" :disabled="saving" @click="save">
           {{ saving ? t('common.submitting') : t('common.save') }}
         </button>
-        <button class="btn btn-secondary" :disabled="saving" @click="clearToEnv">{{ t('settings.clearToEnv') }}</button>
+        <button class="btn btn-secondary max-md:flex-1" :disabled="saving" @click="clearToEnv">{{ t('settings.clearToEnv') }}</button>
       </div>
     </div>
   </section>

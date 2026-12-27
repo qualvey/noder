@@ -279,6 +279,17 @@ const emit = defineEmits<{
   color: #6c9992;
   cursor: pointer;
   font-size: 0.76rem;
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+/* 粗指针：显示/隐藏口令命中区与输入行高抬到 ~44px（审计 G1 解锁屏项） */
+@media (pointer: coarse) {
+  .unlock-input-wrap input {
+    min-height: 36px;
+  }
+  .unlock-visibility {
+    min-height: 44px;
+  }
 }
 .unlock-button {
   width: 100%;

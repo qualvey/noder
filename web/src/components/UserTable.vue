@@ -165,7 +165,7 @@ function onBeforeLeave(el: Element) {
 
 <template>
   <div class="bg-card border border-glass rounded-2xl overflow-hidden shadow-md">
-    <div class="overflow-x-auto" tabindex="0" role="region" :aria-label="t('users.headerTitle')">
+    <div class="overflow-x-auto max-md:hidden" tabindex="0" role="region" :aria-label="t('users.headerTitle')">
       <table class="data-table">
         <thead>
           <tr>
@@ -364,6 +364,78 @@ function onBeforeLeave(el: Element) {
           </tr>
         </TransitionGroup>
       </table>
+    </div>
+    <!-- 移动端卡片 (<768px)：绑定节点改为卡内内联列表，不复刻桌面 Popover（Teleport 双渲染） -->
+    <div class="md:hidden p-3 flex flex-col gap-3">
+      <LoadingSpinner v-if="loading && !totalCount" :text="t('users.loadingData')" />
+      <EmptyState v-else-if="!totalCount" icon="search" :title="t('users.emptyText')" />
+      <EmptyState v-else-if="!users.length" icon="search" :title="t('users.noMatchingUsers')" :action-label="t('common.clearFilter')" @action="emit('clear-search')" />
+      <template v-else>
+        <label class="flex items-center gap-2.5 px-1 py-1 text-sm text-muted cursor-pointer">
+          <input
+            type="checkbox"
+            :checked="allSelected"
+            :indeterminate.prop="someSelected && !allSelected"
+            :aria-label="t('users.selectAll')"
+            @change="emit('toggle-select-all')"
+          />
+          <span>{{ t('users.selectAll') }}</span>
+        </label>
+        <div
+          v-for="user in users"
+          :key="'card-' + user.id"
+          class="rounded-xl border border-glass bg-soft/60 p-3 flex flex-col gap-2.5"
+          :class="selectedIds.has(user.id) ? 'border-primary/50 bg-primary/5' : ''"
+          @contextmenu.prevent="emit('row-contextmenu', $event, user)"
+        >
+          <label class="flex items-center gap-2.5 cursor-pointer min-h-11">
+            <input
+              type="checkbox"
+              :checked="selectedIds.has(user.id)"
+              :aria-label="user.name"
+              @change="emit('toggle-select', user.id)"
+            />
+            <span class="w-8 h-8 rounded-full bg-soft border border-glass flex items-center justify-center font-mono text-[11px] shrink-0" :class="selectedIds.has(user.id) ? 'text-primary border-primary/40 bg-primary/10' : 'text-muted'">{{ avatarInitials(user.name) }}</span>
+            <span class="flex-1 min-w-0">
+              <span class="block font-medium text-main text-sm truncate" :title="user.name">{{ user.name }}</span>
+              <span v-if="user.remark" class="block text-xs text-muted truncate" :title="user.remark">{{ user.remark }}</span>
+            </span>
+          </label>
+          <div v-if="firstEndpointUuid(user)" class="flex flex-col gap-1 items-start">
+            <button type="button" class="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-input border border-glass font-mono text-[11px] text-muted" :title="t('users.copyUuidTitle')" @click.stop="emit('copy-value', firstEndpointUuid(user), 'UUID')">
+              <span class="text-dim shrink-0">UUID</span><span class="truncate max-w-[190px]">{{ firstEndpointUuid(user) }}</span>
+            </button>
+            <button v-if="firstEndpointPassword(user)" type="button" class="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-input border border-glass font-mono text-[11px] text-muted" :title="t('users.copyPwdTitle')" @click.stop="emit('copy-value', firstEndpointPassword(user), 'PWD')">
+              <span class="text-dim shrink-0">PWD</span><span class="truncate max-w-[190px]">{{ firstEndpointPassword(user) }}</span>
+            </button>
+          </div>
+          <div>
+            <div class="text-muted text-xs mb-1">{{ t('users.colBoundNodes') }}</div>
+            <div v-if="boundNodeItems(user).length" class="flex flex-wrap gap-1.5">
+              <span v-for="item in boundNodeItems(user)" :key="item.key" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-elevated border border-glass text-xs" :class="item.primary ? 'border-primary/40' : ''">
+                <span v-if="item.primary" class="text-amber leading-none" :title="t('users.form.primaryNodeBadge')">★</span>
+                <span class="max-w-[180px] truncate" :title="item.name">{{ item.name }}</span>
+                <span v-if="item.protocol" class="font-mono text-[11px] text-accent-cyan">{{ item.protocol }}</span>
+              </span>
+            </div>
+            <span v-else class="text-dim text-sm">{{ t('users.unbound') }}</span>
+          </div>
+          <button type="button" class="self-start inline-flex flex-col items-start gap-0.5 bg-transparent border-0 text-main text-sm p-0" :title="t('users.viewDownloadHistory')" @click.stop="emit('show-downloads', user)">
+            <span>{{ formatDownloadTime(user.last_download_at) }}</span>
+            <span class="text-dim font-mono text-[11px]">{{ t('users.downloadCount', { count: user.download_count || 0 }) }}</span>
+          </button>
+          <div class="flex gap-1 flex-wrap justify-end border-t border-glass pt-2">
+            <IconButton icon="edit" :tip="t('users.basicInfoTip')" variant="ghost" @click="emit('edit', user)" />
+            <IconButton :tip="t('users.credentials.actionTip')" variant="ghost" @click="emit('credentials', user)">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"></circle><path d="m10.85 12.15 8.5-8.5"></path><path d="m18 5 2 2"></path><path d="m15 8 2 2"></path></svg>
+            </IconButton>
+            <IconButton :tip="t('users.moreActions')" variant="ghost" @click.stop="emit('row-contextmenu', $event, user)">
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="12" cy="19" r="1.5" /></svg>
+            </IconButton>
+            <IconButton icon="delete" :tip="t('common.delete')" variant="danger" @click="emit('delete-request', user, $event.currentTarget as Element)" />
+          </div>
+        </div>
+      </template>
     </div>
     <div class="px-4 py-3 border-t border-glass flex flex-wrap items-center justify-between gap-2 text-xs text-dim">
       <span>{{ t('users.footerSummary', { total: totalCount, shown: users.length }) }}</span>

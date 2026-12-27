@@ -153,4 +153,15 @@ function onClear() {
     width: 100%;
   }
 }
+
+/* 粗指针：搜索框整框 44px 高，清空钮同步放大命中区 */
+@media (pointer: coarse) {
+  .search-box {
+    height: 44px;
+  }
+  .search-clear-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
 </style>

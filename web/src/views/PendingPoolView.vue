@@ -277,7 +277,7 @@ onBeforeUnmount(() => { window.clearInterval(autoTimer) })
     </fieldset>
 
     <div class="table-container">
-      <table class="data-table" role="table" :aria-label="t('pending.title')">
+      <table class="data-table max-md:hidden" role="table" :aria-label="t('pending.title')">
         <thead>
           <tr v-if="tab === 'procurement'">
             <th scope="col">{{ t('pending.colOrder') }}</th>
@@ -366,6 +366,62 @@ onBeforeUnmount(() => { window.clearInterval(autoTimer) })
           </tr>
         </tbody>
       </table>
+      <!-- 移动端卡片 (<768px)：字段与桌面表逐列对应，订单号允许断行 -->
+      <div class="md:hidden p-3 flex flex-col gap-3">
+        <template v-if="tab === 'procurement'">
+          <div v-if="loading" class="text-center p-6 text-dim text-sm">{{ t('pending.loading') }}</div>
+          <div v-else-if="!items.length" class="text-center p-6 text-dim text-sm">{{ t('pending.empty') }}</div>
+          <div v-for="s in items" :key="'card-' + s.subscriptionId" class="rounded-xl border border-glass bg-card p-3.5 flex flex-col gap-2">
+            <div class="flex items-start justify-between gap-2">
+              <code class="font-mono text-sm break-all min-w-0">{{ s.externalOrderNo }}</code>
+              <span class="shrink-0 px-2 py-0.5 rounded-full border text-xs" :class="statusBadge(s).color === 'success' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : statusBadge(s).color === 'warning' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' : statusBadge(s).color === 'danger' ? 'bg-rose-500/15 text-rose-400 border-rose-500/30' : 'bg-primary/15 text-primary border-primary/30'">{{ statusBadge(s).label }}</span>
+            </div>
+            <div class="flex flex-col gap-1 text-sm">
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colProduct') }}</span><span class="break-all text-right min-w-0">{{ s.productTitle || '-' }}</span></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colUser') }}</span><code class="font-mono text-xs break-all text-right min-w-0">{{ s.externalUserId }}</code></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colPlan') }}</span><span class="break-all text-right min-w-0">{{ s.planType }}</span></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colCountry') }}</span><span class="break-all text-right min-w-0">{{ s.country || s.countryCode || '-' }}</span></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colProcure') }}</span><code class="font-mono text-xs break-all text-right min-w-0">{{ [s.landingGroup, s.nodeRef].filter(Boolean).join(' / ') || '-' }}</code></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colQuota') }}</span><span class="break-all text-right min-w-0">{{ formatBytes(s.trafficLimitBytes) }}</span></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colWaiting') }}</span><span class="break-all text-right min-w-0">{{ formatWaiting(s.waitingSeconds) }} <span class="text-dim">({{ formatTime(s.createdAt) }})</span></span></div>
+            </div>
+            <div class="border-t border-glass pt-2.5">
+              <button class="btn btn-primary btn-sm" @click="openAssign(s)">{{ t('pending.assignBtn') }}</button>
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <div v-if="loading" class="text-center p-6 text-dim text-sm">{{ t('pending.loading') }}</div>
+          <div v-else-if="!ditems.length" class="text-center p-6 text-dim text-sm">{{ t('pending.emptyDispatch') }}</div>
+          <div v-for="s in ditems" :key="'dcard-' + s.subscriptionId" class="rounded-xl border border-glass bg-card p-3.5 flex flex-col gap-2">
+            <div class="flex items-start justify-between gap-2">
+              <code class="font-mono text-sm break-all min-w-0">{{ s.externalOrderNo }}</code>
+              <span class="shrink-0 px-2 py-0.5 rounded-full border text-xs" :class="statusBadge(s).color === 'success' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : statusBadge(s).color === 'warning' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' : statusBadge(s).color === 'danger' ? 'bg-rose-500/15 text-rose-400 border-rose-500/30' : 'bg-primary/15 text-primary border-primary/30'">{{ statusBadge(s).label }}</span>
+            </div>
+            <div class="flex flex-col gap-1 text-sm">
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colProduct') }}</span><span class="break-all text-right min-w-0">{{ s.productTitle || '-' }}</span></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colUser') }}</span><code class="font-mono text-xs break-all text-right min-w-0">{{ s.externalUserId }}</code></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colEndpoint') }}</span><code class="font-mono text-xs break-all text-right min-w-0" :title="s.endpointName || ''">{{ s.endpointId || '-' }}</code></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colAgent') }}</span>
+                <span class="min-w-0 text-right">
+                  <span v-if="!s.agents || !s.agents.length" class="text-dim">-</span>
+                  <span v-for="a in s.agents" :key="a.agentId" class="inline-flex items-center gap-1 mr-2" :title="a.lastHeartbeatAt ? t('pending.lastHeartbeat', { at: formatTime(a.lastHeartbeatAt) }) : t('pending.neverHeartbeat')">
+                    <i class="inline-block w-2 h-2 rounded-full" :class="a.agentOnline ? 'bg-emerald-500' : 'bg-red-500'"></i>
+                    <span :class="a.agentOnline ? '' : 'text-red-500 font-semibold'">{{ a.agentName }}</span>
+                  </span>
+                </span>
+              </div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colApplied') }}</span><code class="font-mono text-xs break-all text-right min-w-0">{{ s.appliedState || '-' }}</code></div>
+              <div v-if="s.lastError" class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colError') }}</span><span class="text-xs text-rose-500 break-all text-right min-w-0">{{ s.lastError }}</span></div>
+              <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">{{ t('pending.colWaiting') }}</span><span class="break-all text-right min-w-0" :class="s.stalled ? 'text-red-500 font-semibold' : ''">{{ formatWaiting(s.waitingSeconds) }} <span class="text-dim">({{ formatTime(s.createdAt) }})</span></span></div>
+            </div>
+            <div class="border-t border-glass pt-2.5 flex gap-2 flex-wrap">
+              <button class="btn btn-primary btn-sm" @click="openAssign(s)">{{ t('pending.assignBtn') }}</button>
+              <button class="btn btn-secondary btn-sm" :disabled="delivering" @click="retryDeliver(s)">{{ t('pending.deliverBtn') }}</button>
+            </div>
+          </div>
+        </template>
+      </div>
       <div class="flex items-center justify-end gap-2.5 py-3 text-[0.82rem] text-muted" v-if="tab === 'procurement'">
         <button class="btn btn-secondary btn-sm" :disabled="page <= 1" @click="fetchPage(page - 1)">{{ t('pending.prev')
           }}</button>

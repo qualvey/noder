@@ -431,10 +431,12 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 <template>
   <section class="tab-content block">
     <div class="section-header">
-      <div class="flex items-center gap-3 min-w-0">
-        <button class="btn btn-secondary btn-sm" @click="router.push('/agents')">返回 Agent 列表</button>
-        <div class="section-title truncate">{{ agent?.name || agentId }}</div>
-        <code class="text-[0.72rem] text-muted truncate">{{ agentId }}</code>
+      <div class="flex min-w-0 max-w-full flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+        <div class="flex min-w-0 items-center gap-3">
+          <button class="btn btn-secondary btn-sm shrink-0 whitespace-nowrap" @click="router.push('/agents')">返回 Agent 列表</button>
+          <div class="section-title min-w-0 truncate">{{ agent?.name || agentId }}</div>
+        </div>
+        <code class="min-w-0 truncate text-[0.72rem] text-muted">{{ agentId }}</code>
       </div>
       <button class="btn btn-secondary btn-sm" @click="router.push(`/nodes`)">端点管理</button>
     </div>

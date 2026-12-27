@@ -22,11 +22,11 @@ const { t } = useI18n()
     class="mobile-topbar sticky top-0 z-100 flex min-h-[50px] items-center border-b border-glass bg-[var(--bg-header)] px-3 backdrop-blur-md md:hidden"
     style="padding-top: env(safe-area-inset-top, 0px)"
   >
-    <div class="flex w-full items-center justify-between gap-2 py-1.5">
+    <div class="flex w-full items-center justify-between gap-2 py-0.5">
       <div class="flex min-w-0 items-center gap-2">
         <button
           type="button"
-          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-glass bg-soft text-[var(--text-main)] transition-colors hover:border-primary hover:bg-hover"
+          class="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-glass bg-soft text-[var(--text-main)] transition-colors hover:border-primary hover:bg-hover"
           aria-controls="mobile-nav-drawer"
           :aria-expanded="drawerOpen ? 'true' : 'false'"
           aria-label="Menu"
@@ -48,7 +48,7 @@ const { t } = useI18n()
       <div class="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
-          class="flex h-9 w-9 items-center justify-center rounded-lg border border-glass bg-soft text-[var(--text-main)] transition-colors hover:border-primary hover:bg-hover"
+          class="flex h-11 w-11 items-center justify-center rounded-lg border border-glass bg-soft text-[var(--text-main)] transition-colors hover:border-primary hover:bg-hover"
           :title="t('nav.switchLang')"
           aria-label="switch language"
           @click="emit('toggle-locale')"
@@ -57,7 +57,7 @@ const { t } = useI18n()
         </button>
         <button
           type="button"
-          class="flex h-9 w-9 items-center justify-center rounded-lg border border-glass bg-soft text-[var(--text-main)] transition-colors hover:border-primary hover:bg-hover"
+          class="flex h-11 w-11 items-center justify-center rounded-lg border border-glass bg-soft text-[var(--text-main)] transition-colors hover:border-primary hover:bg-hover"
           :title="theme === 'light' ? t('nav.themeDark') : t('nav.themeLight')"
           :aria-label="theme === 'light' ? t('nav.themeDark') : t('nav.themeLight')"
           @click="emit('toggle-theme')"
@@ -66,7 +66,7 @@ const { t } = useI18n()
         </button>
         <button
           type="button"
-          class="flex h-9 w-9 items-center justify-center rounded-lg border border-glass bg-soft text-[var(--text-main)] transition-colors hover:border-primary hover:bg-hover"
+          class="flex h-11 w-11 items-center justify-center rounded-lg border border-glass bg-soft text-[var(--text-main)] transition-colors hover:border-primary hover:bg-hover"
           :title="t('nav.adminToken')"
           aria-label="admin token"
           @click="emit('open-token')"

@@ -17,8 +17,10 @@ export default defineConfig({
 
     }
   },
-  // 相对路径 base：兼容根路径与子路径反代部署
-  base: './',
+  // 绝对路径 base：生产为根路径反代部署。相对 base ('./') 在二级路由
+  // (/agents/:id、/tools/*) 下会把 assets/api 解析到错误路径导致白屏，
+  // 故不再使用；若日后需要子路径部署，改服务端注入 base，另开工单。
+  base: '/',
   build: {
     outDir: '../static',
     emptyOutDir: true,

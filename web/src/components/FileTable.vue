@@ -90,7 +90,7 @@ function copySharedLink(f: DistFile, sharedToken: string) {
     </tbody>
   </table>
 
-  <!-- 移动端卡片（<640px），复用 node-card 视觉） -->
+  <!-- 移动端卡片（<768px），复用 node-card 视觉） -->
   <div class="file-cards">
     <EmptyState v-if="!files.length" icon="search" :title="t('files.emptyText')" />
     <div v-for="f in files" :key="'card-' + f.id" class="file-card">
@@ -184,7 +184,7 @@ function copySharedLink(f: DistFile, sharedToken: string) {
   flex-wrap: wrap;
 }
 
-/* 移动端卡片：默认隐藏，<640px 显示 */
+/* 移动端卡片：默认隐藏，<768px 显示 */
 .file-cards { display: none; }
 .file-card {
   background: var(--bg-card);
@@ -219,11 +219,12 @@ function copySharedLink(f: DistFile, sharedToken: string) {
   padding-top: 8px;
 }
 
-@media (max-width: 640px) {
+/* 断点与全站移动端口径对齐 <768px（nav.md / MobileTopbar md:），不再单独 640 */
+@media (max-width: 767px) {
   .desktop-table { display: none; }
   .file-cards { display: flex; flex-direction: column; gap: 12px; }
 }
-@media (min-width: 641px) {
+@media (min-width: 768px) {
   .file-cards { display: none !important; }
 }
 </style>

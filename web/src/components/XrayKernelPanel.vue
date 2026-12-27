@@ -194,7 +194,7 @@ onMounted(fetchData)
     </div>
 
     <div class="table-container">
-      <table class="data-table desktop-table">
+      <table class="data-table desktop-table max-md:hidden">
         <thead>
           <tr>
             <th>ID</th>
@@ -222,8 +222,8 @@ onMounted(fetchData)
             <td><code :title="r.sha256">{{ shortSha(r.sha256) }}</code></td>
             <td>{{ formatFileSize(r.size) }}</td>
             <td>
-              <span v-if="r.is_active" class="status-active">{{ t('files.statusActive') }}</span>
-              <span v-else class="status-inactive">{{ t('files.statusInactive') }}</span>
+              <span v-if="r.is_active" class="text-[var(--accent-emerald)]">{{ t('files.statusActive') }}</span>
+              <span v-else class="text-[var(--accent-rose)]">{{ t('files.statusInactive') }}</span>
             </td>
             <td>{{ r.remark || '-' }}</td>
             <td>
@@ -235,6 +235,26 @@ onMounted(fetchData)
           </tr>
         </tbody>
       </table>
+      <!-- 移动端卡片 (<768px) -->
+      <div class="md:hidden p-3 flex flex-col gap-3">
+        <EmptyState v-if="!releases.length" icon="search" title="暂无内核版本，请上传 xray.exe" />
+        <div v-for="r in releases" :key="'card-' + r.id" class="rounded-xl border border-glass bg-card p-3.5 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="flex items-center gap-2 min-w-0"><code class="text-sm font-semibold">v{{ r.version }}</code><span class="text-muted text-xs">{{ r.arch }}/{{ r.platform }}</span><span class="badge" :class="r.channel === 'stable' ? 'badge-tuic' : 'badge-vless'">{{ r.channel }}</span></span>
+            <span class="text-xs text-muted shrink-0">#{{ r.id }}</span>
+          </div>
+          <div class="flex flex-col gap-1 text-sm">
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">SHA256</span><code class="text-xs break-all text-right min-w-0" :title="r.sha256">{{ shortSha(r.sha256) }}</code></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">大小</span><span>{{ formatFileSize(r.size) }}</span></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">状态</span><span v-if="r.is_active" class="text-[var(--accent-emerald)]">{{ t('files.statusActive') }}</span><span v-else class="text-[var(--accent-rose)]">{{ t('files.statusInactive') }}</span></div>
+            <div class="flex justify-between gap-2"><span class="text-muted text-xs shrink-0">备注</span><span class="break-all text-right min-w-0">{{ r.remark || '-' }}</span></div>
+          </div>
+          <div class="border-t border-glass pt-2.5 flex gap-2 flex-wrap">
+            <button class="btn btn-secondary btn-sm" @click="toggleActive(r)">{{ r.is_active ? t('files.toggleInactive') : t('files.toggleActive') }}</button>
+            <button class="btn btn-danger btn-sm" @click="confirmDelete($event.currentTarget as Element, r)">{{ t('common.delete') }}</button>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 </template>
