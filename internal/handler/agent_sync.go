@@ -23,6 +23,8 @@ func RegisterAgentRoutes(r chi.Router) {
 		r.Use(AgentAuth)
 		r.Post("/heartbeat", AgentHeartbeat)
 		r.Get("/config", AgentGetNodeConfig)
+		r.Post("/config/report", AgentReportConfig)
+		r.Post("/commands/{id}/result", AgentReportCommandResult)
 		r.Post("/health/report", AgentReportHealth)
 		r.Get("/deployments", AgentGetDeployments)
 		r.Post("/deployments/report", AgentReportDeployments)
@@ -34,10 +36,13 @@ func RegisterAgentRoutes(r chi.Router) {
 }
 
 type agentHeartbeatReq struct {
-	AgentVersion string   `json:"agent_version"`
-	XrayVersion  string   `json:"xray_version"`
-	Hostname     string   `json:"hostname"`
-	Capabilities []string `json:"capabilities"`
+	AgentVersion          string          `json:"agent_version"`
+	XrayVersion           string          `json:"xray_version"`
+	Hostname              string          `json:"hostname"`
+	PublicIP              string          `json:"public_ip"`
+	AppliedConfigRevision string          `json:"applied_config_revision"`
+	SystemStats           json.RawMessage `json:"system_stats"`
+	Capabilities          []string        `json:"capabilities"`
 	// Xray 存活（Agent 三态的核心输入）：
 	//  - xray_running: 主信号，true=online / false=offline；缺失表示老 Agent 未上报。
 	//  - xray_status: 兼容字符串形态 healthy|online|running|up => online，
@@ -108,6 +113,22 @@ func AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		Set("last_heartbeat_at = ?", now).
 		Set("metadata = ?", string(metaJSON)).
 		Set("updated_at = ?", now)
+	if strings.TrimSpace(req.XrayVersion) != "" {
+		upd = upd.Set("xray_version = ?", strings.TrimSpace(req.XrayVersion))
+	}
+	ip := strings.TrimSpace(req.PublicIP)
+	if ip == "" {
+		ip = callerIPFromRequest(r)
+	}
+	if ip != "" {
+		upd = upd.Set("public_ip = ?", ip)
+	}
+	if len(req.SystemStats) > 0 && json.Valid(req.SystemStats) {
+		upd = upd.Set("system_stats = ?", string(req.SystemStats))
+	}
+	if strings.TrimSpace(req.AppliedConfigRevision) != "" {
+		upd = upd.Set("applied_config_revision = ?", strings.TrimSpace(req.AppliedConfigRevision))
+	}
 	if xray := normalizeHeartbeatXray(&req); xray != "" {
 		upd = upd.Set("xray_status = ?", xray).Set("xray_updated_at = ?", now)
 	}
@@ -201,12 +222,24 @@ func AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		"xray_ver", req.XrayVersion,
 		"endpoints", len(req.Endpoints),
 	)
+	var pendingCmds []model.AgentCommand
+	_ = db.DB.NewSelect().Model(&pendingCmds).Where("agent_node_id = ? AND status = ?", agent.ID, "pending").OrderExpr("created_at ASC").Limit(10).Scan(r.Context())
+	cmdPayloads := make([]map[string]any, 0, len(pendingCmds))
+	for _, cmd := range pendingCmds {
+		payload := json.RawMessage(cmd.Payload)
+		if len(payload) == 0 {
+			payload = json.RawMessage("{}")
+		}
+		cmdPayloads = append(cmdPayloads, map[string]any{"id": cmd.ID, "action": cmd.Action, "payload": payload})
+	}
 	RespondServiceJSON(w, http.StatusOK, map[string]any{
 		"code":    0,
 		"message": "success",
 		"data": map[string]any{
-			"server_time":       now.Format(time.RFC3339),
-			"sync_interval_sec": 15,
+			"server_time":            now.Format(time.RFC3339),
+			"sync_interval_sec":      15,
+			"latest_config_revision": agent.ConfigRevision,
+			"pending_commands":       cmdPayloads,
 		},
 	})
 }
@@ -377,6 +410,9 @@ func AgentGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 		Inbounds  []json.RawMessage `json:"inbounds"`
 		Outbounds []json.RawMessage `json:"outbounds"`
 		Routing   json.RawMessage   `json:"routing"`
+		DNS       json.RawMessage   `json:"dns,omitempty"`
+		Policy    json.RawMessage   `json:"policy,omitempty"`
+		Log       json.RawMessage   `json:"log,omitempty"`
 	}
 
 	topoStr := strings.TrimSpace(agent.TopologyConfig)
@@ -398,16 +434,22 @@ func AgentGetNodeConfig(w http.ResponseWriter, r *http.Request) {
 		revision = "0"
 	}
 
-	RespondServiceJSON(w, http.StatusOK, map[string]any{
-		"code":    0,
-		"message": "success",
-		"data": map[string]any{
-			"revision":  revision,
-			"inbounds":  topoCfg.Inbounds,
-			"outbounds": topoCfg.Outbounds,
-			"routing":   topoCfg.Routing,
-		},
-	})
+	data := map[string]any{
+		"revision":  revision,
+		"inbounds":  topoCfg.Inbounds,
+		"outbounds": topoCfg.Outbounds,
+		"routing":   topoCfg.Routing,
+	}
+	if len(topoCfg.DNS) > 0 && string(topoCfg.DNS) != "null" {
+		data["dns"] = topoCfg.DNS
+	}
+	if len(topoCfg.Policy) > 0 && string(topoCfg.Policy) != "null" {
+		data["policy"] = topoCfg.Policy
+	}
+	if len(topoCfg.Log) > 0 && string(topoCfg.Log) != "null" {
+		data["log"] = topoCfg.Log
+	}
+	RespondServiceJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "data": data})
 }
 
 type agentHealthReportReq struct {
@@ -1465,4 +1507,69 @@ func respondAgentErr(w http.ResponseWriter, status int, errCode, msg string) {
 		"message": msg,
 		"error":   errCode,
 	})
+}
+
+// AgentReportConfig handles POST /api/agent/v1/config/report.
+func AgentReportConfig(w http.ResponseWriter, r *http.Request) {
+	agent := AgentNodeFromContext(r.Context())
+	if agent == nil {
+		respondAgentErr(w, http.StatusUnauthorized, "ERR_INVALID_TOKEN", "unauthorized")
+		return
+	}
+	var req struct {
+		Revision string `json:"revision"`
+		Applied  bool   `json:"applied"`
+		Error    string `json:"error"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondAgentErr(w, http.StatusBadRequest, "ERR_BAD_REQUEST", "invalid JSON body")
+		return
+	}
+	now := time.Now().UTC()
+	upd := db.DB.NewUpdate().Model((*model.AgentNode)(nil)).Set("last_config_error = ?", strings.TrimSpace(req.Error)).Set("updated_at = ?", now)
+	if req.Applied && strings.TrimSpace(req.Revision) != "" {
+		upd = upd.Set("applied_config_revision = ?", strings.TrimSpace(req.Revision))
+	}
+	if _, err := upd.Where("id = ?", agent.ID).Exec(r.Context()); err != nil {
+		respondAgentErr(w, http.StatusInternalServerError, "ERR_INTERNAL", "failed to record config report")
+		return
+	}
+	RespondServiceJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success"})
+}
+
+// AgentReportCommandResult handles POST /api/agent/v1/commands/{id}/result.
+func AgentReportCommandResult(w http.ResponseWriter, r *http.Request) {
+	agent := AgentNodeFromContext(r.Context())
+	if agent == nil {
+		respondAgentErr(w, http.StatusUnauthorized, "ERR_INVALID_TOKEN", "unauthorized")
+		return
+	}
+	cmdID := strings.TrimSpace(chi.URLParam(r, "id"))
+	var req struct {
+		Status string `json:"status"`
+		Output string `json:"output"`
+		Error  string `json:"error"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondAgentErr(w, http.StatusBadRequest, "ERR_BAD_REQUEST", "invalid JSON body")
+		return
+	}
+	status := strings.TrimSpace(req.Status)
+	if status != "succeeded" && status != "failed" {
+		status = "succeeded"
+		if strings.TrimSpace(req.Error) != "" {
+			status = "failed"
+		}
+	}
+	now := time.Now().UTC()
+	res, err := db.DB.NewUpdate().Model((*model.AgentCommand)(nil)).Set("status = ?", status).Set("output = ?", req.Output).Set("error = ?", req.Error).Set("completed_at = ?", now).Where("id = ? AND agent_node_id = ?", cmdID, agent.ID).Exec(r.Context())
+	if err != nil {
+		respondAgentErr(w, http.StatusInternalServerError, "ERR_INTERNAL", "failed to update command")
+		return
+	}
+	if affected, _ := res.RowsAffected(); affected == 0 {
+		respondAgentErr(w, http.StatusNotFound, "ERR_NOT_FOUND", "command not found")
+		return
+	}
+	RespondServiceJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success"})
 }

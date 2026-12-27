@@ -86,6 +86,11 @@ Token 下载时进行个性化渲染；远程文件还包含 `source_url`、`cac
 | `GET` | `/api/agents/{id}/bindings` | 查询该 Agent 绑定的端点 |
 | `POST` | `/api/agents/{id}/bindings` | 绑定端点 `{"endpoint_id":1}` 或 `{"endpoint_ids":[1,2]}` 幂等 |
 | `DELETE` | `/api/agents/{id}/bindings/{endpointId}` | 解绑 |
+| `PUT` | `/api/agents/{id}/topology` | 保存全量 Xray 拓扑（inbounds/outbounds/routing/dns/policy/log），结构校验通过后递增 `config_revision`；agent 拉取后应用并回报，`config_status=synced\|pending\|error` 派生展示 |
+| `POST` | `/api/agents/{id}/xray/action` | 排队运维指令（`start_xray\|stop_xray\|restart_xray\|upgrade_xray\|fetch_logs`），agent 下次心跳领取执行 |
+| `GET` | `/api/agents/{id}/commands` | 查询运维指令记录（含 `status/output/error`） |
+| `POST` | `/api/agents/{id}/inbounds/{tag}/bind-endpoint` | 把拓扑中的入站绑定为端点（不存在则按入站参数创建 endpoint 并建 active 绑定） |
+| `POST` | `/api/agents/tools/reality-keypair` | 生成 REALITY X25519 密钥对与 short_ids |
 | `GET` | `/api/endpoints/{id}/bindings` | 端点视角：查询绑定的 Agent（含 `state/xray_online`，`is_online` 为就绪语义） |
 | `POST` | `/api/endpoints/{id}/bindings` | 端点视角：绑定 `{"agent_id":"ag_xx"}` 或 `{"agent_ids":[...]}` |
 | `DELETE` | `/api/endpoints/{id}/bindings/{agentId}` | 端点视角：解绑 |
@@ -771,6 +776,9 @@ sing-box 出参，返回 `404`（与整户口径一致）。
 | `POST` | `/api/agent/v1/deployments/report` | 上报 `applied_state`，单调 `revision` 冲突检测 |
 | `POST` | `/api/agent/v1/traffic/report` | 流量上报，`report_id` 去重 24h 幂等 |
 | `POST` | `/api/agent/v1/state/sync` | 全量对账，返回 `drift`（add/update/remove）与 `conflicts` |
+| `GET` | `/api/agent/v1/config` | 拉取全量 Xray 拓扑（含 `dns/policy/log` 透传）与 `revision` |
+| `POST` | `/api/agent/v1/config/report` | 回报拓扑应用结果 `{revision, applied, error}`，驱动 `applied_config_revision/last_config_error/config_status` |
+| `POST` | `/api/agent/v1/commands/{id}/result` | 回报运维指令执行结果 `{status:succeeded\|failed, output, error}`；待执行指令随心跳响应 `pending_commands` 下发，心跳响应另带 `latest_config_revision` |
 
 详见 `docs/spec/noder-alignment.md` 与 `docs/e2e/xray-agent-integration.md`。
 

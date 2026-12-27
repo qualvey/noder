@@ -189,9 +189,14 @@ type AgentNode struct {
 	Status                 string     `bun:"status,notnull,default:'offline'" json:"status"`
 	TopologyConfig         string     `bun:"topology_config,notnull,default:'{}'" json:"topology_config"`
 	ConfigRevision         string     `bun:"config_revision,notnull,default:'0'" json:"config_revision"`
+	AppliedConfigRevision  string     `bun:"applied_config_revision,notnull,default:'0'" json:"applied_config_revision"`
+	LastConfigError        string     `bun:"last_config_error,notnull,default:''" json:"last_config_error"`
 	OverallStatus          string     `bun:"overall_status,notnull,default:'unknown'" json:"overall_status"`
 	HealthDimensions       string     `bun:"health_dimensions,notnull,default:'{}'" json:"health_dimensions"`
 	XrayStatus             string     `bun:"xray_status,notnull,default:'unknown'" json:"xray_status"`
+	XrayVersion            string     `bun:"xray_version,notnull,default:''" json:"xray_version"`
+	PublicIP               string     `bun:"public_ip,notnull,default:''" json:"public_ip"`
+	SystemStats            string     `bun:"system_stats,notnull,default:'{}'" json:"system_stats"`
 	XrayUpdatedAt          *time.Time `bun:"xray_updated_at" json:"xray_updated_at,omitempty"`
 	LastHeartbeatAt        *time.Time `bun:"last_heartbeat_at" json:"last_heartbeat_at,omitempty"`
 	Metadata               string     `bun:"metadata,notnull,default:'{}'" json:"metadata"`
@@ -219,6 +224,21 @@ type AgentBootstrapToken struct {
 	UpdatedAt              time.Time  `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
 }
 
+// AgentCommand queues remote operations (start/stop/restart/upgrade xray, fetch logs)
+// for an agent to execute on its next heartbeat poll.
+type AgentCommand struct {
+	bun.BaseModel `bun:"table:agent_commands"`
+	ID            string     `bun:"id,pk" json:"id"`
+	AgentNodeID   string     `bun:"agent_node_id,notnull" json:"agent_node_id"`
+	Action        string     `bun:"action,notnull" json:"action"`
+	Payload       string     `bun:"payload,notnull,default:'{}'" json:"payload"`
+	Status        string     `bun:"status,notnull,default:'pending'" json:"status"`
+	Output        string     `bun:"output,notnull,default:''" json:"output"`
+	Error         string     `bun:"error,notnull,default:''" json:"error"`
+	CreatedAt     time.Time  `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
+	CompletedAt   *time.Time `bun:"completed_at" json:"completed_at,omitempty"`
+}
+
 // AgentHealthLog 记录四维巡检状态变更与异常明细（仅在状态变化时写入，保留 30 天）
 type AgentHealthLog struct {
 	bun.BaseModel `bun:"table:agent_health_logs"`
@@ -236,19 +256,19 @@ type AgentHealthLog struct {
 }
 
 type EndpointAgentBinding struct {
-	bun.BaseModel `bun:"table:endpoint_agent_bindings"`
-	EndpointID    int64      `bun:"endpoint_id,pk" json:"endpoint_id"`
-	AgentNodeID   string     `bun:"agent_node_id,pk" json:"agent_node_id"`
-	Status        string     `bun:"status,notnull,default:'active'" json:"status"`
-	LastSyncAt    *time.Time `bun:"last_sync_at" json:"last_sync_at,omitempty"`
-	LastError     *string    `bun:"last_error" json:"last_error,omitempty"`
-	CreatedAt     time.Time  `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
-	VerificationStatus   string     `bun:"verification_status,notnull,default:'active'" json:"verification_status"`
-	ClaimTokenHash       *string    `bun:"claim_token_hash" json:"-"`
-	ClaimTokenExpiresAt  *time.Time `bun:"claim_token_expires_at" json:"claim_token_expires_at,omitempty"`
-	VerifiedAt           *time.Time `bun:"verified_at" json:"verified_at,omitempty"`
-	VerifiedBy           *string    `bun:"verified_by" json:"verified_by,omitempty"`
-	LastVerifyError      *string    `bun:"last_verify_error" json:"last_verify_error,omitempty"`
+	bun.BaseModel       `bun:"table:endpoint_agent_bindings"`
+	EndpointID          int64      `bun:"endpoint_id,pk" json:"endpoint_id"`
+	AgentNodeID         string     `bun:"agent_node_id,pk" json:"agent_node_id"`
+	Status              string     `bun:"status,notnull,default:'active'" json:"status"`
+	LastSyncAt          *time.Time `bun:"last_sync_at" json:"last_sync_at,omitempty"`
+	LastError           *string    `bun:"last_error" json:"last_error,omitempty"`
+	CreatedAt           time.Time  `bun:"created_at,nullzero,notnull,default:current_timestamp" json:"created_at"`
+	VerificationStatus  string     `bun:"verification_status,notnull,default:'active'" json:"verification_status"`
+	ClaimTokenHash      *string    `bun:"claim_token_hash" json:"-"`
+	ClaimTokenExpiresAt *time.Time `bun:"claim_token_expires_at" json:"claim_token_expires_at,omitempty"`
+	VerifiedAt          *time.Time `bun:"verified_at" json:"verified_at,omitempty"`
+	VerifiedBy          *string    `bun:"verified_by" json:"verified_by,omitempty"`
+	LastVerifyError     *string    `bun:"last_verify_error" json:"last_verify_error,omitempty"`
 }
 
 const (
@@ -385,13 +405,13 @@ type ServiceReleaseLog struct {
 type ServiceRequestLog struct {
 	bun.BaseModel `bun:"table:service_request_logs"`
 
-	ID         int64     `bun:"id,pk,autoincrement" json:"id"`
-	Method     string    `bun:"method,notnull" json:"method"`
-	Route      string    `bun:"route,notnull" json:"route"`
-	Resource   *string   `bun:"resource" json:"resource,omitempty"`
-	CallerIP   string    `bun:"caller_ip,notnull" json:"caller_ip"`
-	RequestID  *string   `bun:"request_id" json:"request_id,omitempty"`
-	HttpStatus int       `bun:"http_status,notnull" json:"http_status"`
+	ID           int64     `bun:"id,pk,autoincrement" json:"id"`
+	Method       string    `bun:"method,notnull" json:"method"`
+	Route        string    `bun:"route,notnull" json:"route"`
+	Resource     *string   `bun:"resource" json:"resource,omitempty"`
+	CallerIP     string    `bun:"caller_ip,notnull" json:"caller_ip"`
+	RequestID    *string   `bun:"request_id" json:"request_id,omitempty"`
+	HttpStatus   int       `bun:"http_status,notnull" json:"http_status"`
 	LatencyMs    int64     `bun:"latency_ms,notnull,default:0" json:"latency_ms"`
 	RequestBody  *string   `bun:"request_body" json:"request_body,omitempty"`
 	ResponseBody *string   `bun:"response_body" json:"response_body,omitempty"`

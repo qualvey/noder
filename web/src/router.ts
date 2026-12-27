@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import AgentsView from './views/AgentsView.vue'
+import AgentDetailView from './views/AgentDetailView.vue'
 import FilesView from './views/FilesView.vue'
 import HelpView from './views/HelpView.vue'
 import NodesView from './views/NodesView.vue'
@@ -32,6 +33,12 @@ export const router = createRouter({
       path: '/agents',
       name: 'agents',
       component: AgentsView,
+      meta: { navKey: 'agents' },
+    },
+    {
+      path: '/agents/:id',
+      name: 'agent-detail',
+      component: AgentDetailView,
       meta: { navKey: 'agents' },
     },
     {

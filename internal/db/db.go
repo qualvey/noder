@@ -39,6 +39,7 @@ func InitDB() (*bun.DB, error) {
 		(*model.ClientDevice)(nil), (*model.WebhookEvent)(nil), (*model.MallOrder)(nil),
 		(*model.ServiceRequestLog)(nil), (*model.RequestLog)(nil),
 		(*model.SingboxRelease)(nil), (*model.XrayRelease)(nil),
+		(*model.AgentCommand)(nil),
 	)
 
 	ctx := context.Background()
@@ -79,6 +80,7 @@ func OpenDB() (*bun.DB, error) {
 		(*model.ClientDevice)(nil), (*model.WebhookEvent)(nil), (*model.MallOrder)(nil),
 		(*model.ServiceRequestLog)(nil), (*model.RequestLog)(nil), (*model.SingboxRelease)(nil),
 		(*model.XrayRelease)(nil),
+		(*model.AgentCommand)(nil),
 	)
 	return DB, nil
 }
@@ -128,6 +130,7 @@ func CreateDBAndTables(ctx context.Context) error {
 		(*model.RequestLog)(nil),
 		(*model.SingboxRelease)(nil),
 		(*model.XrayRelease)(nil),
+		(*model.AgentCommand)(nil),
 	}
 
 	for _, m := range models {
@@ -226,6 +229,16 @@ func CreateDBAndTables(ctx context.Context) error {
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN xray_status TEXT NOT NULL DEFAULT 'unknown'")
 	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN xray_updated_at TIMESTAMP")
 	_, _ = DB.ExecContext(ctx, "UPDATE agent_nodes SET xray_status = 'unknown' WHERE xray_status IS NULL")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN applied_config_revision TEXT NOT NULL DEFAULT '0'")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN last_config_error TEXT NOT NULL DEFAULT ''")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN xray_version TEXT NOT NULL DEFAULT ''")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN public_ip TEXT NOT NULL DEFAULT ''")
+	_, _ = DB.ExecContext(ctx, "ALTER TABLE agent_nodes ADD COLUMN system_stats TEXT NOT NULL DEFAULT '{}'")
+	_, _ = DB.ExecContext(ctx, "UPDATE agent_nodes SET applied_config_revision = '0' WHERE applied_config_revision IS NULL")
+	_, _ = DB.ExecContext(ctx, "UPDATE agent_nodes SET system_stats = '{}' WHERE system_stats IS NULL")
+	if _, err := DB.NewCreateIndex().Model((*model.AgentCommand)(nil)).IfNotExists().Index("agent_commands_agent_status_idx").Column("agent_node_id", "status", "created_at").Exec(ctx); err != nil {
+		return err
+	}
 	if _, err := DB.NewCreateIndex().Model((*model.AgentBootstrapToken)(nil)).IfNotExists().Index("agent_bootstrap_agent_status_idx").Column("agent_node_id", "status").Exec(ctx); err != nil {
 		return err
 	}

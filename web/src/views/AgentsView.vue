@@ -5,6 +5,7 @@ import { api } from '../api'
 import type { Agent, AgentBinding, AgentDeploymentView, Node } from '../types'
 import LoadingSpinner from '../components/LoadingSpinner.vue'
 import EmptyState from '../components/EmptyState.vue'
+import { useRouter } from 'vue-router'
 import { useFuzzySearch } from '../composables'
 import { copyText } from '../utils'
 import { ToastKey, PopoverKey } from '../injectionKeys'
@@ -12,6 +13,7 @@ import { ToastKey, PopoverKey } from '../injectionKeys'
 const { t } = useI18n()
 const toast = inject(ToastKey)
 const popover = inject(PopoverKey)
+const router = useRouter()
 
 const agents = ref<Agent[]>([])
 const nodes = ref<Node[]>([])
@@ -342,11 +344,13 @@ onMounted(async () => { await Promise.all([fetchAgents(), fetchNodes()]) })
               <span v-else-if="displayState(a) === 'xray_offline'" class="text-[var(--accent-amber)] font-semibold">{{ t('agents.xrayOffline') }}</span>
               <span v-else-if="displayState(a) === 'disabled'" class="text-muted">{{ t('agents.disabled') }}</span>
               <span v-else class="text-muted">{{ t('agents.offline') }}</span>
+              <div v-if="a.config_status" class="text-[0.68rem] mt-0.5" :class="a.config_status === 'synced' ? 'text-muted' : a.config_status === 'error' ? 'text-red-400' : 'text-[var(--accent-amber)]'">{{ a.config_status === 'synced' ? '配置已生效' : a.config_status === 'error' ? '配置生效失败' : '配置待生效' }}</div>
             </td>
             <td class="text-muted text-[0.78rem] whitespace-nowrap">{{ formatTime(a.last_heartbeat_at) }}</td>
             <td class="text-center whitespace-nowrap"><span class="bg-primary/15 text-primary border border-primary/30 px-2 py-0.5 rounded-[10px] text-xs">{{ a.binding_count }}</span></td>
             <td class="text-center">
               <div class="flex gap-1.5 justify-center flex-wrap [&>button]:whitespace-nowrap">
+<button class="btn btn-primary btn-sm" @click="router.push(`/agents/${a.id}`)">Xray 控制</button>
                 <button class="btn btn-secondary btn-sm" @click="openBindings(a)">{{ t('agents.bind') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="openDeployments(a)">{{ t('agents.deployments') }}</button>
                 <button class="btn btn-primary btn-sm" @click="openInstall(a)">{{ t('agents.install') }}</button>

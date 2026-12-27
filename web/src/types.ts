@@ -44,8 +44,34 @@ export interface Agent {
   xray_updated_at?: string | null
   metadata: string
   binding_count: number
+  config_revision?: string
+  applied_config_revision?: string
+  last_config_error?: string
+  config_status?: 'synced' | 'pending' | 'error' | string
+  xray_version?: string
+  public_ip?: string
+  system_stats?: string
+  topology_config?: string
   created_at: string
   updated_at: string
+}
+
+export interface AgentCommand {
+  id: string
+  agent_node_id: string
+  action: string
+  payload: string
+  status: 'pending' | 'succeeded' | 'failed' | string
+  output: string
+  error: string
+  created_at: string
+  completed_at?: string | null
+}
+
+export interface RealityKeypair {
+  private_key: string
+  public_key: string
+  short_ids: string[]
 }
 
 export interface AgentBinding {

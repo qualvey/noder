@@ -76,8 +76,13 @@ func RegisterAgentAdminRoutes(r chi.Router) {
 		r.Use(AdminAuth)
 		r.Get("/", ListAgents)
 		r.Post("/", CreateAgent)
+		r.Post("/tools/reality-keypair", GenerateRealityKeypair)
 		r.Get("/{id}", GetAgent)
 		r.Put("/{id}", UpdateAgent)
+		r.Put("/{id}/topology", UpdateAgentTopology)
+		r.Post("/{id}/xray/action", QueueAgentXrayAction)
+		r.Get("/{id}/commands", ListAgentCommands)
+		r.Post("/{id}/inbounds/{tag}/bind-endpoint", BindInboundToEndpoint)
 		r.Delete("/{id}", DeleteAgent)
 		r.Post("/{id}/token/rotate", RotateAgentToken)
 		r.Get("/{id}/bindings", ListAgentBindings)
@@ -102,23 +107,29 @@ func RegisterAgentAdminRoutes(r chi.Router) {
 }
 
 type agentListItem struct {
-	ID               string     `json:"id"`
-	Name             string     `json:"name"`
-	Status           string     `json:"status"`
-	State            string     `json:"state"`
-	OverallStatus    string     `json:"overall_status"`
-	HealthDimensions string     `json:"health_dimensions"`
-	ConfigRevision   string     `json:"config_revision"`
-	TopologyConfig   string     `json:"topology_config,omitempty"`
-	LastHeartbeatAt  *time.Time `json:"last_heartbeat_at,omitempty"`
-	IsOnline         bool       `json:"is_online"`
-	XrayStatus       string     `json:"xray_status"`
-	XrayOnline       bool       `json:"xray_online"`
-	XrayUpdatedAt    *time.Time `json:"xray_updated_at,omitempty"`
-	Metadata         string     `json:"metadata"`
-	BindingCount     int        `json:"binding_count"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID                    string     `json:"id"`
+	Name                  string     `json:"name"`
+	Status                string     `json:"status"`
+	State                 string     `json:"state"`
+	OverallStatus         string     `json:"overall_status"`
+	HealthDimensions      string     `json:"health_dimensions"`
+	ConfigRevision        string     `json:"config_revision"`
+	AppliedConfigRevision string     `json:"applied_config_revision"`
+	LastConfigError       string     `json:"last_config_error"`
+	ConfigStatus          string     `json:"config_status"`
+	TopologyConfig        string     `json:"topology_config,omitempty"`
+	LastHeartbeatAt       *time.Time `json:"last_heartbeat_at,omitempty"`
+	IsOnline              bool       `json:"is_online"`
+	XrayStatus            string     `json:"xray_status"`
+	XrayVersion           string     `json:"xray_version"`
+	PublicIP              string     `json:"public_ip"`
+	SystemStats           string     `json:"system_stats"`
+	XrayOnline            bool       `json:"xray_online"`
+	XrayUpdatedAt         *time.Time `json:"xray_updated_at,omitempty"`
+	Metadata              string     `json:"metadata"`
+	BindingCount          int        `json:"binding_count"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
 func ListAgents(w http.ResponseWriter, r *http.Request) {
@@ -143,23 +154,29 @@ func ListAgents(w http.ResponseWriter, r *http.Request) {
 		items := make([]agentListItem, 0, len(agents))
 		for _, a := range agents {
 			items = append(items, agentListItem{
-				ID:               a.ID,
-				Name:             a.Name,
-				Status:           a.Status,
-				State:            agentDisplayState(a),
-				OverallStatus:    a.OverallStatus,
-				HealthDimensions: a.HealthDimensions,
-				ConfigRevision:   a.ConfigRevision,
-				TopologyConfig:   a.TopologyConfig,
-				LastHeartbeatAt:  a.LastHeartbeatAt,
-				IsOnline:         isAgentOnline(a),
-				XrayStatus:       a.XrayStatus,
-				XrayOnline:       isXrayOnline(a),
-				XrayUpdatedAt:    a.XrayUpdatedAt,
-				Metadata:         a.Metadata,
-				BindingCount:     bindingCounts[a.ID],
-				CreatedAt:        a.CreatedAt,
-				UpdatedAt:        a.UpdatedAt,
+				ID:                    a.ID,
+				Name:                  a.Name,
+				Status:                a.Status,
+				State:                 agentDisplayState(a),
+				OverallStatus:         a.OverallStatus,
+				HealthDimensions:      a.HealthDimensions,
+				ConfigRevision:        a.ConfigRevision,
+				AppliedConfigRevision: a.AppliedConfigRevision,
+				LastConfigError:       a.LastConfigError,
+				ConfigStatus:          agentConfigStatus(a),
+				TopologyConfig:        a.TopologyConfig,
+				LastHeartbeatAt:       a.LastHeartbeatAt,
+				IsOnline:              isAgentOnline(a),
+				XrayStatus:            a.XrayStatus,
+				XrayVersion:           a.XrayVersion,
+				PublicIP:              a.PublicIP,
+				SystemStats:           a.SystemStats,
+				XrayOnline:            isXrayOnline(a),
+				XrayUpdatedAt:         a.XrayUpdatedAt,
+				Metadata:              a.Metadata,
+				BindingCount:          bindingCounts[a.ID],
+				CreatedAt:             a.CreatedAt,
+				UpdatedAt:             a.UpdatedAt,
 			})
 		}
 		if items == nil {
@@ -333,6 +350,7 @@ func CreateAgent(w http.ResponseWriter, r *http.Request) {
 		Status:                 "offline",
 		TopologyConfig:         topoCfgStr,
 		ConfigRevision:         configRev,
+		AppliedConfigRevision:  "0",
 		OverallStatus:          "unknown",
 		HealthDimensions:       "{}",
 		XrayStatus:             "unknown",
@@ -348,16 +366,19 @@ func CreateAgent(w http.ResponseWriter, r *http.Request) {
 		"code":    0,
 		"message": "success",
 		"data": map[string]any{
-			"id":                agent.ID,
-			"name":              agent.Name,
-			"status":            agent.Status,
-			"control_token":     token,
-			"topology_config":   agent.TopologyConfig,
-			"config_revision":   agent.ConfigRevision,
-			"overall_status":    agent.OverallStatus,
-			"health_dimensions": agent.HealthDimensions,
-			"created_at":        agent.CreatedAt,
-			"updated_at":        agent.UpdatedAt,
+			"id":                      agent.ID,
+			"name":                    agent.Name,
+			"status":                  agent.Status,
+			"control_token":           token,
+			"topology_config":         agent.TopologyConfig,
+			"config_revision":         agent.ConfigRevision,
+			"applied_config_revision": agent.AppliedConfigRevision,
+			"last_config_error":       agent.LastConfigError,
+			"config_status":           agentConfigStatus(agent),
+			"overall_status":          agent.OverallStatus,
+			"health_dimensions":       agent.HealthDimensions,
+			"created_at":              agent.CreatedAt,
+			"updated_at":              agent.UpdatedAt,
 		},
 	})
 }
@@ -378,23 +399,29 @@ func GetAgent(w http.ResponseWriter, r *http.Request) {
 		"code":    0,
 		"message": "success",
 		"data": map[string]any{
-			"id":                agent.ID,
-			"name":              agent.Name,
-			"status":            agent.Status,
-			"state":             agentDisplayState(&agent),
-			"overall_status":    agent.OverallStatus,
-			"health_dimensions": agent.HealthDimensions,
-			"config_revision":   agent.ConfigRevision,
-			"topology_config":   agent.TopologyConfig,
-			"last_heartbeat_at": agent.LastHeartbeatAt,
-			"is_online":         isAgentOnline(&agent),
-			"xray_status":       agent.XrayStatus,
-			"xray_online":       isXrayOnline(&agent),
-			"xray_updated_at":   agent.XrayUpdatedAt,
-			"metadata":          agent.Metadata,
-			"binding_count":     bindingCount,
-			"created_at":        agent.CreatedAt,
-			"updated_at":        agent.UpdatedAt,
+			"id":                      agent.ID,
+			"name":                    agent.Name,
+			"status":                  agent.Status,
+			"state":                   agentDisplayState(&agent),
+			"overall_status":          agent.OverallStatus,
+			"health_dimensions":       agent.HealthDimensions,
+			"config_revision":         agent.ConfigRevision,
+			"applied_config_revision": agent.AppliedConfigRevision,
+			"last_config_error":       agent.LastConfigError,
+			"config_status":           agentConfigStatus(&agent),
+			"topology_config":         agent.TopologyConfig,
+			"last_heartbeat_at":       agent.LastHeartbeatAt,
+			"is_online":               isAgentOnline(&agent),
+			"xray_status":             agent.XrayStatus,
+			"xray_version":            agent.XrayVersion,
+			"public_ip":               agent.PublicIP,
+			"system_stats":            agent.SystemStats,
+			"xray_online":             isXrayOnline(&agent),
+			"xray_updated_at":         agent.XrayUpdatedAt,
+			"metadata":                agent.Metadata,
+			"binding_count":           bindingCount,
+			"created_at":              agent.CreatedAt,
+			"updated_at":              agent.UpdatedAt,
 		},
 	})
 }
@@ -478,22 +505,28 @@ func UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		"code":    0,
 		"message": "success",
 		"data": map[string]any{
-			"id":                agent.ID,
-			"name":              agent.Name,
-			"status":            agent.Status,
-			"state":             agentDisplayState(&agent),
-			"overall_status":    agent.OverallStatus,
-			"health_dimensions": agent.HealthDimensions,
-			"config_revision":   agent.ConfigRevision,
-			"topology_config":   agent.TopologyConfig,
-			"last_heartbeat_at": agent.LastHeartbeatAt,
-			"is_online":         isAgentOnline(&agent),
-			"xray_status":       agent.XrayStatus,
-			"xray_online":       isXrayOnline(&agent),
-			"xray_updated_at":   agent.XrayUpdatedAt,
-			"metadata":          agent.Metadata,
-			"created_at":        agent.CreatedAt,
-			"updated_at":        agent.UpdatedAt,
+			"id":                      agent.ID,
+			"name":                    agent.Name,
+			"status":                  agent.Status,
+			"state":                   agentDisplayState(&agent),
+			"overall_status":          agent.OverallStatus,
+			"health_dimensions":       agent.HealthDimensions,
+			"config_revision":         agent.ConfigRevision,
+			"applied_config_revision": agent.AppliedConfigRevision,
+			"last_config_error":       agent.LastConfigError,
+			"config_status":           agentConfigStatus(&agent),
+			"topology_config":         agent.TopologyConfig,
+			"last_heartbeat_at":       agent.LastHeartbeatAt,
+			"is_online":               isAgentOnline(&agent),
+			"xray_status":             agent.XrayStatus,
+			"xray_version":            agent.XrayVersion,
+			"public_ip":               agent.PublicIP,
+			"system_stats":            agent.SystemStats,
+			"xray_online":             isXrayOnline(&agent),
+			"xray_updated_at":         agent.XrayUpdatedAt,
+			"metadata":                agent.Metadata,
+			"created_at":              agent.CreatedAt,
+			"updated_at":              agent.UpdatedAt,
 		},
 	})
 }
@@ -520,6 +553,7 @@ func DeleteAgent(w http.ResponseWriter, r *http.Request) {
 		Set("status = ?", string(bootstrapRevoked)).
 		Set("updated_at = ?", time.Now().UTC()).
 		Where("agent_node_id = ? AND status = ?", id, string(bootstrapActive)).Exec(r.Context())
+	_, _ = db.DB.NewDelete().Model((*model.AgentCommand)(nil)).Where("agent_node_id = ?", id).Exec(r.Context())
 	if _, err := db.DB.NewDelete().Model((*model.AgentNode)(nil)).Where("id = ?", id).Exec(r.Context()); err != nil {
 		RespondError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -992,9 +1026,9 @@ func AddEndpointBindings(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	// fetch bindings for response compat
 	type row2 struct {
-		AgentID            string     `bun:"agent_id"`
-		AgentName          string     `bun:"agent_name"`
-		VerificationStatus string     `bun:"verification_status"`
+		AgentID            string `bun:"agent_id"`
+		AgentName          string `bun:"agent_name"`
+		VerificationStatus string `bun:"verification_status"`
 	}
 	var rows2 []row2
 	_ = db.DB.NewSelect().
