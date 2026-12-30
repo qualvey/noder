@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import type { User } from '../types'
 import { buildMihomoLink, buildSingPackLink, buildSubLink, buildXrayLink, copyText } from '../utils'
+import { buildSingBoxImportLink, buildToolsDirectLink } from '../tools/deeplink'
 import { ToastKey } from '../injectionKeys'
 import type { ContextMenuItem } from '../components/ContextMenu.vue'
 
@@ -31,6 +32,34 @@ export function useUserCopyActions(
       toast?.(ok ? t('users.subLinkCopied') : t('common.copyFailed'), ok ? 'info' : 'error')
     })
     closeCtxMenu()
+  }
+
+  // 复制 sing-box 一键导入 deeplink（官方客户端 sing-box://import-remote-profile，名称为用户名）
+  function copySingboxDeeplink() {
+    const user = ctxMenu.value?.user
+    if (!user) return
+    closeCtxMenu()
+    try {
+      copyText(buildSingBoxImportLink(buildSubLink(user.token), user.name)).then((ok) => {
+        toast?.(ok ? t('users.singboxDeeplinkCopied') : t('common.copyFailed'), ok ? 'info' : 'error')
+      })
+    } catch (e) {
+      toast?.((e as Error).message, 'error')
+    }
+  }
+
+  // 复制 tools 直达链接（打开即自动生成同一 deeplink，适合发给别人用浏览器导入）
+  function copyDirectLink() {
+    const user = ctxMenu.value?.user
+    if (!user) return
+    closeCtxMenu()
+    try {
+      copyText(buildToolsDirectLink(buildSubLink(user.token), user.name)).then((ok) => {
+        toast?.(ok ? t('users.directLinkCopied') : t('common.copyFailed'), ok ? 'info' : 'error')
+      })
+    } catch (e) {
+      toast?.((e as Error).message, 'error')
+    }
   }
 
   function copyMihomoLink() {
@@ -133,6 +162,8 @@ export function useUserCopyActions(
     const items: ContextMenuItem[] = [
       { label: t('users.menu.copyToken'), icon: 'key', onClick: copyToken },
       { label: t('users.menu.copySingbox'), icon: 'copy', onClick: copySubLink },
+      { label: t('users.menu.copySingboxDeeplink'), icon: 'bolt', onClick: copySingboxDeeplink },
+      { label: t('users.menu.copyDirectLink'), icon: 'globe', onClick: copyDirectLink },
       { label: t('users.menu.copyMihomo'), icon: 'refresh', onClick: copyMihomoLink },
       { label: t('users.menu.copyXray'), icon: 'bolt', onClick: copyXrayLink },
       { label: t('users.menu.copyNodes'), icon: '📄', onClick: copyNodes },
@@ -146,5 +177,5 @@ export function useUserCopyActions(
     return items
   }
 
-  return { copySubLink, copyMihomoLink, copyXrayLink, copyNodes, copyUser, copyXrayUser, copyValue, copyToken, copySingPackLink, ctxMenuItems }
+  return { copySubLink, copySingboxDeeplink, copyDirectLink, copyMihomoLink, copyXrayLink, copyNodes, copyUser, copyXrayUser, copyValue, copyToken, copySingPackLink, ctxMenuItems }
 }
