@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import type { DistFile, Node, User, UserDownload } from '../types'
 import { buildDownloadLink, buildMihomoLink, buildSubLink, copyText } from '../utils'
+import { buildSingBoxImportLink, buildToolsDirectLink } from '../tools/deeplink'
 import UserFormModal from '../components/UserFormModal.vue'
 import TemplateBranchModal from '../components/TemplateBranchModal.vue'
 import ContextMenu, { type ContextMenuItem } from '../components/ContextMenu.vue'
@@ -48,6 +49,34 @@ function copySubLink() {
     toast(ok ? t('users.subLinkCopied') : t('common.copyFailed'), ok ? 'info' : 'error')
   })
   closeCtxMenu()
+}
+
+// 复制 sing-box 一键导入 deeplink（官方客户端 sing-box://import-remote-profile，名称为用户名）
+function copySingboxDeeplink() {
+  const user = ctxMenu.value?.user
+  if (!user) return
+  closeCtxMenu()
+  try {
+    copyText(buildSingBoxImportLink(buildSubLink(user.token), user.name)).then((ok) => {
+      toast(ok ? t('users.singboxDeeplinkCopied') : t('common.copyFailed'), ok ? 'info' : 'error')
+    })
+  } catch (e) {
+    toast((e as Error).message, 'error')
+  }
+}
+
+// 复制 tools 直达链接（打开即自动生成同一 deeplink，适合发给别人用浏览器导入）
+function copyDirectLink() {
+  const user = ctxMenu.value?.user
+  if (!user) return
+  closeCtxMenu()
+  try {
+    copyText(buildToolsDirectLink(buildSubLink(user.token), user.name)).then((ok) => {
+      toast(ok ? t('users.directLinkCopied') : t('common.copyFailed'), ok ? 'info' : 'error')
+    })
+  } catch (e) {
+    toast((e as Error).message, 'error')
+  }
 }
 
 function copyMihomoLink() {
@@ -150,6 +179,8 @@ const ctxMenuItems = (): ContextMenuItem[] => {
   const items: ContextMenuItem[] = [
     { label: t('users.menu.copyToken'), icon: '🔑', onClick: copyToken },
     { label: t('users.menu.copySingbox'), icon: '📋', onClick: copySubLink },
+    { label: t('users.menu.copySingboxDeeplink'), icon: '⚡', onClick: copySingboxDeeplink },
+    { label: t('users.menu.copyDirectLink'), icon: '↗', onClick: copyDirectLink },
     { label: t('users.menu.copyMihomo'), icon: '🔄', onClick: copyMihomoLink },
     { label: t('users.menu.copyNodes'), icon: '📄', onClick: copyNodes },
     { label: t('users.menu.copyUser'), icon: '👤', onClick: copyUser }
