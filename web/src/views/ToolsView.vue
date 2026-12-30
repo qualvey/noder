@@ -5,9 +5,12 @@ import NodeTransferTool from "../tools/NodeTransferTool.vue";
 import QRCodeTool from "../tools/QRCodeTool.vue";
 import SubscriptionTool from "../tools/SubscriptionTool.vue";
 import DeepLinkTool from "../tools/DeepLinkTool.vue";
+import { parseDeepLinkImportParams } from "../tools/deeplink";
 
 type ToolKey = "subscription" | "deeplink" | "watermark" | "transfer" | "qrcode";
-const activeTool = ref<ToolKey>("subscription");
+// 链接传参（?url=…/#url=…）直达时默认停在「一键导入」页，DeepLinkTool 自行读取并预填参数
+const fromLink = parseDeepLinkImportParams({ search: window.location.search, hash: window.location.hash });
+const activeTool = ref<ToolKey>(fromLink.subscriptionUrl ? "deeplink" : "subscription");
 
 const tools = [
   { key: "subscription" as const, icon: "↗", label: "短期订阅", hint: "生成临时链接" },

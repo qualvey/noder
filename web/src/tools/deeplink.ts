@@ -40,6 +40,47 @@ export function buildSingBoxImportLink(subscriptionUrl: string, name = ''): stri
   return trimmedName ? `${base}#${encodeURIComponent(trimmedName)}` : base
 }
 
+export interface DeepLinkImportParams {
+  subscriptionUrl: string
+  name: string
+  source: 'hash' | 'query' | null
+}
+
+export const URL_PARAM_KEYS = ['url', 'sub', 'subscription'] as const
+export const NAME_PARAM_KEYS = ['name', 'title', 'profile'] as const
+
+function pickParam(params: URLSearchParams, keys: readonly string[]): string {
+  for (const key of keys) {
+    const value = params.get(key)?.trim()
+    if (value) return value
+  }
+  return ''
+}
+
+/**
+ * 从页面 URL 解析链接传参，支持两种形式（hash 优先）：
+ *   分享直达：  https://tools.ryugo.org/#url=<encodeURIComponent(订阅链接)>&name=<名称>
+ *   普通查询：  https://tools.ryugo.org/?url=<encodeURIComponent(订阅链接)>&name=<名称>
+ * 订阅链接别名 url/sub/subscription，名称别名 name/title/profile。
+ * hash 版的 token 不会发送到服务器、不进访问日志，推荐分享时用 hash 版。
+ */
+export function parseDeepLinkImportParams(loc: { search: string; hash: string }): DeepLinkImportParams {
+  const hashBody = loc.hash.replace(/^#\/?/, '')
+  if (hashBody.includes('=')) {
+    const hashParams = new URLSearchParams(hashBody)
+    const subscriptionUrl = pickParam(hashParams, URL_PARAM_KEYS)
+    if (subscriptionUrl) {
+      return { subscriptionUrl, name: pickParam(hashParams, NAME_PARAM_KEYS), source: 'hash' }
+    }
+  }
+  const queryParams = new URLSearchParams(loc.search)
+  const subscriptionUrl = pickParam(queryParams, URL_PARAM_KEYS)
+  if (subscriptionUrl) {
+    return { subscriptionUrl, name: pickParam(queryParams, NAME_PARAM_KEYS), source: 'query' }
+  }
+  return { subscriptionUrl: '', name: '', source: null }
+}
+
 /** 不抛错版本：校验失败返回 null + error 文案，供输入中实时预览 */
 export function buildSingBoxImportLinkSafe(
   subscriptionUrl: string,

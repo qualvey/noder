@@ -1,14 +1,35 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
+import { computed, inject, onMounted, ref } from 'vue'
 import QrcodeVue from 'qrcode.vue'
 import { copyText } from '../utils'
-import { buildSingBoxImportLinkSafe } from './deeplink'
+import {
+  NAME_PARAM_KEYS,
+  URL_PARAM_KEYS,
+  buildSingBoxImportLinkSafe,
+  parseDeepLinkImportParams,
+} from './deeplink'
 
 const toast = inject<(message: string, type?: 'info' | 'error' | 'success' | 'warning') => void>('toast')
 
 const subscriptionUrl = ref('')
 const profileName = ref('')
 const copied = ref(false)
+const copiedParamLink = ref(false)
+
+// 链接传参直达：?url=…&name=… 或 #url=…&name=… 打开时预填，读完即从地址栏清除参数
+// （含 token 的参数不留在浏览器历史/地址栏里；hash 版本来就不发送到服务器）
+onMounted(() => {
+  const params = parseDeepLinkImportParams({ search: window.location.search, hash: window.location.hash })
+  if (!params.subscriptionUrl) return
+  subscriptionUrl.value = params.subscriptionUrl
+  profileName.value = params.name
+  const url = new URL(window.location.href)
+  for (const key of [...URL_PARAM_KEYS, ...NAME_PARAM_KEYS]) url.searchParams.delete(key)
+  if (params.source === 'hash') url.hash = ''
+  window.history.replaceState(null, '', url.toString())
+})
+
+
 
 const result = computed(() => buildSingBoxImportLinkSafe(subscriptionUrl.value, profileName.value))
 const deeplink = computed(() => (result.value.ok ? result.value.link : ''))
@@ -16,6 +37,25 @@ const errorText = computed(() => {
   if (!subscriptionUrl.value.trim()) return ''
   return result.value.ok ? '' : result.value.error
 })
+
+// 供分享的直达链接（hash 版）：对方在任意设备打开即自动生成同一 deeplink
+const paramLink = computed(() => {
+  if (!result.value.ok) return ''
+  const base = `${window.location.origin}${window.location.pathname}`
+  const namePart = profileName.value.trim() ? `&name=${encodeURIComponent(profileName.value.trim())}` : ''
+  return `${base}#url=${encodeURIComponent(subscriptionUrl.value.trim())}${namePart}`
+})
+
+async function copyParamLink() {
+  if (!paramLink.value) return
+  const ok = await copyText(paramLink.value)
+  if (ok) {
+    copiedParamLink.value = true
+    window.setTimeout(() => (copiedParamLink.value = false), 1800)
+  } else {
+    toast?.('复制失败，请手动选择复制', 'error')
+  }
+}
 
 const EXAMPLE_URL = 'https://sub.example.com/sub?token=demo-token'
 
@@ -81,6 +121,16 @@ async function copyDeeplink() {
         deeplink 只是把地址交给客户端：订阅链接本身必须返回完整 sing-box JSON 配置。
         base64 节点列表、Clash YAML 不能直接导入，请先用「节点转换」或找服务商要 sing-box 格式订阅。
       </p>
+      <div class="param-usage">
+        <span class="param-title">链接直达（把参数拼进本页链接，打开即自动生成 deeplink）</span>
+        <code>#url=&lt;订阅链接URL编码&gt;&amp;name=&lt;名称URL编码&gt;</code>
+        <code>?url=&lt;订阅链接URL编码&gt;&amp;name=&lt;名称URL编码&gt;</code>
+        <span class="hint">名称可省略；url 也可写成 sub / subscription。推荐用 <code>#</code> 版：token 不发送到服务器。页面读完参数会自动清掉地址栏。</span>
+        <div v-if="paramLink" class="param-row">
+          <input readonly :value="paramLink" class="link-input" aria-label="直达链接" />
+          <button class="btn-primary" @click="copyParamLink">{{ copiedParamLink ? '已复制' : '复制直达链接' }}</button>
+        </div>
+      </div>
     </section>
 
     <section class="card output-card" :class="{ ready: deeplink }">
@@ -130,6 +180,11 @@ async function copyDeeplink() {
 .name-field input { display: block; margin-top: 6px; font-family: inherit; }
 .error { margin: 10px 0 0; color: var(--accent-rose); font-size: .7rem; overflow-wrap: anywhere; }
 .hint { margin: 12px 0 0; color: var(--text-dim); font-size: .68rem; line-height: 1.7; }
+.param-usage { display: grid; gap: 7px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-glass); }
+.param-title { color: var(--text-muted); font-size: .68rem; font-weight: 700; }
+.param-usage code { font: .66rem/1.6 var(--font-mono); color: var(--primary); overflow-wrap: anywhere; }
+.param-usage .hint { margin: 0; }
+.param-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
 .output-card { border-style: dashed; }
 .output-card.ready { border-style: solid; }
 .output-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
