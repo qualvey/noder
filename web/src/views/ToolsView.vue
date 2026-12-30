@@ -4,12 +4,14 @@ import WatermarkTool from "../tools/WatermarkTool.vue";
 import NodeTransferTool from "../tools/NodeTransferTool.vue";
 import QRCodeTool from "../tools/QRCodeTool.vue";
 import SubscriptionTool from "../tools/SubscriptionTool.vue";
+import DeepLinkTool from "../tools/DeepLinkTool.vue";
 
-type ToolKey = "subscription" | "watermark" | "transfer" | "qrcode";
+type ToolKey = "subscription" | "deeplink" | "watermark" | "transfer" | "qrcode";
 const activeTool = ref<ToolKey>("subscription");
 
 const tools = [
   { key: "subscription" as const, icon: "↗", label: "短期订阅", hint: "生成临时链接" },
+  { key: "deeplink" as const, icon: "⚡", label: "一键导入", hint: "生成导入链接" },
   { key: "watermark" as const, icon: "✦", label: "图片水印", hint: "编辑图片" },
   { key: "transfer" as const, icon: "⇄", label: "节点转换", hint: "转换配置" },
   { key: "qrcode" as const, icon: "⌁", label: "二维码", hint: "生成与解析" },
@@ -36,6 +38,7 @@ const tools = [
 
     <main class="tools-content">
       <SubscriptionTool v-if="activeTool === 'subscription'" />
+      <DeepLinkTool v-else-if="activeTool === 'deeplink'" />
       <WatermarkTool v-else-if="activeTool === 'watermark'" />
       <NodeTransferTool v-else-if="activeTool === 'transfer'" />
       <QRCodeTool v-else />
