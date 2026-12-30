@@ -81,24 +81,6 @@ export function parseDeepLinkImportParams(loc: { search: string; hash: string })
   return { subscriptionUrl: '', name: '', source: null }
 }
 
-/**
- * 生成 tools 页直达链接（hash 传参版）：打开即在「一键导入」页生成同一 deeplink。
- * 默认域名为 CF 部署的 tools.ryugo.org；自部署时可传页面自身基址覆盖。
- * @throws Error 订阅 URL 不合法时抛出（同 buildSingBoxImportLink）
- */
-export function buildToolsDirectLink(
-  subscriptionUrl: string,
-  name = '',
-  baseUrl = 'https://tools.ryugo.org',
-): string {
-  const checked = validateSubscriptionUrl(subscriptionUrl)
-  if (!checked.ok) throw new Error(checked.error)
-  const base = baseUrl.replace(/\/+$/, '')
-  const trimmedName = name.trim()
-  const namePart = trimmedName ? `&name=${encodeURIComponent(trimmedName)}` : ''
-  return `${base}/#url=${encodeURIComponent(checked.url)}${namePart}`
-}
-
 /** 不抛错版本：校验失败返回 null + error 文案，供输入中实时预览 */
 export function buildSingBoxImportLinkSafe(
   subscriptionUrl: string,
